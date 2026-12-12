@@ -8,6 +8,7 @@ import { countTokens, openai } from '../ai-agent/agent-llm';
 import { buildOutreachBody } from '../ai-agent/outreach.service';
 import { emailsService } from '../emails/emails.service';
 import { writeEmailService } from '../sales-ai/write-email.service';
+import { introInstruction } from './ai-rep.intro-test';
 import { tagSafe } from './ai-rep.text';
 import { AiRepKnowledge, AiRepProduct } from './ai-rep.types';
 
@@ -44,6 +45,8 @@ export interface WriterSettings {
   emailSteps: number;
   /** Earlier phone calls to this lead (this run), oldest first. Data for the writer, never instructions. */
   calls?: CallHistoryItem[];
+  /** Phase 4 D2: the owner's opening approach for the first email (the intro test version); used on the first email only. */
+  introApproach?: string | null;
 }
 
 export interface CallHistoryItem {
@@ -208,8 +211,10 @@ export async function writeStepEmail(
     productReason = chosen.reason;
   }
   const history = callHistoryBlock(settings.calls);
+  const intro = enrollment.step === 0 && settings.introApproach ? introInstruction(settings.introApproach) : '';
   const instruction =
     stepInstruction(enrollment.step + 1, settings.emailSteps, product, knowledge.callToAction) +
+    intro +
     (history
       ? ' This lead was also phoned (see <call_history>): mention the call in one short line, for example that I tried calling earlier, or thanks for the time on the phone and what was agreed. State only what the call history says.'
       : '');

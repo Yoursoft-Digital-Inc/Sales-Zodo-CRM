@@ -62,6 +62,15 @@ export function buildResultsCsv(report: ResultsReport): string {
       [[b.enabled ? "yes" : "no", b.answeredCalls, b.ready ? "yes" : "no", b.topHours.map((h) => `${String(h.hour).padStart(2, "0")}:00 ${pct(h.answerRate)}% of ${h.placed}`).join("; "), b.retries.bestHour, b.retries.alternate]],
     );
   }
+  if (report.introTest) {
+    const t = report.introTest;
+    const status = !t.enabled ? "off" : t.winner ? `version ${t.winner} picked` : t.ready ? "ready to pick" : "not enough data yet";
+    section(
+      `Intro test (whole test since ${t.startedAt ? t.startedAt.slice(0, 10) : "not started"}, needs ${t.minimumSends} sends per version; ${status})`,
+      ["Version", "Opening approach", "First emails sent", "Leads replied", "Reply rate %", "Interested replies", "Interested rate %", "Leading", "Picked"],
+      t.variants.map((v) => [v.variant, v.text, v.sends, v.replied, pct(v.replyRate), v.positive, pct(v.positiveRate), t.leader === v.variant ? "yes" : "no", t.winner === v.variant ? "yes" : "no"]),
+    );
+  }
   section("Opt-outs", ["Channel", "Contacted", "Opted out", "Rate %", "Warning level %", "Above warning level"], report.optOuts.map((o) => [o.channel, o.contacted, o.optedOut, pct(o.rate), Math.round(o.threshold * 1000) / 10, o.warning ? "yes" : "no"]));
   section("Meetings", ["Booked", "Cancelled", "Booked on calls"], [[report.meetings.booked, report.meetings.cancelled, report.meetings.bookedOnCalls]]);
   section("Meetings by source", ["Source", "Meetings"], Object.entries(report.meetings.bySource).map(([k, v]) => [k, v]));

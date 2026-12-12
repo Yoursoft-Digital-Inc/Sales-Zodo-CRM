@@ -135,6 +135,8 @@ describe('routes and mounting', () => {
       'get /booking/meetings', 'post /booking/meetings/:id/cancel', 'get /booking/meetings/:id/slots', 'post /booking/meetings/:id/reschedule',
       // Part C (results): owner or admin only, covered in ai-rep-p4-reports-api.db.test.ts.
       'get /reports/results', 'get /reports/settings', 'put /reports/settings',
+      // Part D2 (intro variants): owner or admin only, covered in ai-rep-p4-reports-api.db.test.ts and ai-rep-p4-intro-test.db.test.ts.
+      'get /intro-test', 'put /intro-test', 'post /intro-test/winner',
     ];
     expect(routes.sort()).toEqual([...expected.map(([m, p]) => `${m} ${p}`), ...phase2, ...phase3, ...channels, ...phase4].sort());
   });

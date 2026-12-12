@@ -17,6 +17,7 @@ import { addWorkingDays, check, GuardResult, GuardSettings, resolveTimeZone } fr
 import { classifyReply, findNewReplies, FoundReply, ReplyClassification, SentContext } from './ai-rep.replies';
 import { emailCount, nextPlanAction, planPosition, resolvePlan } from './ai-rep.plan';
 import { getSettings } from './ai-rep.settings';
+import { introEventMetadata, introForFirstEmail } from './ai-rep.intro-test';
 import { leadCallNumber } from './voice/phone';
 import { handleInboundMessages, messagesCanReach, messagingOn, runMessageStep } from './ai-rep.message-engine';
 import { AiRepKnowledge, AiRepOutcome, CLOSED_LEAD_STATUSES } from './ai-rep.types';
@@ -509,7 +510,10 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
         select: { status: true, startedAt: true, durationSeconds: true, summary: true, nextAction: true, salesOutcome: true },
       })
     : [];
-  const written = await writeStepEmail(enrollment, lead, { knowledge, emailSteps: totalEmails, calls });
+  // Phase 4 D2: the first email may use one of the owner's two intro versions (null when the intro test is off).
+  const intro = enrollment.step === 0 ? await introForFirstEmail(enrollment) : null;
+  const introFields = intro ? { introVariant: intro.variant, introTestId: intro.testId } : {};
+  const written = await writeStepEmail(enrollment, lead, { knowledge, emailSteps: totalEmails, calls, introApproach: intro?.text });
   if (chosenProduct) {
     await assertLease(enrollment);
     await logEvent(enrollment, 'PRODUCT_CHOSEN', `AI Sales Rep chose to pitch ${chosenProduct.product}`, {
@@ -524,10 +528,11 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       productReason: enrollment.productReason,
       status: 'PENDING_APPROVAL',
       pendingDraft: { subject: written.subject, bodyText: written.bodyText, bodyHtml: written.bodyHtml, kind: 'STEP' },
+      ...introFields,
     });
     await logEvent(enrollment, 'DRAFT_READY', `AI Sales Rep wrote the first email to ${leadName(lead)}: waiting for approval`, {
       channel: 'EMAIL',
-      metadata: { subject: written.subject },
+      metadata: { subject: written.subject, ...introEventMetadata(intro) },
     });
     await notifyOwner(
       enrollment,
@@ -555,11 +560,12 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     nextActionAt: after ? after.at : nextStepTime(settings, stepNumber, now),
     ...(after ? { planStep: position + 1, nextActionType: after.channel } : {}),
     pendingDraft: Prisma.DbNull,
+    ...introFields,
   });
   await logEvent(enrollment, 'EMAIL_SENT', `AI Sales Rep sent email ${stepNumber} of ${totalEmails} to ${leadName(lead)}: ${written.subject}`, {
     channel: 'EMAIL',
     emailId: sent.id,
-    metadata: { step: stepNumber, subject: written.subject },
+    metadata: { step: stepNumber, subject: written.subject, ...introEventMetadata(intro) },
   });
   await prisma.lead.updateMany({
     where: { id: lead.id, tenantId: enrollment.tenantId, status: 'NEW' },

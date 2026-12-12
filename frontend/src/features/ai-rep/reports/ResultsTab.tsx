@@ -8,7 +8,8 @@ import { useToast } from "@/components/ui/use-toast";
 import { errorText } from "../ai-rep-format";
 import { downloadCsv } from "./reports-csv";
 import { channelName, countText, isEmptyReport, resultsKeys, durationText, hourText, moneyText, NOT_MEASURED, outcomeName, pctText, sourceName, toolName, WEEKDAYS } from "./reports-format";
-import { reportsApi, type BestTime, type ReportSettings, type ResultsReport } from "./reports-service";
+import { reportsApi, type BestTime, type IntroTestReport, type IntroVariant, type ReportSettings, type ResultsReport } from "./reports-service";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 
 type Preset = "7" | "30" | "90" | "custom";
 const PRESETS = [
@@ -234,6 +235,70 @@ function BestTimeCard({ b }: { b: BestTime }) {
   );
 }
 
+/** D2: the two first-email versions side by side. No automatic winner: the owner picks, and only once each has enough sends. */
+function IntroTestCard({ t }: { t: IntroTestReport }) {
+  const client = useQueryClient();
+  const { toast } = useToast();
+  const pick = useMutation({
+    mutationFn: (variant: IntroVariant | null) => reportsApi.pickIntroWinner(variant),
+    onSuccess: (_d, variant) => {
+      toast({ title: variant ? `Version ${variant} is now used for every new lead` : "Leads are split between both versions again" });
+      void client.invalidateQueries({ queryKey: ["ai-rep"] });
+    },
+    onError: (e) => toast({ title: "Could not do that", description: errorText(e), variant: "destructive" }),
+  });
+  const onPick = async (variant: IntroVariant) => {
+    const v = t.variants.find((x) => x.variant === variant);
+    const ok = await confirmDialog(
+      `Use version ${variant} for the first email to every new lead? Its reply rate is ${pctText(v?.replyRate ?? null)} from ${v?.sends ?? 0} sends. You can go back to the split later.`,
+      { title: `Pick version ${variant}`, confirmLabel: `Use version ${variant}` },
+    );
+    if (ok) pick.mutate(variant);
+  };
+  const status = !t.enabled ? "Off" : t.winner ? `Version ${t.winner} picked` : t.ready ? "Ready to pick" : "Not enough data yet";
+  const most = Math.min(...t.variants.map((v) => v.sends));
+  return (
+    <Card d={330} data-testid="results-intro-test">
+      <CardHead title="First email test" sub={t.startedAt ? `Two versions of the first email, the whole test since ${t.startedAt.slice(0, 10)} (not only this period)` : "Two versions of the first email"}>
+        <Chip tone={!t.enabled ? "muted" : t.winner ? "green" : t.ready ? "accent" : "amber"}>{status}</Chip>
+      </CardHead>
+      <div className="wtp-pad">
+        <p className="lp-muted">
+          {!t.enabled
+            ? "Off. Every first email is written the same way. Write two versions and switch the test on in Settings, First email test."
+            : t.winner
+              ? `Every new lead gets version ${t.winner}. The numbers below are from the test.`
+              : t.ready
+                ? t.leader
+                  ? `Both versions have at least ${t.minimumSends} sends. Version ${t.leader} has the higher reply rate. Nothing changes until you pick one.`
+                  : `Both versions have at least ${t.minimumSends} sends and the same reply rate. Nothing changes until you pick one.`
+                : `New leads are split evenly between the two versions. A leader is shown once each version has ${t.minimumSends} sends (the fewer has ${most}).`}
+        </p>
+        <div className="ai-rep-scroll"><table className="ai-rep-table">
+          <thead><tr><th>Version</th><th>Opening approach</th><th>First emails sent</th><th>Leads replied</th><th>Reply rate</th><th>Interested</th><th /></tr></thead>
+          <tbody>
+            {t.variants.map((v) => (
+              <tr key={v.variant}>
+                <td><strong>{v.variant}</strong>{t.leader === v.variant ? <> <Chip tone="green">Leading</Chip></> : null}{t.winner === v.variant ? <> <Chip tone="accent">Picked</Chip></> : null}</td>
+                <td>{v.text || "Not written yet"}</td>
+                <td>{countText(v.sends)}{v.sends < t.minimumSends ? <small> of {t.minimumSends} needed</small> : null}</td>
+                <td>{countText(v.replied)}</td>
+                <td>{pctText(v.replyRate)}</td>
+                <td>{countText(v.positive)} ({pctText(v.positiveRate)})</td>
+                <td>{t.canPick ? <button type="button" className={t.leader === v.variant ? "btn accent sm" : "btn outline sm"} disabled={pick.isPending} onClick={() => void onPick(v.variant)}>Use {v.variant}</button> : null}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+        {t.enabled && t.winner ? (
+          <div className="wtp-row"><button type="button" className="btn outline sm" disabled={pick.isPending} onClick={() => pick.mutate(null)}>Split leads between both versions again</button></div>
+        ) : null}
+        <small>A reply is an email reply from the lead after the first email, in the same run. Automatic away messages are not counted.</small>
+      </div>
+    </Card>
+  );
+}
+
 function ResultsBody({ r }: { r: ResultsReport }) {
   const c = r.channels;
   const stages = r.funnel.stages;
@@ -367,6 +432,8 @@ function ResultsBody({ r }: { r: ResultsReport }) {
           )}
         </div>
       </Card>
+
+      {r.introTest ? <IntroTestCard t={r.introTest} /> : null}
 
       {r.bestTime ? <BestTimeCard b={r.bestTime} /> : null}
 

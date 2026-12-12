@@ -254,6 +254,34 @@ worth it.
 - Tests: `tests/unit/ai-rep-best-time.spec.ts`, `tests/integration/ai-rep-p4-best-time.db.test.ts`,
   `frontend/src/features/ai-rep/reports/best-time.test.tsx`, `frontend/src/features/ai-rep/components/ai-rep-best-time-setting.test.tsx`.
 
+### D2 as built (intro variants)
+
+- Switch: `AiRepSettings.introTest` (JSON, **null = off**), in Settings, "First email test": a switch and two short texts,
+  version A and version B (how the first email opens, at most 500 characters each, both needed and different to switch on).
+  Owner or admin only: `GET` and `PUT /ai-rep/intro-test`, `POST /ai-rep/intro-test/winner` (`{ variant: "A" | "B" | null }`).
+  Migration `20261222000000_add_ai_rep_intro_test` (the settings column, `AiRepEnrollment.introVariant` and `introTestId`, one
+  index), so the next deploy is a schema release and needs a backup reference.
+- "The step-1 instruction": the first email's writer instruction stays as before and gets one added line with the owner's text
+  in an `<intro_approach>` block, marked as guidance for the angle and style only (it cannot change the rules or add facts).
+  Later emails are unchanged. With the test off (or when the test cannot be read) the first email is written exactly as before.
+- Split evenly, per tenant: a lead whose first email is written gets the version with fewer leads assigned in the current test
+  (a tie at random); a retry after a failed write keeps its version. The version is stored on the enrollment with the draft, so
+  in approve-first mode the send after approval carries it too. `DRAFT_READY` and the first `EMAIL_SENT` event carry
+  `metadata.introVariant` and `introTestId`. A re-enrolment clears the version.
+- Changing either text starts a new test (new test id, counts from zero, a pick cleared); switching off and on keeps the test.
+- Numbers (one grouped query, this tenant only, the current test since it started, not the chosen range): sends = first emails
+  sent with that version; replied = leads with an email reply after it in the same run (an automatic away message does not
+  count, nor a reply after a re-enrolment); interested = replies classed interested or meeting request.
+- Minimum samples: no leader is named and nothing can be picked until **each version has at least 100 sends** (checked again on
+  the server when picking). Nothing is applied automatically: the owner picks on the Results tab (with a confirmation); every
+  new lead then gets the picked version and is no longer counted in the test. The pick can be undone (the split resumes).
+- Visible effect: the Results tab has a "First email test" card (Off / Not enough data yet / Ready to pick / Version X picked,
+  both texts, sends of 100 needed, leads replied, reply rate, interested, the leading version, the pick buttons), also in the CSV.
+  The API adds `introTest` to `GET /ai-rep/reports/results`.
+- Tests: `tests/unit/ai-rep-intro-test.spec.ts`, `tests/integration/ai-rep-p4-intro-test.db.test.ts` (through the real engine),
+  the intro-test routes in `tests/integration/ai-rep-p4-reports-api.db.test.ts`,
+  `frontend/src/features/ai-rep/reports/intro-test.test.tsx`.
+
 ### D6 measurement (13 December 2026)
 
 Script: `backend/scripts/ai-rep-load-tick.ts` (refuses anything but a throwaway database, removes what it seeded). Seeded 5
@@ -310,4 +338,4 @@ Notice caps (per address 4 a day, per link 150 bookings a day, per address 12 bo
   - B1 and B3 were built and merged in the ai-agent-platform repository (commit 8201058 and its fixes).
   - B4 (real test calls to the owner's phone) waits for a live platform server and a tenant Twilio number.
 - Part C: - [x] C1 - [x] C2 - [x] C3
-- Part D: - [x] D1 - [ ] D2 - [ ] D3 - [ ] D4 - [ ] D5 - [x] D6 (measured, no change needed)
+- Part D: - [x] D1 - [x] D2 - [ ] D3 - [ ] D4 - [ ] D5 - [x] D6 (measured, no change needed)

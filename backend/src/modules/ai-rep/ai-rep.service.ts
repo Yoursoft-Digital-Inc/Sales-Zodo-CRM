@@ -17,6 +17,7 @@ import { leadCallNumber } from './voice/phone';
 import { emailCount, nextPlanAction, planPosition, resolvePlan } from './ai-rep.plan';
 import { addWorkingDays, check, resolveTimeZone } from './ai-rep.guard';
 import { getSettings, knowledgeMissing } from './ai-rep.settings';
+import { introEventMetadata } from './ai-rep.intro-test';
 import { AiRepStatus, CLOSED_LEAD_STATUSES } from './ai-rep.types';
 import { sendAsOwner } from './ai-rep.writer';
 import { rearmMessageWakeups } from './ai-rep.wakeups';
@@ -193,6 +194,8 @@ async function enroll(tenantId: string, leadIds: string[], options: EnrollOption
       lastActionAt: null,
       lastInboundAt: null,
       pendingDraft: Prisma.DbNull,
+      introVariant: null,
+      introTestId: null,
       outcome: null,
       stopReason: null,
       failureCount: 0,
@@ -315,7 +318,8 @@ async function approve(
       await logEvent(enrollment, 'EMAIL_SENT', `AI Sales Rep sent email ${stepNumber} of ${totalEmails} to ${leadNameOf(lead)}: ${subject}`, {
         channel: 'EMAIL',
         emailId: sent.id,
-        metadata: { step: stepNumber, subject },
+        // Phase 4 D2: the first email carries the intro version it was written with (stored on the enrollment with the draft).
+        metadata: { step: stepNumber, subject, ...(stepNumber === 1 ? introEventMetadata({ variant: enrollment.introVariant, testId: enrollment.introTestId }) : {}) },
       });
       await prisma.lead.updateMany({ where: { id: lead.id, tenantId, status: 'NEW' }, data: { status: 'CONTACTED' } });
     }

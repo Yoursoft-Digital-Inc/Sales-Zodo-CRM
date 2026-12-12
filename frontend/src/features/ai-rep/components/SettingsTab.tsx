@@ -11,6 +11,7 @@ import { FieldGroup } from "./FieldGroup";
 import { CallsSettings } from "./CallsSettings";
 import { MessagingSettings } from "./MessagingSettings";
 import { MeetingsSettings } from "./MeetingsSettings";
+import { IntroTestSettings } from "./IntroTestSettings";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -183,6 +184,7 @@ export function SettingsTab() {
         ) : null}
       </Card>
 
+      <IntroTestSettings readOnly={readOnly} />
       <CallsSettings settings={settings!} readOnly={readOnly} />
       <MessagingSettings settings={settings!} readOnly={readOnly} />
       <MeetingsSettings settings={settings!} readOnly={readOnly} />

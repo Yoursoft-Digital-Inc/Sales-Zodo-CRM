@@ -80,6 +80,10 @@ router.post('/booking/meetings/:id/reschedule', bookingController.reschedule);
 router.get('/reports/results', reportsController.results);
 router.get('/reports/settings', reportsController.getSettings);
 router.put('/reports/settings', reportsController.saveSettings);
+// Intro variants (Phase 4 D2): edited in Settings, the winner is picked on the Results tab; owner or admin, checked in the controller.
+router.get('/intro-test', reportsController.getIntroTest);
+router.put('/intro-test', reportsController.saveIntroTest);
+router.post('/intro-test/winner', reportsController.pickIntroWinner);
 router.post('/pause-all', aiRepController.pauseAll);
 router.post('/resume-all', aiRepController.resumeAll);
 

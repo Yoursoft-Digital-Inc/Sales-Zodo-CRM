@@ -152,7 +152,7 @@ describeDb('AI Sales Rep results API (P4 C2)', () => {
       const d = r.body.data;
       expect(r.body.success).toBe(true);
       expect(d.range).toEqual({ from: '2026-12-01', to: '2026-12-07', timezone: 'America/Toronto', days: 7 });
-      expect(Object.keys(d).sort()).toEqual(['bestTime', 'callTools', 'channels', 'cost', 'funnel', 'meetings', 'optOuts', 'products', 'range', 'steps', 'time', 'timeSaved']);
+      expect(Object.keys(d).sort()).toEqual(['bestTime', 'callTools', 'channels', 'cost', 'funnel', 'introTest', 'meetings', 'optOuts', 'products', 'range', 'steps', 'time', 'timeSaved']);
       expect(d.funnel.stages[0]).toMatchObject({ key: 'enrolled', count: 2 });
       expect(d.channels.email.sent).toBe(2);
       expect(d.cost.tokens).toBeNull();
@@ -170,6 +170,36 @@ describeDb('AI Sales Rep results API (P4 C2)', () => {
       const sneaky = await api('ownerA', 'GET', `/results${Q}&tenantId=${T.B}`);
       expect(sneaky.status).toBe(400); // an unknown parameter is refused, not obeyed
       expect((await api('ownerA', 'GET', `/results${Q}`)).body.data.funnel.stages[0].count).toBe(2);
+    });
+  });
+
+  describe('intro test (D2)', () => {
+    const call = async (actor: string, method: string, path: string, body?: unknown) => {
+      const res = await fetch(`${base}/api/v1/ai-rep/intro-test${path}`, { method, headers: { 'content-type': 'application/json', 'x-qa-actor': actor }, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: res.status, body: await res.json() };
+    };
+    const texts = { a: 'Open with a question about their season.', b: 'Open with a one-line customer story.' };
+    it('owner or admin only; off by default; saved per tenant; a pick needs 100 sends each', async () => {
+      for (const who of ['repA', 'fakeAdminA']) {
+        expect((await call(who, 'GET', '')).status).toBe(403);
+        expect((await call(who, 'PUT', '', { enabled: true, ...texts })).status).toBe(403);
+        expect((await call(who, 'POST', '/winner', { variant: 'A' })).status).toBe(403);
+      }
+      expect((await call('ownerA', 'GET', '')).body.data.introTest).toMatchObject({ enabled: false, testId: null, winner: null });
+      expect((await call('ownerA', 'PUT', '', { enabled: true, a: texts.a, b: '' })).status).toBe(400);
+      expect((await call('ownerA', 'PUT', '', { enabled: true, ...texts, winner: 'A' })).status).toBe(400);
+      const saved = await call('adminA', 'PUT', '', { enabled: true, ...texts });
+      expect(saved.status).toBe(200);
+      expect(saved.body.data.introTest).toMatchObject({ enabled: true, ...texts, winner: null });
+      const pick = await call('ownerA', 'POST', '/winner', { variant: 'A' });
+      expect(pick.status).toBe(400);
+      expect(pick.body.message).toMatch(/at least 100 sends/);
+      expect((await call('ownerA', 'POST', '/winner', { variant: 'C' })).status).toBe(400);
+      // Tenant B never sees tenant A's test.
+      expect((await call('ownerB', 'GET', '')).body.data.introTest).toMatchObject({ enabled: false, a: '' });
+      const r = (await api('ownerA', 'GET', `/results${Q}`)).body.data.introTest;
+      expect(r).toMatchObject({ enabled: true, testing: true, minimumSends: 100, ready: false, canPick: false });
+      expect((await api('ownerB', 'GET', `/results${Q}`)).body.data.introTest.enabled).toBe(false);
     });
   });
 

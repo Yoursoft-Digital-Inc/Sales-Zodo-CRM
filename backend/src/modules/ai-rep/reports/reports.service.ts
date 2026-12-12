@@ -15,6 +15,7 @@ import { prisma } from '../../../config/database';
 import { BadRequestError } from '../../../common/errors/HttpErrors';
 import { validTimeZone, zonedInstant } from '../ai-rep.guard';
 import { answerStatsByHour, BEST_TIME_LOOKBACK_DAYS, BEST_TIME_MIN_ANSWERED, BEST_TIME_MIN_PLACED_PER_HOUR, rankHours } from '../ai-rep.best-time';
+import { IntroTestReport, introTestReport } from '../ai-rep.intro-test';
 import { DEFAULT_WARN, getReportSettings, ReportSettings } from './reports.settings';
 
 export const MAX_RANGE_DAYS = 366;
@@ -163,6 +164,8 @@ export interface ResultsReport {
     topHours: Array<TimeBucket & { hour: number }>;
     retries: { bestHour: number; alternate: number };
   };
+  /** D2: the intro test. The whole current test since it started (not the chosen range); the owner picks the version to keep. */
+  introTest: IntroTestReport;
 }
 
 // ---------------------------------------------------------------- queries
@@ -523,7 +526,7 @@ export async function getResults(tenantId: string, input: { from?: string; to?: 
   const settings = await getReportSettings(tenantId);
   const rep = await prisma.aiRepSettings.findUnique({ where: { tenantId }, select: { bestCallTimeEnabled: true, callStart: true, callEnd: true } });
 
-  const [fp, email, calls, messages, time, steps, optOuts, meetings, callTools, actions, bestTime] = await Promise.all([
+  const [fp, email, calls, messages, time, steps, optOuts, meetings, callTools, actions, bestTime, introTest] = await Promise.all([
     funnelAndProducts(w),
     emailStats(w),
     callStats(w),
@@ -535,6 +538,7 @@ export async function getResults(tenantId: string, input: { from?: string; to?: 
     toolStats(w),
     actionCounts(w),
     bestTimeStats(w, Boolean(rep?.bestCallTimeEnabled), { callStart: rep?.callStart ?? '09:30', callEnd: rep?.callEnd ?? '17:30' }, now),
+    introTestReport(tenantId),
   ]);
 
   const f = fp.funnel as unknown as Record<string, number>;
@@ -573,5 +577,6 @@ export async function getResults(tenantId: string, input: { from?: string; to?: 
       breakdown: SAVED_ACTIONS.map((a) => ({ key: a.key, label: a.label, count: actions.get(a.type) ?? 0 })),
     },
     bestTime,
+    introTest,
   };
 }
