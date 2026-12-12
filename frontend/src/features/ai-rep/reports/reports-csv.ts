@@ -54,6 +54,14 @@ export function buildResultsCsv(report: ResultsReport): string {
   section("Calls by hour (lead local time)", ["Hour", "Placed", "Answered", "Answer rate %"], report.time.byHour.filter((b) => b.placed > 0).map((b) => [b.hour, b.placed, b.answered, pct(b.answerRate)]));
   const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   section("Calls by weekday (lead local time)", ["Weekday", "Placed", "Answered", "Answer rate %"], report.time.byWeekday.filter((b) => b.placed > 0).map((b) => [days[b.weekday], b.placed, b.answered, pct(b.answerRate)]));
+  if (report.bestTime) {
+    const b = report.bestTime;
+    section(
+      `Best time to call (last ${b.lookbackDays} days, needs ${b.minimumAnswered} answered calls)`,
+      ["Switched on", "Answered calls", "Enough data", "Best hours (lead local time)", "Retries at the best hour in the period", "Retries alternating in the period"],
+      [[b.enabled ? "yes" : "no", b.answeredCalls, b.ready ? "yes" : "no", b.topHours.map((h) => `${String(h.hour).padStart(2, "0")}:00 ${pct(h.answerRate)}% of ${h.placed}`).join("; "), b.retries.bestHour, b.retries.alternate]],
+    );
+  }
   section("Opt-outs", ["Channel", "Contacted", "Opted out", "Rate %", "Warning level %", "Above warning level"], report.optOuts.map((o) => [o.channel, o.contacted, o.optedOut, pct(o.rate), Math.round(o.threshold * 1000) / 10, o.warning ? "yes" : "no"]));
   section("Meetings", ["Booked", "Cancelled", "Booked on calls"], [[report.meetings.booked, report.meetings.cancelled, report.meetings.bookedOnCalls]]);
   section("Meetings by source", ["Source", "Meetings"], Object.entries(report.meetings.bySource).map(([k, v]) => [k, v]));

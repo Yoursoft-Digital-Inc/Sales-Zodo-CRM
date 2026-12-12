@@ -66,6 +66,14 @@ export function CallsSettings({ settings, readOnly }: { settings: AiRepSettings;
   const [switchOn, setSwitchOn] = useState(settings.callsEnabled);
   useEffect(() => { setSwitchOn(settings.callsEnabled); }, [settings.callsEnabled]);
   const save = useAiRepAction((patch: Partial<AiRepSettings>) => aiRepApi.updateSettings(patch), "Call settings saved");
+  // Best time to call (D1) has its own switch, saved at once like the calls switch.
+  const [bestOn, setBestOn] = useState(settings.bestCallTimeEnabled === true);
+  useEffect(() => { setBestOn(settings.bestCallTimeEnabled === true); }, [settings.bestCallTimeEnabled]);
+  const toggleBest = (on: boolean) => {
+    if (readOnly) return;
+    setBestOn(on);
+    save.mutate({ bestCallTimeEnabled: on }, { onError: () => setBestOn(settings.bestCallTimeEnabled === true) });
+  };
 
   const hoursOk = draft.callStart < draft.callEnd;
   const problem = plan ? planProblem(plan) : null;
@@ -202,6 +210,18 @@ export function CallsSettings({ settings, readOnly }: { settings: AiRepSettings;
             </small>
           </div>
           <Toggle on={switchOn} onChange={toggleCalls} disabled={readOnly || save.isPending || (!switchOn && !ready)} label="Make phone calls" />
+        </div>
+
+        <div className="ai-rep-switch">
+          <div>
+            <strong>Best time to call</strong>
+            <small>
+              {bestOn
+                ? "On. After a missed call, the next try goes to the hour your leads answer most, once there are 50 answered calls. Until then it alternates morning and afternoon. See Results."
+                : "Off. After a missed call, the next try is on the next calling day, in the other half of the day."}
+            </small>
+          </div>
+          <Toggle on={bestOn} onChange={toggleBest} disabled={readOnly || save.isPending} label="Best time to call" />
         </div>
 
         <fieldset className="ai-rep-form" disabled={readOnly}>

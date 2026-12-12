@@ -48,6 +48,8 @@ export interface AiRepSettings {
   maxCallAttempts: number;
   maxCallsPerDay: number;
   voiceAgentId: string | null;
+  // Best time to call (Phase 4 D1): retry a missed call at the hour leads answer most. Off by default.
+  bestCallTimeEnabled?: boolean;
   // WhatsApp and SMS (Phase 3). Everything is off until switched on.
   smsEnabled: boolean;
   whatsappEnabled: boolean;

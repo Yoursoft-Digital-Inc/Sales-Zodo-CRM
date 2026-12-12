@@ -70,6 +70,8 @@ const callFields = {
   callDays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
   maxCallAttempts: z.number().int().min(1).max(10),
   maxCallsPerDay: z.number().int().min(1).max(1000),
+  /** Phase 4 D1: retry a missed call at this business's best answering hour (once there are 50 answered calls). Off by default. */
+  bestCallTimeEnabled: z.boolean(),
   voiceAgentId: z
     .string()
     .trim()
@@ -285,6 +287,7 @@ async function saveOnce(tenantId: string, userId: string | null, patch: AiRepSet
     callDays: numberList(current.callDays),
     maxCallAttempts: current.maxCallAttempts,
     maxCallsPerDay: current.maxCallsPerDay,
+    bestCallTimeEnabled: current.bestCallTimeEnabled,
     voiceAgentId: current.voiceAgentId ?? null,
     smsEnabled: current.smsEnabled,
     whatsappEnabled: current.whatsappEnabled,

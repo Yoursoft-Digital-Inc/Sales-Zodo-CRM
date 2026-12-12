@@ -14,6 +14,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../../config/database';
 import { BadRequestError } from '../../../common/errors/HttpErrors';
 import { validTimeZone, zonedInstant } from '../ai-rep.guard';
+import { answerStatsByHour, BEST_TIME_LOOKBACK_DAYS, BEST_TIME_MIN_ANSWERED, BEST_TIME_MIN_PLACED_PER_HOUR, rankHours } from '../ai-rep.best-time';
 import { DEFAULT_WARN, getReportSettings, ReportSettings } from './reports.settings';
 
 export const MAX_RANGE_DAYS = 366;
@@ -150,6 +151,18 @@ export interface ResultsReport {
     note: string;
   };
   timeSaved: { actions: number; breakdown: Array<{ key: string; label: string; count: number }> };
+  /** D1: best time to call. The data is the last `lookbackDays` up to now (not the chosen range); the retries are those in the range. */
+  bestTime: {
+    enabled: boolean;
+    minimumAnswered: number;
+    minimumPerHour: number;
+    lookbackDays: number;
+    answeredCalls: number;
+    placedCalls: number;
+    ready: boolean;
+    topHours: Array<TimeBucket & { hour: number }>;
+    retries: { bestHour: number; alternate: number };
+  };
 }
 
 // ---------------------------------------------------------------- queries
@@ -478,6 +491,29 @@ function costLines(settings: ReportSettings, email: { sent: number; autoReplies:
   };
 }
 
+/** D1: what the best-time rule knows today, and how the missed-call retries in the range were timed. */
+async function bestTimeStats(w: Window, enabled: boolean, callWindow: { callStart: string; callEnd: string }, now: Date): Promise<ResultsReport['bestTime']> {
+  const stats = await answerStatsByHour(w.tenantId, now);
+  const rows = await prisma.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
+    SELECT x.metadata->>'timing' AS timing, count(*) AS c
+    FROM "AiRepEvent" x
+    WHERE x."tenantId" = ${w.tenantId} AND x."createdAt" >= ${lo(w)} AND x."createdAt" < ${hi(w)} AND x.type = 'RESCHEDULED' AND x.metadata->>'timing' IN ('BEST_HOUR', 'ALTERNATE')
+    GROUP BY 1`);
+  const count = (t: string) => n(rows.find((r) => r.timing === t)?.c);
+  const ranked = rankHours(stats, callWindow);
+  return {
+    enabled,
+    minimumAnswered: BEST_TIME_MIN_ANSWERED,
+    minimumPerHour: BEST_TIME_MIN_PLACED_PER_HOUR,
+    lookbackDays: BEST_TIME_LOOKBACK_DAYS,
+    answeredCalls: stats.answered,
+    placedCalls: stats.placed,
+    ready: stats.answered >= BEST_TIME_MIN_ANSWERED && ranked.length > 0,
+    topHours: ranked.slice(0, 3).map((h) => ({ hour: h.hour, placed: h.placed, answered: h.answered, answerRate: rate(h.answered, h.placed) })),
+    retries: { bestHour: count('BEST_HOUR'), alternate: count('ALTERNATE') },
+  };
+}
+
 // ---------------------------------------------------------------- the report
 
 export async function getResults(tenantId: string, input: { from?: string; to?: string; days?: number } = {}, now: Date = new Date()): Promise<ResultsReport> {
@@ -485,8 +521,9 @@ export async function getResults(tenantId: string, input: { from?: string; to?: 
   const range = resolveRange(zone, input, now);
   const w: Window = { tenantId, from: range.fromUtc, to: range.toUtc };
   const settings = await getReportSettings(tenantId);
+  const rep = await prisma.aiRepSettings.findUnique({ where: { tenantId }, select: { bestCallTimeEnabled: true, callStart: true, callEnd: true } });
 
-  const [fp, email, calls, messages, time, steps, optOuts, meetings, callTools, actions] = await Promise.all([
+  const [fp, email, calls, messages, time, steps, optOuts, meetings, callTools, actions, bestTime] = await Promise.all([
     funnelAndProducts(w),
     emailStats(w),
     callStats(w),
@@ -497,6 +534,7 @@ export async function getResults(tenantId: string, input: { from?: string; to?: 
     meetingStats(w),
     toolStats(w),
     actionCounts(w),
+    bestTimeStats(w, Boolean(rep?.bestCallTimeEnabled), { callStart: rep?.callStart ?? '09:30', callEnd: rep?.callEnd ?? '17:30' }, now),
   ]);
 
   const f = fp.funnel as unknown as Record<string, number>;
@@ -534,5 +572,6 @@ export async function getResults(tenantId: string, input: { from?: string; to?: 
       actions: SAVED_ACTIONS.reduce((s, a) => s + (actions.get(a.type) ?? 0), 0),
       breakdown: SAVED_ACTIONS.map((a) => ({ key: a.key, label: a.label, count: actions.get(a.type) ?? 0 })),
     },
+    bestTime,
   };
 }

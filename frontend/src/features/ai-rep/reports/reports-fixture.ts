@@ -55,6 +55,11 @@ export function sampleReport(over: Partial<ResultsReport> = {}): ResultsReport {
       note: "An estimate from the prices you entered.",
     },
     timeSaved: { actions: 80, breakdown: [{ key: "emails", label: "Emails written and sent", count: 50 }, { key: "calls", label: "Calls", count: 10 }] },
+    bestTime: {
+      enabled: true, minimumAnswered: 50, minimumPerHour: 10, lookbackDays: 180, answeredCalls: 64, placedCalls: 130, ready: true,
+      topHours: [{ hour: 14, placed: 50, answered: 30, answerRate: 0.6 }, { hour: 10, placed: 60, answered: 28, answerRate: 0.4667 }],
+      retries: { bestHour: 5, alternate: 2 },
+    },
     ...over,
   };
 }
@@ -70,5 +75,6 @@ export function emptyReport(): ResultsReport {
   r.meetings = { booked: 0, cancelled: 0, bySource: {}, bookedOnCalls: 0 };
   r.callTools = { total: 0, succeeded: 0, byTool: [], followUps: 0 };
   r.timeSaved = { actions: 0, breakdown: [] };
+  r.bestTime = { enabled: false, minimumAnswered: 50, minimumPerHour: 10, lookbackDays: 180, answeredCalls: 0, placedCalls: 0, ready: false, topHours: [], retries: { bestHour: 0, alternate: 0 } };
   return r;
 }

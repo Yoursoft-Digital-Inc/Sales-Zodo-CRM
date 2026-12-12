@@ -8,7 +8,7 @@ import { useToast } from "@/components/ui/use-toast";
 import { errorText } from "../ai-rep-format";
 import { downloadCsv } from "./reports-csv";
 import { channelName, countText, isEmptyReport, resultsKeys, durationText, hourText, moneyText, NOT_MEASURED, outcomeName, pctText, sourceName, toolName, WEEKDAYS } from "./reports-format";
-import { reportsApi, type ReportSettings, type ResultsReport } from "./reports-service";
+import { reportsApi, type BestTime, type ReportSettings, type ResultsReport } from "./reports-service";
 
 type Preset = "7" | "30" | "90" | "custom";
 const PRESETS = [
@@ -199,6 +199,41 @@ export function ResultsTab() {
   );
 }
 
+/** D1: what the best-time rule knows, and how the missed-call retries in the period were timed. */
+function BestTimeCard({ b }: { b: BestTime }) {
+  const best = b.topHours[0];
+  const status = !b.enabled ? "Off" : b.ready ? "In use" : "Not enough data yet";
+  return (
+    <Card d={320} data-testid="results-best-time">
+      <CardHead title="Best time to call" sub={`From this business's own calls in the last ${b.lookbackDays} days, in the lead's local time`}>
+        <Chip tone={!b.enabled ? "muted" : b.ready ? "green" : "amber"}>{status}</Chip>
+      </CardHead>
+      <div className="wtp-pad">
+        <p className="lp-muted">
+          {!b.enabled
+            ? "After a missed call the next try alternates morning and afternoon. Switch on Best time to call in Settings, Phone calls, to use the hours below."
+            : b.ready && best
+              ? `After a missed call the next try goes to ${hourText(best.hour)} (${pctText(best.answerRate)} of ${best.placed} calls answered), or the next best hour when the lead was just missed at that hour.`
+              : `Retries alternate morning and afternoon until there are ${b.minimumAnswered} answered calls and an hour with at least ${b.minimumPerHour} calls inside the calling hours.`}
+        </p>
+        <div className="ai-rep-metrics">
+          <Metric label="Answered calls" value={`${countText(b.answeredCalls)} of ${b.minimumAnswered} needed`} note={`${countText(b.placedCalls)} placed`} />
+          <Metric label="Retries at the best hour" value={countText(b.retries.bestHour)} note="in this period" />
+          <Metric label="Retries alternating" value={countText(b.retries.alternate)} note="in this period" />
+        </div>
+        {b.topHours.length ? (
+          <div className="ai-rep-scroll"><table className="ai-rep-table">
+            <thead><tr><th>Hour</th><th>Placed</th><th>Answered</th><th>Answer rate</th></tr></thead>
+            <tbody>
+              {b.topHours.map((h) => <tr key={h.hour}><td>{hourText(h.hour)}</td><td>{h.placed}</td><td>{h.answered}</td><td>{pctText(h.answerRate)}</td></tr>)}
+            </tbody>
+          </table></div>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
 function ResultsBody({ r }: { r: ResultsReport }) {
   const c = r.channels;
   const stages = r.funnel.stages;
@@ -332,6 +367,8 @@ function ResultsBody({ r }: { r: ResultsReport }) {
           )}
         </div>
       </Card>
+
+      {r.bestTime ? <BestTimeCard b={r.bestTime} /> : null}
 
       <Card d={340} data-testid="results-optouts">
         <CardHead title="Opt-outs" sub="Leads who asked to stop, as a share of the leads contacted" />

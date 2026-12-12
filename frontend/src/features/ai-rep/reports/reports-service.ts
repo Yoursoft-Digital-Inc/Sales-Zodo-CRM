@@ -66,6 +66,20 @@ export interface ResultsReport {
     note: string;
   };
   timeSaved: { actions: number; breakdown: Array<{ key: string; label: string; count: number }> };
+  /** D1 best time to call: data from the last `lookbackDays` up to now; `retries` are the missed-call retries in the range. */
+  bestTime?: BestTime;
+}
+
+export interface BestTime {
+  enabled: boolean;
+  minimumAnswered: number;
+  minimumPerHour: number;
+  lookbackDays: number;
+  answeredCalls: number;
+  placedCalls: number;
+  ready: boolean;
+  topHours: Array<TimeBucket & { hour: number }>;
+  retries: { bestHour: number; alternate: number };
 }
 
 export interface ReportSettings {

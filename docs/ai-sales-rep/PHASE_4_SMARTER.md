@@ -1,6 +1,6 @@
 # Phase 4 — Smarter
 
-Status: **plan only, not started.** Part of the [AI Sales Rep plan](README.md).
+Status: **in progress** (see Progress at the end). Part of the [AI Sales Rep plan](README.md).
 Read [`AGENT_GUIDE.md`](AGENT_GUIDE.md) first. Needs Phase 1, and Phase 2 or 3
 (or both) live. Each part below can be built and shipped on its own, in the
 order given.
@@ -235,6 +235,46 @@ worth it.
   active enrollments or the worker tick taking over 30 seconds): move the
   worker to BullMQ, which is already a dependency. Measure first.
 
+### D1 as built (best time to call)
+
+- Switch: `AiRepSettings.bestCallTimeEnabled` (default **off**), in Settings, Phone calls ("Best time to call"). Migration
+  `20261221000000_add_ai_rep_best_call_time` (one column, so the next deploy is a schema release and needs a backup reference).
+- Only after a **missed** call (no answer, busy, voicemail) that is under the attempt limit. A failed call keeps the existing rule.
+- Data: this tenant's calls of the last 180 days, by hour of day in the lead's own zone (the tenant's when the lead has none:
+  the same rule as the Results tab "By hour"). One grouped query, kept 10 minutes per tenant (`ai-rep.best-time.ts`).
+- Minimum samples: at least **50 answered calls**, and an hour counts only with at least **10 placed calls** and only when it
+  overlaps the calling hours. Below that, and whenever the switch is off, the morning/afternoon alternation stays exactly as before.
+- Best hour = highest answer rate (ties: more calls, then the earlier hour). If the lead was just missed at that hour, the second
+  best is used when there is one. The retry is the next calling day at the start of that hour (not before the calling hours start).
+- Every missed-call retry event (`RESCHEDULED`) carries `metadata.timing` = `BEST_HOUR` or `ALTERNATE` (plus the hour and its
+  rate); a failed count falls back to the alternation and never blocks the result.
+- Visible effect: the Results tab has a "Best time to call" card (Off / Not enough data yet / In use, answered calls of 50 needed,
+  the top three hours, and how many retries in the period went to the best hour or alternated), also in the CSV. The API adds
+  `bestTime` to `GET /ai-rep/reports/results`.
+- Tests: `tests/unit/ai-rep-best-time.spec.ts`, `tests/integration/ai-rep-p4-best-time.db.test.ts`,
+  `frontend/src/features/ai-rep/reports/best-time.test.tsx`, `frontend/src/features/ai-rep/components/ai-rep-best-time-setting.test.tsx`.
+
+### D6 measurement (13 December 2026)
+
+Script: `backend/scripts/ai-rep-load-tick.ts` (refuses anything but a throwaway database, removes what it seeded). Seeded 5
+tenants with the AI on and 5,000 ACTIVE enrollments, all due at once (the worst case for the reads), on the local throwaway
+database `zodo_airep_build`, then timed the worker with `AI_REP_WORKER=off` (no timer, direct calls):
+
+| Measured | Result |
+|---|---|
+| Seeding 5,000 enrollments | 0.9 s |
+| Candidate read "due work" (median of 5) | 1.1 ms |
+| Candidate read "reply checks" (median of 5) | 0.9 ms |
+| One full `runTick()` (10 enrollments processed) | 0.094 s |
+| Second `runTick()` (next 10) | 0.050 s |
+| `runMessageWakeups()` / `runMaintenance()` | 0.000 s / 0.014 s |
+
+- The seeded owners have no mailbox, so each processed lead stops at the mailbox check (the engine's reads and the guard, no AI
+  model call, nothing sent). A real email step adds one model call and one SMTP send per lead; that cost depends on the batch size
+  (at most 10 enrollments per tick, `BATCH_SIZE`), not on how many enrollments are active, so a queue would not make it smaller.
+- **Decision: no BullMQ.** A tick is far below 30 seconds at 5,000 active enrollments and the reads stay indexed and constant; the
+  worker is unchanged. Re-measure with the script if a tenant's real ticks (the log) approach 30 seconds.
+
 ---
 
 ## Done when
@@ -266,6 +306,8 @@ Notice caps (per address 4 a day, per link 150 bookings a day, per address 12 bo
 ## Progress
 
 - Part A: - [x] A1 - [x] A2 - [x] A3 - [x] A4 - [x] A5 - [x] A6
-- Part B: - [ ] B1 - [x] B2 - [ ] B3 - [ ] B4
+- Part B: - [x] B1 - [x] B2 - [x] B3 - [ ] B4
+  - B1 and B3 were built and merged in the ai-agent-platform repository (commit 8201058 and its fixes).
+  - B4 (real test calls to the owner's phone) waits for a live platform server and a tenant Twilio number.
 - Part C: - [x] C1 - [x] C2 - [x] C3
-- Part D: - [ ] D1 - [ ] D2 - [ ] D3 - [ ] D4 - [ ] D5 - [ ] D6
+- Part D: - [x] D1 - [ ] D2 - [ ] D3 - [ ] D4 - [ ] D5 - [x] D6 (measured, no change needed)
