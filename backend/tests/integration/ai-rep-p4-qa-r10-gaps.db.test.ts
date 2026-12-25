@@ -235,10 +235,10 @@ d('QA R10: P4 D4 questions the AI could not answer', () => {
   });
 
   describe('G3 grouping', () => {
-    it('repeats join', async () => {
+    it('repeats join: the plain price forms are one row, other phrasings keep their own (rule 6 after round 13)', async () => {
       const o = await tenant();
       for (const q of ['What does Premium cost?', 'How much is Premium?', 'Premium pricing?', 'what is the PRICE of premium???', 'Can you tell me the fee for Premium?']) await gaps.recordGap(o.tenantId, q);
-      expect(await rows(o)).toHaveLength(1);
+      expect((await rows(o)).map((r: { question: string }) => r.question)).toEqual(['What does Premium cost?', 'Premium pricing?', 'Can you tell me the fee for Premium?']);
     });
 
     it.each([
