@@ -393,6 +393,20 @@ async function thinkAndAct(ctx: {
   }
 }
 
+/** For an ending outside this file (a call result): read the emails still unread, as readAfterEnd does. */
+export async function readEmailsAfterEnd(tenantId: string, enrollmentId: string): Promise<void> {
+  try {
+    const enrollment = await prisma.aiRepEnrollment.findFirst({ where: { id: enrollmentId, tenantId, status: { in: ['COMPLETED', 'STOPPED'] } } });
+    if (!enrollment) return;
+    const lead = (await prisma.lead.findFirst({ where: { id: enrollment.leadId, tenantId }, select: LEAD_SELECT })) as EngineLead | null;
+    if (!lead) return;
+    const settings = await getSettings(tenantId);
+    await readAfterEnd(enrollment, lead, settings, () => findNewReplies(enrollment, lead, { byThread: settings.threadMatchEnabled === true }));
+  } catch (error) {
+    logger.warn('[AI Rep] could not read the emails left after the run ended', { enrollmentId, error: (error as Error).message });
+  }
+}
+
 /** The newest reply first; earlier ones follow, marked as context. */
 function replyText(replies: FoundReply[]): string {
   const newest = replies[replies.length - 1];
@@ -411,7 +425,13 @@ function replyText(replies: FoundReply[]): string {
  * text message was handled. A finished run is never checked again, so they are read now: linked to the lead, logged, the
  * owner told, and a request to stop blocks further email. Nothing is sent and the run keeps its status and outcome.
  */
-async function readAfterEnd(enrollment: Enrollment, lead: EngineLead, settings: Settings, unread: () => Promise<FoundReply[]>): Promise<void> {
+async function readAfterEnd(
+  enrollment: Enrollment,
+  lead: EngineLead,
+  settings: Settings,
+  unread: () => Promise<FoundReply[]>,
+  alreadyRead?: Map<string, ReplyClassification>,
+): Promise<void> {
   const tenantId = enrollment.tenantId;
   try {
     const row = await prisma.aiRepEnrollment.findFirst({ where: { id: enrollment.id, tenantId }, select: { status: true } });
@@ -427,7 +447,7 @@ async function readAfterEnd(enrollment: Enrollment, lead: EngineLead, settings: 
     for (const reply of replies) {
       const from = reply.fromAddress.trim().toLowerCase();
       if (stoppers.has(from)) continue;
-      const result = await classifyReply(tenantId, { reply: replyText([reply]), sent, knowledge });
+      const result = alreadyRead?.get(reply.id) ?? (await classifyReply(tenantId, { reply: replyText([reply]), sent, knowledge }));
       if (result.category === 'unsubscribe') {
         stoppers.set(from, reply);
         shown = { reply, result };
@@ -464,6 +484,56 @@ async function readAfterEnd(enrollment: Enrollment, lead: EngineLead, settings: 
     // The run has ended and must stay as it is, so this is not recorded as a failure of the enrollment.
     logger.warn('[AI Rep] could not read the emails left after the run ended', { enrollmentId: enrollment.id, error: (error as Error).message });
   }
+}
+
+/** The classifier's answer when it could not read a message (model down, unreadable reply). */
+const notRead = (result: ReplyClassification) => result.category === 'other' && !result.confident && !result.summary;
+
+/**
+ * Only the newest email of a batch is classified with the others as context, so a request to stop in an earlier one would
+ * be lost. Each earlier one is read on its own first. A request to stop ends the run; a
+ * message that cannot be read hands the lead to a person. Null when the batch can be handled as usual.
+ */
+async function stopAmongUnread(
+  enrollment: Enrollment,
+  lead: EngineLead,
+  settings: Settings,
+  batch: FoundReply[],
+  unread: FoundReply[],
+  now: Date,
+): Promise<EngineResult | null> {
+  const others = batch.slice(0, -1);
+  if (!others.length) return null;
+  const tenantId = enrollment.tenantId;
+  await fillEmptyBodies(tenantId, others);
+  const knowledge = settings.knowledge as AiRepKnowledge;
+  const sent = await sentContext(enrollment);
+  const read = new Map<string, ReplyClassification>();
+  let stop = false;
+  let failed = false;
+  for (const reply of others) {
+    const result = await classifyReply(tenantId, { reply: replyText([reply]), sent, knowledge });
+    read.set(reply.id, result);
+    if (result.category === 'unsubscribe') stop = true;
+    else if (notRead(result)) failed = true;
+  }
+  if (!stop && !failed) return null;
+  await assertLease(enrollment);
+  if (stop) {
+    // The addresses are blocked first; readAfterEnd then records every unread message and tells the owner.
+    if (lead.email) await outreachService.suppress(tenantId, lead.email, 'UNSUBSCRIBED', 'ai-rep');
+    for (const reply of others) {
+      if (reply.matchedBy === 'THREAD' && read.get(reply.id)?.category === 'unsubscribe') await outreachService.suppress(tenantId, reply.fromAddress, 'UNSUBSCRIBED', 'ai-rep');
+    }
+    await stopEnrollment(enrollment, 'The lead asked not to be emailed again', 'OPTED_OUT', now);
+    await readAfterEnd(enrollment, lead, settings, async () => unread, read);
+    return { outcome: 'reply', detail: 'unsubscribe' };
+  }
+  const lastInboundAt = batch[batch.length - 1].at;
+  const threadIds = batch.filter((r) => r.matchedBy === 'THREAD').map((r) => r.id);
+  if (threadIds.length) await prisma.email.updateMany({ where: { tenantId, id: { in: threadIds }, leadId: null }, data: { leadId: lead.id } });
+  await handOver(enrollment, lead, 'sent several messages and the AI could not read all of them: check whether they ask to stop', { lastInboundAt });
+  return { outcome: 'reply', detail: 'handover' };
 }
 
 async function handleReplies(
@@ -628,6 +698,17 @@ async function handleReplies(
         return { outcome: 'reply', detail: 'out_of_office' };
       }
       const next = addWorkingDays(now, OUT_OF_OFFICE_WORKING_DAYS, guardCfg, timeZone);
+      // An away message read after a newer text from the lead ("next month") must not bring the next contact forward.
+      const newerText =
+        messagingOn(settings) &&
+        (await prisma.aiRepMessage.findFirst({
+          where: { tenantId: enrollment.tenantId, leadId: lead.id, direction: 'INBOUND', createdAt: { gt: lastInboundAt } },
+          select: { id: true },
+        }));
+      if (newerText && enrollment.nextActionAt && enrollment.nextActionAt.getTime() >= next.getTime()) {
+        await save(enrollment, { lastInboundAt });
+        return { outcome: 'reply', detail: 'out_of_office' };
+      }
       await save(enrollment, { lastInboundAt, nextActionAt: next });
       await logEvent(enrollment, 'RESCHEDULED', `${leadName(lead)} is away; next email moved to ${next.toISOString().slice(0, 10)}`, {
         channel: 'EMAIL',
@@ -713,6 +794,13 @@ function callsCanReach(settings: Settings, lead: EngineLead): boolean {
   return plan.custom && plan.steps.some((step) => step.channel === 'CALL') && Boolean(leadCallNumber(lead));
 }
 
+/** A re-engaged lead that may not be contacted: the run stops, and an opt-out is recorded as one. */
+async function stopReengaged(enrollment: Enrollment, blocked: string, now: Date): Promise<EngineResult> {
+  const optedOut = /do not contact|do-not-email|opted out/i.test(blocked);
+  await stopEnrollment(enrollment, blocked, optedOut ? 'OPTED_OUT' : null, now);
+  return { outcome: 'blocked', detail: blocked };
+}
+
 async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   // 1. Load.
   // A run that lost its lease checks before the first write of each path (call results, replies, the product event,
@@ -789,6 +877,8 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   const replies = await findNewReplies(enrollment, lead, { byThread: settings.threadMatchEnabled === true });
   if (replies.length) {
     const batch = nextReplyBatch(replies);
+    const stopped = await stopAmongUnread(enrollment, lead, settings, batch, replies, now);
+    if (stopped) return stopped;
     const handled = await handleReplies(enrollment, lead, settings, batch, now);
     await readAfterEnd(enrollment, lead, settings, async () => replies.slice(batch.length));
     return handled;
@@ -844,8 +934,7 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   if (reengaged) {
     const blocked = await reengageBlockedNow(enrollment, lead, now);
     if (blocked) {
-      await stopEnrollment(enrollment, blocked, null, now);
-      return { outcome: 'blocked', detail: blocked };
+      return stopReengaged(enrollment, blocked, now);
     }
   }
 
@@ -973,6 +1062,12 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     const assigned = { introVariant: intro.variant, introTestId: intro.testId };
     await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId }, data: assigned });
     Object.assign(enrollment, assigned);
+  } else if (enrollment.step === 0 && !reengaged && enrollment.introVariant) {
+    // Stored by a failed attempt, and the test is off now: this email does not contain that version.
+    await assertLease(enrollment);
+    const cleared = { introVariant: null, introTestId: null };
+    await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId }, data: cleared });
+    Object.assign(enrollment, cleared);
   }
   const writerSettings = {
     knowledge,
@@ -1024,6 +1119,11 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   // Right before sending: the guard again, this time counting the send against the tenant's daily limit.
   const sendGuard = await check(guardSettings(settings), enrollment, lead, now);
   if (!sendGuard.ok) return guardStop(enrollment, lead, sendGuard, now);
+  // Phase 4 D5: an opt-out by text or WhatsApp can arrive while the email is being written.
+  if (reengaged) {
+    const blocked = await reengageBlockedNow(enrollment, lead, now);
+    if (blocked) return stopReengaged(enrollment, blocked, now);
+  }
 
   await assertLease(enrollment); // a run that lost its lease while writing must not send
   const sent = await sendAsOwner(enrollment, lead, { subject: written.subject, bodyText: written.bodyText });

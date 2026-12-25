@@ -317,6 +317,12 @@ worth it.
   parser and engine), `frontend/src/features/ai-rep/reports/thread-match.test.tsx`,
   `frontend/src/features/ai-rep/components/ai-rep-thread-match-setting.test.tsx`.
 
+- Stop requests: before a batch of replies is handled, every earlier email in it is read on its own, so a "stop" behind a
+  newer message ends the run before anything is sent; an email that cannot be read then hands the lead to a person. A call result
+  that ends a run reads the unread emails too. An away message older than a text from the lead never brings the next contact
+  forward. Not covered yet: mail held back to the next check (one answer to the lead can go out first), mail that arrives after
+  a run ended or before a person stopped it, a lead added again, meeting reminders, and more than 20 unread emails of one kind.
+
 ### D4 as built (questions the AI could not answer)
 
 - Switch `knowledgeGapsEnabled`, off by default. Off: the prompts and model schemas are the same as before and nothing is stored.
@@ -336,6 +342,38 @@ worth it.
 - Report `gaps`: "not measured" (`measured: false`, nulls) while the switch is off and no question was ever kept; otherwise
   numbers, zeros included. A business that switched it on, got no question and switched it off again reads as not measured.
 - Calls are not covered.
+
+### D5 as built (writing again to quiet leads)
+
+Code `ai-rep.reengage.ts`, tests `ai-rep-p4-reengage.db.test.ts`.
+
+- Switch `AiRepSettings.reengageEnabled` (default **off**) and the waiting time `reengageAfterDays`. Off: the last email keeps its
+  wording and nothing is marked or started.
+- A run that ends as `NO_RESPONSE` is marked as allowed to come back only when the switch is on at that moment, at least one email
+  went out, and every email of the run is recorded as not promising to stop. Runs that ended before, or with the old "I will not
+  write again" wording, never come back. Once per lead, ever.
+- With the switch on, the last email of a first run asks the model to say it is the last one for now and not to promise never to
+  write again.
+- The rules are about the person: every lead record of the business with the same email address or phone number.
+- Never again: do not contact, do-not-email list, any opt-out of a number, a "no" (also one a person logged), a meeting they
+  booked, anything received from or about them since the AI last wrote (a reply, a colleague's answer, a bounce, a message, a
+  call), already written to again.
+- Not now (looked at again later): another open run, no email, no active owner, a status a person moved on, a personal address
+  when those are not allowed, an upcoming meeting or call.
+- The waiting time counts from the later of the end of the run and the last email, message, call or held meeting with them. A lead
+  not started within 90 days of falling due is dropped.
+- The sweep runs in the worker: at most 20 starts a day per business, oldest first, businesses taking turns, under a lock. Nothing
+  starts while the AI is off or paused, the knowledge is not ready, or the plan does not start with an email.
+- The same rules are asked again before every planned contact, right before an email is sent, and on approval; the owner is told
+  when they block. Once the lead has
+  answered in the new run, only opt-outs and a "no" still block. A run stopped for an opt-out gets the outcome `OPTED_OUT`,
+  otherwise none. A check that cannot be read starts and sends nothing.
+- The first email of the new run takes a new angle and a subject no earlier email used (rewritten once, else a person gets it).
+  It is left out of the intro test.
+- Results tab: leads started again, first emails sent, replied, interested, meetings, and how many are waiting.
+- Limits: the new wording of the last email and of the new opening is an instruction to the model, not a check on its text; only
+  mail synced into the CRM is seen; upcoming meetings are known only from CRM records (bookings and calendar events). Replies are
+  not classified here: anything that arrived rules the lead out.
 
 ### D6 measurement (13 December 2026)
 
@@ -393,4 +431,4 @@ Notice caps (per address 4 a day, per link 150 bookings a day, per address 12 bo
   - B1 and B3 were built and merged in the ai-agent-platform repository (commit 8201058 and its fixes).
   - B4 (real test calls to the owner's phone) waits for a live platform server and a tenant Twilio number.
 - Part C: - [x] C1 - [x] C2 - [x] C3
-- Part D: - [x] D1 - [x] D2 - [x] D3 - [ ] D4 - [ ] D5 - [x] D6 (measured, no change needed)
+- Part D: - [x] D1 - [x] D2 - [x] D3 - [x] D4 - [x] D5 - [x] D6 (measured, no change needed)

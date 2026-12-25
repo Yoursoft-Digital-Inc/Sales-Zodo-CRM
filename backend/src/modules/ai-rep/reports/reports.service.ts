@@ -355,7 +355,11 @@ async function timeBuckets(w: Window, tenantZoneName: string): Promise<ResultsRe
       SELECT c.status,
         (c."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE COALESCE(z.name, ${tenantZoneName}) AS local_at
       FROM "AiRepCall" c
-      LEFT JOIN "Lead" l ON l.id = c."leadId" AND l."tenantId" = ${w.tenantId}
+      -- OFFSET 0 keeps the lookup on the lead's primary key, also while table statistics are out of date.
+      LEFT JOIN LATERAL (
+        SELECT x.timezone FROM (SELECT y."tenantId", y.timezone FROM "Lead" y WHERE y.id = c."leadId" OFFSET 0) x
+        WHERE x."tenantId" = ${w.tenantId}
+      ) l ON true
       LEFT JOIN zones z ON z.name = l.timezone
       WHERE c."tenantId" = ${w.tenantId} AND c."startedAt" >= ${lo(w)} AND c."startedAt" < ${hi(w)}
         AND c.status IN ('COMPLETED', 'NO_ANSWER', 'BUSY', 'VOICEMAIL')

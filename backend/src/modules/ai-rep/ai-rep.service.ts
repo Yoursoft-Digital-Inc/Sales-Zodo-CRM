@@ -345,7 +345,7 @@ async function approve(
         channel: 'EMAIL',
         emailId: sent.id,
         // Phase 4 D2: the first email carries the intro version it was written with (stored on the enrollment with the draft).
-        metadata: { step: stepNumber, subject, stopPromise: draft.stopPromise === true, ...(stepNumber === 1 ? introEventMetadata({ variant: enrollment.introVariant, testId: enrollment.introTestId }) : {}) },
+        metadata: { step: stepNumber, subject, ...(typeof draft.stopPromise === 'boolean' ? { stopPromise: draft.stopPromise } : {}), ...(stepNumber === 1 ? introEventMetadata({ variant: enrollment.introVariant, testId: enrollment.introTestId }) : {}) },
       });
       await prisma.lead.updateMany({ where: { id: lead.id, tenantId, status: 'NEW' }, data: { status: 'CONTACTED' } });
     }

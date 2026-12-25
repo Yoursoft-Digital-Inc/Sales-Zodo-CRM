@@ -239,7 +239,10 @@ d('AI Sales Rep: a thread-matched reply and the released reply brain (P4 merge)'
     await w.receive(w.lead.email, 'Thanks, noted', '2026-12-05T11:00:00Z');
     brain = { lead_phone: '+1 604 555 0142' };
     expect((await processEnrollment(w.enrollment.id, NOW)).detail).toBe('auto_replied');
-    expect(asked.filter((a) => a.user.includes('COLLEAGUE-ONLY'))).toEqual([]);
+    // The colleague's words are read once, on their own, only to notice a request to stop; never with the lead's or by the brain.
+    const theirs = asked.filter((a) => a.user.includes('COLLEAGUE-ONLY'));
+    expect(theirs.map((a) => a.name)).toEqual(['ai_rep_reply']);
+    expect(theirs[0].user).not.toContain('Thanks, noted');
     expect((await prisma.lead.findUnique({ where: { id: w.lead.id } })).phone).toBeNull();
     expect((await w.row()).nextActionType).toBe('EMAIL');
     expect(await prisma.notification.count({ where: { tenantId: w.o.tenantId, title: { contains: 'Someone else also wrote' } } })).toBe(1);
