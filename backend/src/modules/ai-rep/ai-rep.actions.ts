@@ -8,6 +8,7 @@ import { notificationsService } from '../notifications/notifications.service';
 import { tasksService } from '../tasks/tasks.service';
 import { createTaskSchema } from '../tasks/tasks.validators';
 import { logEvent } from './ai-rep.events';
+import { recordGap } from './ai-rep.gaps';
 import { LeaseLostError, leaseOf, releaseLease } from './ai-rep.lease';
 import { AiRepEventType, AiRepOutcome, AiRepStatus } from './ai-rep.types';
 
@@ -99,7 +100,7 @@ export async function handOver(
   enrollment: Enrollment,
   lead: NamedLead,
   reason: string,
-  extra: { outcome?: AiRepOutcome; draft?: Prisma.InputJsonValue; lastInboundAt?: Date; channel?: string; data?: Prisma.AiRepEnrollmentUpdateManyMutationInput } = {},
+  extra: { outcome?: AiRepOutcome; draft?: Prisma.InputJsonValue; lastInboundAt?: Date; channel?: string; data?: Prisma.AiRepEnrollmentUpdateManyMutationInput; gapQuestion?: string | null } = {},
 ) {
   await save(enrollment, {
     ...extra.data,
@@ -108,9 +109,11 @@ export async function handOver(
     ...(extra.draft !== undefined ? { pendingDraft: extra.draft } : {}),
     ...(extra.lastInboundAt ? { lastInboundAt: extra.lastInboundAt } : {}),
   });
+  // Phase 4 D4: a question the AI could not answer is kept; this event is what its counts are made of.
+  const gapId = extra.gapQuestion ? await recordGap(enrollment.tenantId, extra.gapQuestion) : null;
   await logEvent(enrollment, 'HANDOVER', `AI Sales Rep handed ${leadName(lead)} to you: ${reason}`, {
     channel: extra.channel ?? 'EMAIL',
-    metadata: { reason },
+    metadata: { reason, ...(gapId ? { gapId } : {}) },
   });
   await notifyOwner(enrollment, `${leadName(lead)} needs you`, reason);
 }

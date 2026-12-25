@@ -5,6 +5,7 @@
 
 import { bookingActive, bookingStep, readOffered, stripQuoted } from './booking/booking.engine';
 import { fillEmptyBodies } from './ai-rep.email-text';
+import { gapCandidate } from './ai-rep.gaps';
 import { CallFacts, decideReply } from './ai-rep.reply-brain';
 import { decideStep } from './ai-rep.step-brain';
 import { chooseMessageChannel } from './ai-rep.message-channel';
@@ -301,9 +302,12 @@ async function thinkAndAct(ctx: {
     calls: callFactsFor(lead, planned, now),
     meetingsAutomatic: settings.bookingEnabled && Boolean(await bookingActive(enrollment.tenantId, enrollment.ownerUserId)),
     now,
+    ...(settings.knowledgeGapsEnabled === true ? { gaps: true } : {}),
   });
   if (!decision) return null;
   const { move } = decision;
+  // D4: once the thinking step ran, its value counts, not the first classifier's.
+  const missing = category === 'wrong_person' ? null : gapCandidate(decision.unansweredQuestion, { knowledge, lead, reply: said.map((r) => r.bodyText).join('\n') });
   let { message } = decision;
   const thinking = decision.thinking || summary;
   await assertLease(enrollment);
@@ -324,7 +328,7 @@ async function thinkAndAct(ctx: {
 
   const hot = category === 'interested' || category === 'meeting_request' || move === 'offer_meeting' || move === 'call';
   if (hot) await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
-  if (move === 'hand_over') return toPerson(thinking);
+  if (move === 'hand_over') return toPerson(thinking, undefined, missing);
   if (move === 'call') {
     const request = await prepareCall({ enrollment, lead, settings, otherNumber: learned.otherNumber, callAt: decision.callAt, now });
     if (request.kind === 'person') return toPerson(`${request.reason}: ${thinking}`);
@@ -355,7 +359,7 @@ async function thinkAndAct(ctx: {
     const offered = await ctx.offerMeeting();
     if (offered) return offered;
   }
-  if (!message) return toPerson(`the AI had no answer it could be sure of: ${thinking}`);
+  if (!message) return toPerson(`the AI had no answer it could be sure of: ${thinking}`, undefined, missing);
 
   const answer = { subject: replySubject(newest.subject), bodyText: message, thinking };
   const draft = { subject: answer.subject, bodyText: message, kind: 'REPLY' } as Prisma.InputJsonValue;
@@ -382,8 +386,8 @@ async function thinkAndAct(ctx: {
   });
   return { outcome: 'reply', detail: 'answer_scheduled' };
 
-  async function toPerson(reason: string, kept?: Prisma.InputJsonValue): Promise<EngineResult> {
-    await handOver(enrollment, lead, reason, { lastInboundAt, ...(kept ? { draft: kept } : {}), ...(hot ? { outcome: 'INTERESTED' as const } : {}) });
+  async function toPerson(reason: string, kept?: Prisma.InputJsonValue, gapQuestion?: string | null): Promise<EngineResult> {
+    await handOver(enrollment, lead, reason, { lastInboundAt, gapQuestion, ...(kept ? { draft: kept } : {}), ...(hot ? { outcome: 'INTERESTED' as const } : {}) });
     if (hot) await createOwnerTask(enrollment, lead, summary);
     return { outcome: 'reply', detail: 'handover' };
   }
@@ -478,11 +482,15 @@ async function handleReplies(
   // When the lead wrote too, only the lead's own words decide and are acted on.
   const deciding = otherSender ? replies : replies.filter((r) => r.matchedBy !== 'THREAD');
   await fillEmptyBodies(enrollment.tenantId, replies);
+  const gaps = settings.knowledgeGapsEnabled === true;
   const result: ReplyClassification = await classifyReply(enrollment.tenantId, {
     reply: replyText(deciding),
     sent: await sentContext(enrollment),
     knowledge,
+    ...(gaps ? { gaps } : {}),
   });
+  /** D4: the classifier's unanswered question, for the hand-overs below that happen because an answer is missing. */
+  const missing = gapCandidate(result.unansweredQuestion, { knowledge, lead, reply: deciding.map((r) => `${r.subject}\n${r.bodyText}`).join('\n') });
   const threadIds = replies.filter((r) => r.matchedBy === 'THREAD').map((r) => r.id);
   const fromNote = otherSender ? ` (from ${newest.fromAddress || 'another address'}, linked by the email thread)` : '';
   const summary = (result.summary || 'The lead replied') + fromNote;
@@ -558,7 +566,7 @@ async function handleReplies(
     case 'meeting_request': {
       await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
       const reason = result.category === 'meeting_request' ? `wants a meeting: ${summary}` : `is interested: ${summary}`;
-      await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', lastInboundAt });
+      await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', lastInboundAt, gapQuestion: missing });
       await createOwnerTask(enrollment, lead, summary);
       return { outcome: 'reply', detail: result.category };
     }
@@ -602,7 +610,9 @@ async function handleReplies(
         // Not allowed to send now (hours, limits) or mailbox missing: a person answers instead.
         reason = `asked a question that could not be answered right now: ${summary}`;
       }
-      await handOver(enrollment, lead, reason, { draft, lastInboundAt });
+      // A limit, the sending hours or the mailbox is not a missing answer.
+      const unanswered = otherSender || !result.answer || !result.confident;
+      await handOver(enrollment, lead, reason, { draft, lastInboundAt, gapQuestion: unanswered ? missing : null });
       return { outcome: 'reply', detail: 'handover' };
     }
 
@@ -654,7 +664,7 @@ async function handleReplies(
     case 'other':
     default: {
       const reason = result.category === 'wrong_person' ? `says they are the wrong person: ${summary}` : `replied: ${summary}`;
-      await handOver(enrollment, lead, reason, { lastInboundAt });
+      await handOver(enrollment, lead, reason, { lastInboundAt, gapQuestion: result.category === 'wrong_person' ? null : missing });
       return { outcome: 'reply', detail: result.category };
     }
   }

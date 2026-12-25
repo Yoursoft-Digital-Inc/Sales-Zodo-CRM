@@ -5,43 +5,10 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { BadRequestError, ConflictError } from '../../common/errors/HttpErrors';
 import { planSchema } from './ai-rep.plan';
+import { knowledgeSchema } from './ai-rep.settings-schema';
 import { AI_REP_MODES, AiRepKnowledge } from './ai-rep.types';
 
-const text = (max: number) => z.string().trim().max(max);
-const nonEmpty = (max: number) => z.string().trim().min(1).max(max);
-
-export const knowledgeSchema = z
-  .object({
-    pitch: text(600).default(''),
-    products: z
-      .array(
-        z
-          .object({
-            name: nonEmpty(80),
-            description: text(500).default(''),
-            idealFor: text(300).optional(),
-            price: text(120).optional(),
-            benefits: z.array(nonEmpty(160)).max(6).optional(),
-          })
-          .strict(),
-      )
-      .max(20)
-      .default([]),
-    offers: z.array(nonEmpty(240)).max(5).optional(),
-    faqs: z.array(z.object({ question: nonEmpty(300), answer: nonEmpty(1000) }).strict()).max(40).optional(),
-    objections: z.array(z.object({ objection: nonEmpty(300), answer: nonEmpty(1000) }).strict()).max(20).optional(),
-    callToAction: text(160).default(''),
-    bookingLink: z
-      .string()
-      .trim()
-      .max(500)
-      .optional()
-      .transform((v) => (v ? v : undefined))
-      .refine((v) => v === undefined || /^https:\/\/[^\s]+$/i.test(v), { message: 'must be an https link' }),
-    tone: z.enum(['friendly', 'formal']).optional(),
-    neverSay: z.array(nonEmpty(200)).max(15).optional(),
-  })
-  .strict();
+export { knowledgeSchema };
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM');
 
@@ -171,7 +138,18 @@ export const settingsSchema = z
       }
     }
   });
-export const settingsUpdateSchema = z.object({ ...settingsFields, ...callFields, ...messageFields, ...replyFields, ...followUpFields }).partial().strict();
+export const settingsUpdateSchema = z
+  .object({
+    ...settingsFields,
+    ...callFields,
+    ...messageFields,
+    ...replyFields,
+    ...followUpFields,
+    /** Not a setting: the FAQ questions the knowledge form was opened with. FAQs added since then are kept. */
+    knowledgeFaqsSeen: z.array(z.string().max(300)).max(40),
+  })
+  .partial()
+  .strict();
 
 export type AiRepSettingsValues = z.infer<typeof settingsSchema>;
 export type AiRepSettingsUpdate = z.infer<typeof settingsUpdateSchema>;
@@ -272,9 +250,22 @@ export async function updateSettings(tenantId: string, userId: string | null, in
   }
 }
 
-async function saveOnce(tenantId: string, userId: string | null, patch: AiRepSettingsUpdate) {
+/** The knowledge being saved, plus the stored FAQs that were added after the form was opened. */
+function keepNewFaqs(next: AiRepKnowledge, stored: AiRepKnowledge, seen: string[]): AiRepKnowledge {
+  const known = new Set([...seen, ...(next.faqs ?? []).map((f) => f.question)].map((q) => q.trim().toLowerCase()));
+  const added = (stored.faqs ?? []).filter((f) => !known.has(f.question.trim().toLowerCase()));
+  if (!added.length) return next;
+  const faqs = [...(next.faqs ?? []), ...added];
+  if (faqs.length > 40) throw new BadRequestError('An FAQ was added while you were editing and the list is full (40). Reload and try again.');
+  return { ...next, faqs };
+}
+
+async function saveOnce(tenantId: string, userId: string | null, input: AiRepSettingsUpdate) {
   const stored = await getStoredSettings(tenantId);
   const current = present(stored);
+  const { knowledgeFaqsSeen: seen, ...patch } = input;
+  const merging = Boolean(seen && patch.knowledge);
+  if (merging) patch.knowledge = keepNewFaqs(patch.knowledge as AiRepKnowledge, current.knowledge, seen!) as typeof patch.knowledge;
   // `merged` is only used to check the result of this save. The write below
   // contains just the fields this request changed, so a save that runs at the
   // same time (for example "Pause everything") is never overwritten with the
@@ -380,6 +371,8 @@ async function saveOnce(tenantId: string, userId: string | null, patch: AiRepSet
   // If another save changed the value in between, the save is read and
   // checked again (see updateSettings).
   const where: Prisma.AiRepSettingsWhereUniqueInput = { tenantId };
+  // Merged with what is stored: written only if that is still what is stored.
+  if (merging) where.knowledge = { equals: jsonValue(stored.knowledge) };
   if (enabling && !changingKnowledge) {
     where.knowledge = { equals: jsonValue(stored.knowledge) };
     data.knowledge = jsonValue(stored.knowledge);

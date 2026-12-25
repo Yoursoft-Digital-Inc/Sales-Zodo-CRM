@@ -317,6 +317,26 @@ worth it.
   parser and engine), `frontend/src/features/ai-rep/reports/thread-match.test.tsx`,
   `frontend/src/features/ai-rep/components/ai-rep-thread-match-setting.test.tsx`.
 
+### D4 as built (questions the AI could not answer)
+
+- Switch `knowledgeGapsEnabled`, off by default. Off: the prompts and model schemas are the same as before and nothing is stored.
+- On: the email classifier, the SMS / WhatsApp classifier and the thinking step also return `unanswered_question`
+  (`ai-rep.gap-prompt.ts`). When the thinking step ran, its value counts.
+- A gap is kept only when that field has a question **and** the reply is handed to a person because an answer is missing. A draft
+  waiting for approval, the answer limit, sending hours, a mailbox or send failure, a model failure and a wrong person are never
+  gaps. The code also drops questions about discounts, contracts, complaints, legal matters or asking for a person, and anything
+  touching a never-say topic.
+- Stored text is plain: tags, links, email addresses, phone numbers and the lead's own name and company are removed, at most 300
+  characters. It is never put into a prompt. Other people's names are left to the model to keep out.
+- Grouping is by the words of the question (no model call), as in the plan's rule 6. Table `AiRepKnowledgeGap`; each time asked is a
+  `HANDOVER` event with `metadata.gapId`, and every count comes from those events of the business.
+- Answering adds the FAQ and closes the question in one transaction with the settings row locked; the same FAQ question again
+  replaces the answer; at 40 FAQs it is refused. `PUT /ai-rep/settings` takes an optional `knowledgeFaqsSeen` (the FAQ questions
+  the form was opened with): FAQs added after that are kept instead of being overwritten.
+- Report `gaps`: "not measured" (`measured: false`, nulls) while the switch is off and no question was ever kept; otherwise
+  numbers, zeros included. A business that switched it on, got no question and switched it off again reads as not measured.
+- Calls are not covered.
+
 ### D6 measurement (13 December 2026)
 
 Script: `backend/scripts/ai-rep-load-tick.ts` (refuses anything but a throwaway database, removes what it seeded). Seeded 5

@@ -3,6 +3,7 @@
 // position BEFORE anything else can fail, then log. A lease is checked before the first write of each path and
 // again inside every send.
 
+import { gapCandidate } from './ai-rep.gaps';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 
@@ -340,12 +341,17 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
   // The newest channel is the one answered on; all unhandled messages (both channels) are read together.
   const channel = newest.channel as MessagingChannel;
   const knowledge = settings.knowledge as AiRepKnowledge;
+  const gaps = settings.knowledgeGapsEnabled === true;
   const result = await classifyMessage(enrollment.tenantId, {
     channel,
     messages: rows.filter((r) => r.channel === channel).map((r) => r.body),
     history: await history(enrollment.tenantId, lead.id, channel, first.createdAt),
     knowledge,
+    ...(gaps ? { gaps } : {}),
   });
+  /** D4: the question nothing answered; the thinking step's value replaces it when that step runs. */
+  let asked = result.unansweredQuestion;
+  const gapFor = () => gapCandidate(asked, { knowledge, lead, reply: rows.map((r) => r.body).join('\n') });
   const summary = result.summary || 'The lead wrote a message';
   await assertLease(enrollment); // before the first write of the inbound path
 
@@ -382,8 +388,10 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       calls: callFactsFor(lead, planned, now),
       meetingsAutomatic: settings.bookingEnabled && Boolean(await bookingActive(enrollment.tenantId, enrollment.ownerUserId)),
       now,
+      ...(gaps ? { gaps } : {}),
     });
     if (decision) {
+      asked = decision.unansweredQuestion;
       await assertLease(enrollment);
       const thinking = decision.thinking || summary;
       const learned = await learnFromReply(enrollment, lead, { phone: decision.leadPhone, timeZone: decision.leadTimeZone }, rows.map((r) => r.body).join('\n'));
@@ -470,7 +478,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       await markHandled();
       await clearDue(enrollment);
       const reason = result.category === 'meeting_request' ? `wants a meeting: ${summary}` : `is interested: ${summary}`;
-      await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', channel });
+      await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', channel, gapQuestion: gapFor() });
       await createOwnerTask(enrollment, lead, summary);
       return { outcome: 'reply', detail: result.category };
     }
@@ -543,7 +551,8 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       }
       await markHandled();
       await clearDue(enrollment);
-      await handOver(enrollment, lead, reason, { channel });
+      // A limit, the sending hours or a failed send is not a missing answer.
+      await handOver(enrollment, lead, reason, { channel, gapQuestion: !result.answer || !result.confident ? gapFor() : null });
       return { outcome: 'reply', detail: 'handover' };
     }
 
@@ -553,7 +562,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       const reason = result.category === 'wrong_person' ? `says they are the wrong person: ${summary}` : `wrote on ${label}: ${summary}`;
       await markHandled();
       await clearDue(enrollment);
-      await handOver(enrollment, lead, reason, { channel });
+      await handOver(enrollment, lead, reason, { channel, gapQuestion: result.category === 'wrong_person' ? null : gapFor() });
       return { outcome: 'reply', detail: result.category };
     }
   }

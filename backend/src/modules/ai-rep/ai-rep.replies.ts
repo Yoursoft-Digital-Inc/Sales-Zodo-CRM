@@ -2,6 +2,7 @@
 // A model failure or an unparsable answer is never an auto-reply: it becomes
 // category "other" with confident=false, which the engine hands to a human.
 
+import { GAP_INSTRUCTION, gapAnswer, withGapField } from './ai-rep.gap-prompt';
 import { tagSafe } from './ai-rep.text';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
@@ -47,6 +48,8 @@ export interface FindRepliesOptions {
 }
 
 export interface ReplyClassification {
+  /** Phase 4 D4: the question the knowledge could not answer (only asked for while the switch is on). */
+  unansweredQuestion?: string;
   category: AiRepReplyCategory;
   summary: string;
   answer: { subject: string; body: string } | null;
@@ -290,7 +293,7 @@ const SYSTEM_PROMPT =
 
 export async function classifyReply(
   tenantId: string,
-  input: { reply: string; sent: SentContext[]; knowledge: AiRepKnowledge },
+  input: { reply: string; sent: SentContext[]; knowledge: AiRepKnowledge; gaps?: boolean },
 ): Promise<ReplyClassification> {
   const neverSay = (input.knowledge.neverSay || []).filter((t) => typeof t === 'string' && t.trim());
   const reply = (input.reply || '').slice(0, MAX_REPLY_CHARS);
@@ -306,9 +309,9 @@ export async function classifyReply(
 
     const response = await openai().chat.completions.create({
       model: agentConfig.model,
-      response_format: { type: 'json_schema', json_schema: { name: 'ai_rep_reply', strict: true, schema: CLASSIFY_SCHEMA } },
+      response_format: { type: 'json_schema', json_schema: { name: 'ai_rep_reply', strict: true, schema: input.gaps ? withGapField(CLASSIFY_SCHEMA) : CLASSIFY_SCHEMA } },
       messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'system', content: input.gaps ? SYSTEM_PROMPT + GAP_INSTRUCTION : SYSTEM_PROMPT },
         { role: 'user', content: user },
       ],
     });
@@ -331,7 +334,7 @@ export async function classifyReply(
     if (confident && neverSay.length && touchesNeverSay(neverSay, reply, answer?.subject || '', answer?.body || '')) {
       confident = false;
     }
-    return { category: parsed.category, summary: typeof parsed.summary === 'string' ? parsed.summary : '', answer, confident };
+    return { category: parsed.category, summary: typeof parsed.summary === 'string' ? parsed.summary : '', answer, confident, ...(input.gaps ? gapAnswer(parsed) : {}) };
   } catch (error) {
     logger.warn(`AI Rep reply classification failed: ${error instanceof Error ? error.message : 'unknown error'}`);
     return { ...FALLBACK };
