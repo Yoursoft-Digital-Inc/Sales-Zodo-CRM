@@ -454,4 +454,47 @@ d('AI Sales Rep re-engagement (P4 D5)', () => {
     expect((await run(people[3].e.id)).outcome).toBe('sent');
     expect((await getResults(o.tenantId, range)).reengage).toMatchObject({ reengaged: 4, firstEmails: 3 });
   });
+
+  it('a lead not started within 90 days of falling due is dropped', async () => {
+    const o = await tenant();
+    const old = await finished(o, 151);
+    const inside = await finished(o, 149);
+    await reengage.sweepReengagement(new Date());
+    expect([await started(old), await started(inside)]).toEqual([false, true]);
+    expect((await row(old.e.id)).reengageAllowed).toBe(false);
+  });
+
+  it('a "no" a person logged, a number that may be opted out, and another record with the number all count', async () => {
+    const o = await tenant();
+    const logged = await finished(o);
+    await prisma.salesCall.create({ data: { tenantId: o.tenantId, leadId: logged.lead.id, direction: 'Outbound', outcome: 'Not Interested', createdAt: ago(100.5) } });
+    const local = await finished(o, 100, { phone: '555-0190 ext 2' });
+    await prisma.aiRepSuppression.create({ data: { tenantId: o.tenantId, channel: 'PHONE', value: '+14165550190', reason: 'DO_NOT_CALL' } });
+    const byPhone = await finished(o, 100, { phone: '+14165550191' });
+    await newLead(o, { mobileNo: '(416) 555-0191', country: 'Canada', doNotContact: true });
+    const plain = await finished(o, 100, { phone: '555-0192' });
+    await reengage.sweepReengagement(new Date());
+    expect([await started(logged), await started(local), await started(byPhone), await started(plain)]).toEqual([false, false, false, true]);
+  });
+
+  it("the run's own emails, stored as sent mail, do not stop it; a person writing does", async () => {
+    const { emailsService } = require('../../src/modules/emails/emails.service');
+    const o = await tenant({ emailSteps: 3, stepGapDays: [0, 2, 3] });
+    const p = await finished(o);
+    await reengage.sweepReengagement(new Date());
+    const store = async (_t: string, _u: string, mail: any) => {
+      sent.push(mail);
+      return prisma.email.create({
+        data: { tenantId: o.tenantId, leadId: p.lead.id, subject: 's', fromAddress: 'me@ai.invalid', toAddresses: [{ email: p.lead.email }], folder: 'SENT', status: 'SENT', sentAt: new Date(), messageId: `<${randomUUID()}@ai.invalid>` },
+      });
+    };
+    emailsService.sendEmail.mockImplementationOnce(store).mockImplementationOnce(store);
+    expect((await run(p.e.id)).outcome).toBe('sent');
+    expect((await run(p.e.id)).outcome).toBe('sent');
+    await prisma.email.create({ data: { tenantId: o.tenantId, subject: 'by hand', fromAddress: 'rep@ai.invalid', toAddresses: [{ email: p.lead.email }], folder: 'SENT', status: 'SENT', sentAt: new Date() } });
+    expect((await run(p.e.id)).outcome).toBe('blocked');
+    expect(sent).toHaveLength(2);
+    expect((await row(p.e.id)).status).toBe('STOPPED');
+    expect(await prisma.notification.count({ where: { tenantId: o.tenantId, title: { startsWith: 'AI Sales Rep stopped writing' } } })).toBe(1);
+  });
 });

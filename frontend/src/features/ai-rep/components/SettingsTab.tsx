@@ -220,7 +220,7 @@ export function SettingsTab() {
                 {draft.reengageEnabled
                   ? `On. A lead who never responded gets one more try with a new opening, ${days} days after the last contact. Once per lead, at most 20 a day.`
                   : "Off. A lead who never responded stays finished until you add them again."}
-                {" "}A lead whose emails said you would not write again is never written to by itself. That includes leads who finished before this was switched on.
+                {" "}A lead whose emails said you would not write again is never written to by itself. That includes leads who finished before this was switched on. A lead that cannot be started within 90 days of its date (no email or owner, or this switched off for months) is dropped.
               </small>
             </div>
             <Toggle on={draft.reengageEnabled === true} onChange={(on: boolean) => toggleAtOnce("reengageEnabled", on)} disabled={readOnly || save.isPending} label="Write again to quiet leads" />
