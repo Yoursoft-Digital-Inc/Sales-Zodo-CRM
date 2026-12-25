@@ -8,7 +8,7 @@ import { useToast } from "@/components/ui/use-toast";
 import { errorText } from "../ai-rep-format";
 import { downloadCsv } from "./reports-csv";
 import { channelName, countText, isEmptyReport, resultsKeys, durationText, hourText, moneyText, NOT_MEASURED, outcomeName, pctText, sourceName, toolName, WEEKDAYS } from "./reports-format";
-import { reportsApi, type BestTime, type IntroTestReport, type IntroVariant, type ReportSettings, type ResultsReport } from "./reports-service";
+import { reportsApi, type BestTime, type IntroTestReport, type IntroVariant, type ReportSettings, type ResultsReport, type ThreadMatch } from "./reports-service";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 
 type Preset = "7" | "30" | "90" | "custom";
@@ -299,6 +299,29 @@ function IntroTestCard({ t }: { t: IntroTestReport }) {
   );
 }
 
+/** D3: email replies in the period that were linked to their lead by the email thread, from another address. */
+function ThreadMatchCard({ m }: { m: ThreadMatch }) {
+  return (
+    <Card d={330} data-testid="results-thread-match">
+      <CardHead title="Replies matched by thread" sub="Replies from another address (a colleague, a personal account) that answer an AI email">
+        <Chip tone={m.enabled ? "green" : "muted"}>{m.enabled ? "On" : "Off"}</Chip>
+      </CardHead>
+      <div className="wtp-pad">
+        <p className="lp-muted">
+          {m.enabled
+            ? "A reply that answers an AI email is linked to its lead by the email thread, even from another address. The AI never answers those by itself: they go to you."
+            : "Only replies from the lead's own address are picked up. Switch on Match replies by thread in Settings, Limits and leads, to also catch replies from colleagues or personal accounts."}
+        </p>
+        <div className="ai-rep-metrics">
+          <Metric label="Email replies" value={countText(m.emailReplies)} note="in this period" />
+          <Metric label="Linked by thread" value={countText(m.byThread)} note={m.emailReplies ? `${pctText(m.byThread / m.emailReplies)} of email replies` : "from another address"} />
+          <Metric label="Leads linked by thread" value={countText(m.leadsByThread)} />
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 function ResultsBody({ r }: { r: ResultsReport }) {
   const c = r.channels;
   const stages = r.funnel.stages;
@@ -436,6 +459,8 @@ function ResultsBody({ r }: { r: ResultsReport }) {
       {r.introTest ? <IntroTestCard t={r.introTest} /> : null}
 
       {r.bestTime ? <BestTimeCard b={r.bestTime} /> : null}
+
+      {r.threadMatch ? <ThreadMatchCard m={r.threadMatch} /> : null}
 
       <Card d={340} data-testid="results-optouts">
         <CardHead title="Opt-outs" sub="Leads who asked to stop, as a share of the leads contacted" />

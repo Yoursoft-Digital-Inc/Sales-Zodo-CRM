@@ -61,6 +61,8 @@ export interface AiRepSettings {
   maxMessagesPerDay: number;
   // Meeting booking (Phase 4). Off until switched on.
   bookingEnabled: boolean;
+  // Reply matching by thread (Phase 4 D3): also link replies from another address that answer an AI email. Off by default.
+  threadMatchEnabled?: boolean;
 }
 
 export type AiRepPlanChannel = "EMAIL" | "CALL" | "WHATSAPP" | "SMS";

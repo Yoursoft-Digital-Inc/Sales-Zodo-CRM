@@ -70,6 +70,15 @@ export interface ResultsReport {
   bestTime?: BestTime;
   /** D2 intro variants: the whole current test since it started (not the chosen range). */
   introTest?: IntroTestReport;
+  /** D3 reply matching by thread: email replies in the range, and those linked by their thread headers from another address. */
+  threadMatch?: ThreadMatch;
+}
+
+export interface ThreadMatch {
+  enabled: boolean;
+  emailReplies: number;
+  byThread: number;
+  leadsByThread: number;
 }
 
 export type IntroVariant = "A" | "B";

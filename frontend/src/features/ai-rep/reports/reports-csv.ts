@@ -71,6 +71,14 @@ export function buildResultsCsv(report: ResultsReport): string {
       t.variants.map((v) => [v.variant, v.text, v.sends, v.replied, pct(v.replyRate), v.positive, pct(v.positiveRate), t.leader === v.variant ? "yes" : "no", t.winner === v.variant ? "yes" : "no"]),
     );
   }
+  if (report.threadMatch) {
+    const m = report.threadMatch;
+    section(
+      "Reply matching by thread (email replies in the period)",
+      ["Switched on", "Email replies", "Linked by thread from another address", "Leads linked by thread"],
+      [[m.enabled ? "yes" : "no", m.emailReplies, m.byThread, m.leadsByThread]],
+    );
+  }
   section("Opt-outs", ["Channel", "Contacted", "Opted out", "Rate %", "Warning level %", "Above warning level"], report.optOuts.map((o) => [o.channel, o.contacted, o.optedOut, pct(o.rate), Math.round(o.threshold * 1000) / 10, o.warning ? "yes" : "no"]));
   section("Meetings", ["Booked", "Cancelled", "Booked on calls"], [[report.meetings.booked, report.meetings.cancelled, report.meetings.bookedOnCalls]]);
   section("Meetings by source", ["Source", "Meetings"], Object.entries(report.meetings.bySource).map(([k, v]) => [k, v]));

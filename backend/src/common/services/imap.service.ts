@@ -347,6 +347,7 @@ class ImapService {
                 mailAccountId,
                 messageId: messageId || undefined,
                 threadId: parsed.inReplyTo || undefined,
+                referenceIds: referenceIdsOf(parsed.references),
                 fromAddress: fromAddr?.address || '',
                 fromName: fromAddr?.name || null,
                 toAddresses: toAddresses as any,
@@ -393,6 +394,21 @@ class ImapService {
 
         return 1;
     }
+}
+
+/**
+ * The message ids of a References header (mailparser gives a string or a list), at most 50 (the first and the 49 newest),
+ * each at most 998 characters,
+ * so a reply can be linked to the email it answers (AI Sales Rep, Phase 4 D3). Anything else gives an empty list.
+ */
+export function referenceIdsOf(raw: unknown): string[] {
+    const parts = (Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : [])
+        .flatMap((value) => (typeof value === 'string' ? value.split(/\s+/) : []))
+        .map((value) => value.trim())
+        .filter((value) => value.length > 0 && value.length <= 998);
+    const unique = [...new Set(parts)];
+    // A long thread: the first id (the thread's start) and the 49 newest.
+    return unique.length > 50 ? [unique[0], ...unique.slice(-49)] : unique;
 }
 
 export const imapService = new ImapService();

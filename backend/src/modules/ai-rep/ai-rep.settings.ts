@@ -94,6 +94,12 @@ const messageFields = {
   bookingEnabled: z.boolean(),
 };
 
+/** Reply settings (Phase 4 D3). Optional in the full schema so earlier callers keep working. */
+const replyFields = {
+  /** Also link a reply that answers an AI email by its In-Reply-To / References headers, from any address. Off by default. */
+  threadMatchEnabled: z.boolean(),
+};
+
 type CrossFields = { emailSteps: number; stepGapDays: number[]; quietStart: string; quietEnd: string; sendDays: number[] };
 type CrossIssue = { field: string; message: string };
 
@@ -143,7 +149,7 @@ const FIELD_GROUPS: Record<string, readonly string[]> = {
 };
 
 export const settingsSchema = z
-  .object({ ...settingsFields, ...z.object(callFields).partial().shape, ...z.object(messageFields).partial().shape })
+  .object({ ...settingsFields, ...z.object(callFields).partial().shape, ...z.object(messageFields).partial().shape, ...z.object(replyFields).partial().shape })
   .strict()
   .superRefine((s, ctx) => {
     for (const issue of crossIssues(s)) ctx.addIssue({ code: 'custom', path: [issue.field], message: issue.message });
@@ -158,7 +164,7 @@ export const settingsSchema = z
       }
     }
   });
-export const settingsUpdateSchema = z.object({ ...settingsFields, ...callFields, ...messageFields }).partial().strict();
+export const settingsUpdateSchema = z.object({ ...settingsFields, ...callFields, ...messageFields, ...replyFields }).partial().strict();
 
 export type AiRepSettingsValues = z.infer<typeof settingsSchema>;
 export type AiRepSettingsUpdate = z.infer<typeof settingsUpdateSchema>;
@@ -298,6 +304,7 @@ async function saveOnce(tenantId: string, userId: string | null, patch: AiRepSet
     maxMessagesPerLeadPerDay: current.maxMessagesPerLeadPerDay,
     maxMessagesPerDay: current.maxMessagesPerDay,
     bookingEnabled: current.bookingEnabled,
+    threadMatchEnabled: current.threadMatchEnabled,
     ...patch,
   };
 

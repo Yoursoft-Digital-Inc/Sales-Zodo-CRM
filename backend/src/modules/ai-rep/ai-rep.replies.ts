@@ -3,6 +3,7 @@
 // category "other" with confident=false, which the engine hands to a human.
 
 import { tagSafe } from './ai-rep.text';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
 import { agentConfig } from '../ai-agent/agent-config';
@@ -15,20 +16,34 @@ const MAX_SENT_CHARS = 1200;
 const MAX_FOUND = 20;
 
 export interface ReplyEnrollment {
+  /** Needed for thread matching (the AI emails to this lead); without it only the lead's address is matched. */
+  id?: string;
   tenantId: string;
   startedAt: Date;
   lastInboundAt?: Date | null;
 }
 
 export interface ReplyLead {
+  /** Needed for thread matching: another lead's own reply in this thread belongs to that lead's enrollment. */
+  id?: string;
   email?: string | null;
 }
+
+/** How a reply was linked to the lead: from the lead's own address, or (D3) by its thread headers from another address. */
+export type ReplyMatch = 'ADDRESS' | 'THREAD';
 
 export interface FoundReply {
   id: string;
   subject: string;
   bodyText: string;
   at: Date;
+  matchedBy: ReplyMatch;
+  fromAddress: string;
+}
+
+export interface FindRepliesOptions {
+  /** Phase 4 D3 (AiRepSettings.threadMatchEnabled): also find replies whose In-Reply-To / References name an AI email to this lead. */
+  byThread?: boolean;
 }
 
 export interface ReplyClassification {
@@ -55,46 +70,157 @@ function literalIlike(value: string): string {
   return value.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
-type ReplyRow = { id: string; subject: string | null; bodyText: string | null; receivedAt: Date | null; createdAt: Date };
+type ReplyRow = { id: string; subject: string | null; bodyText: string | null; receivedAt: Date | null; createdAt: Date; fromAddress: string };
 
-/** Received emails from the lead that are newer than the last handled reply, oldest first. */
-export async function findNewReplies(enrollment: ReplyEnrollment, lead: ReplyLead): Promise<FoundReply[]> {
-  const email = lead.email?.trim();
-  if (!email) return [];
-  const since = enrollment.lastInboundAt ?? enrollment.startedAt;
-  const base = {
-    tenantId: enrollment.tenantId,
-    status: 'RECEIVED' as const,
-    fromAddress: { equals: literalIlike(email), mode: 'insensitive' as const },
-    deletedAt: null,
-  };
-  const select = { id: true, subject: true, bodyText: true, receivedAt: true, createdAt: true } as const;
+const REPLY_SELECT = { id: true, subject: true, bodyText: true, receivedAt: true, createdAt: true, fromAddress: true } as const;
+/** At most this many of the newest AI emails to a lead are matched against (a run has at most 6 emails plus 2 answers). */
+const MAX_THREAD_EMAILS = 40;
 
+const sameAddress = (a: string | null | undefined, b: string | null | undefined) =>
+  Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
+
+/**
+ * Delivery failure notices (bounces) name the email they are about in the same headers, but nobody replied. They come
+ * from an empty address or from the mail system's own accounts.
+ */
+export function isMailSystemAddress(address: string | null | undefined): boolean {
+  const local = (address || '').trim().toLowerCase().split('@')[0];
+  return !local || local === 'mailer-daemon' || local === 'postmaster' || local.startsWith('microsoftexchange');
+}
+
+/** Newest received emails matching `match` since `since` (receivedAt, else createdAt), at most MAX_FOUND. `match` must not use OR at its top level. */
+async function receivedSince(tenantId: string, since: Date, match: Prisma.EmailWhereInput): Promise<ReplyRow[]> {
+  const base: Prisma.EmailWhereInput = { tenantId, status: 'RECEIVED', deletedAt: null, ...match };
   // The time of a reply is receivedAt, else createdAt. Prisma cannot sort on that
   // expression, so: newest rows with a receivedAt first (nulls last), and if that
   // hits the limit, also the newest rows without one (by createdAt). The newest
   // MAX_FOUND of the two lists are the newest MAX_FOUND overall.
   const rows: ReplyRow[] = await prisma.email.findMany({
     where: { ...base, OR: [{ receivedAt: { gt: since } }, { receivedAt: null, createdAt: { gt: since } }] },
-    select,
+    select: REPLY_SELECT,
     orderBy: [{ receivedAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
     take: MAX_FOUND,
   });
   if (rows.length >= MAX_FOUND) {
     const noReceived: ReplyRow[] = await prisma.email.findMany({
       where: { ...base, receivedAt: null, createdAt: { gt: since } },
-      select,
+      select: REPLY_SELECT,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: MAX_FOUND,
     });
     const seenIds = new Set(rows.map((r) => r.id));
     for (const r of noReceived) if (!seenIds.has(r.id)) rows.push(r);
   }
+  return rows;
+}
 
-  return rows
-    .map((r) => ({ id: r.id, subject: r.subject || '', bodyText: r.bodyText || '', at: r.receivedAt ?? r.createdAt }))
+/**
+ * The message ids of the emails the AI sent to this lead (first emails, follow-ups, answers), in both forms ("<id>" and
+ * "id", as headers are not always written the same way), and the addresses they were sent from. An earlier run counts too:
+ * a new reply to an old AI email is still about this lead (as a new email from the lead's own address is).
+ */
+async function sentThreadIds(enrollment: ReplyEnrollment): Promise<{ ids: string[]; senders: string[] }> {
+  if (!enrollment.id) return { ids: [], senders: [] };
+  const events = await prisma.aiRepEvent.findMany({
+    where: {
+      tenantId: enrollment.tenantId,
+      enrollmentId: enrollment.id,
+      type: { in: ['EMAIL_SENT', 'AUTO_REPLIED'] },
+      emailId: { not: null },
+    },
+    select: { emailId: true },
+    orderBy: { createdAt: 'desc' },
+    take: MAX_THREAD_EMAILS,
+  });
+  const emailIds = events.map((e) => e.emailId).filter((id): id is string => Boolean(id));
+  if (!emailIds.length) return { ids: [], senders: [] };
+  const sent = await prisma.email.findMany({
+    where: { tenantId: enrollment.tenantId, id: { in: emailIds }, messageId: { not: null } },
+    select: { messageId: true, fromAddress: true },
+  });
+  const ids = new Set<string>();
+  for (const e of sent) {
+    const raw = (e.messageId || '').trim();
+    if (!raw) continue;
+    const bare = raw.replace(/^<+|>+$/g, '');
+    if (!bare) continue;
+    ids.add(bare);
+    ids.add(`<${bare}>`);
+  }
+  return { ids: [...ids], senders: sent.map((e) => e.fromAddress).filter(Boolean) };
+}
+
+/** Statuses whose enrollments the worker checks for replies (as in the worker). */
+const WATCHED_STATUSES = ['ACTIVE', 'PENDING_APPROVAL', 'WAITING_HUMAN', 'PAUSED'] as const;
+
+/**
+ * Addresses among `addresses` that must never be taken for this lead's reply: this tenant's users and connected
+ * mailboxes (the owner's own copy in the thread, a teammate's), and other leads of this tenant that the AI is working
+ * (their reply is found by their own address, in their own enrollment, so it is never handled twice).
+ */
+async function excludedAddresses(tenantId: string, addresses: string[], leadId?: string): Promise<Set<string>> {
+  const wanted = [...new Set(addresses.map((a) => a.trim().toLowerCase()).filter(Boolean))];
+  if (!wanted.length) return new Set();
+  const insensitive = wanted.map((a) => ({ equals: literalIlike(a), mode: 'insensitive' as const }));
+  // A user belongs to the tenant through an employee row (User.tenantId is optional) or, for older rows, User.tenantId.
+  const [employees, users, accounts, otherLeads] = await Promise.all([
+    prisma.employee.findMany({ where: { tenantId, user: { OR: insensitive.map((email) => ({ email })) } }, select: { user: { select: { email: true } } } }),
+    prisma.user.findMany({ where: { tenantId, OR: insensitive.map((email) => ({ email })) }, select: { email: true } }),
+    prisma.mailAccount.findMany({ where: { tenantId, OR: insensitive.map((address) => ({ address })) }, select: { address: true } }),
+    prisma.lead.findMany({
+      where: { tenantId, ...(leadId ? { id: { not: leadId } } : {}), OR: insensitive.map((email) => ({ email })) },
+      select: { id: true, email: true },
+      take: 200,
+    }),
+  ]);
+  const working = otherLeads.length
+    ? await prisma.aiRepEnrollment.findMany({
+        where: { tenantId, leadId: { in: otherLeads.map((l) => l.id) }, status: { in: [...WATCHED_STATUSES] } },
+        select: { leadId: true },
+      })
+    : [];
+  const workingIds = new Set(working.map((e) => e.leadId));
+  return new Set(
+    [...employees.map((e) => e.user.email), ...users.map((u) => u.email), ...accounts.map((a) => a.address), ...otherLeads.filter((l) => workingIds.has(l.id)).map((l) => l.email || '')]
+      .map((a) => a.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
+
+/**
+ * Received emails from the lead that are newer than the last handled reply, oldest first.
+ * With `byThread` (D3), also received emails from any other address whose In-Reply-To ("threadId") or References name an
+ * email the AI sent to this lead, except bounces, mail from this tenant's own people and mailboxes, and mail from other
+ * leads the AI is working. Every query is this tenant's.
+ */
+export async function findNewReplies(enrollment: ReplyEnrollment, lead: ReplyLead, options: FindRepliesOptions = {}): Promise<FoundReply[]> {
+  const email = lead.email?.trim() || '';
+  const since = enrollment.lastInboundAt ?? enrollment.startedAt;
+  const found = new Map<string, FoundReply>();
+  const add = (r: ReplyRow, matchedBy: ReplyMatch) => {
+    if (found.has(r.id)) return;
+    found.set(r.id, { id: r.id, subject: r.subject || '', bodyText: r.bodyText || '', at: r.receivedAt ?? r.createdAt, matchedBy, fromAddress: r.fromAddress || '' });
+  };
+
+  if (email) {
+    const rows = await receivedSince(enrollment.tenantId, since, { fromAddress: { equals: literalIlike(email), mode: 'insensitive' } });
+    for (const r of rows) add(r, 'ADDRESS');
+  }
+
+  if (options.byThread) {
+    const { ids, senders } = await sentThreadIds(enrollment);
+    if (ids.length) {
+      const rows = (await receivedSince(enrollment.tenantId, since, { AND: [{ OR: [{ threadId: { in: ids } }, { referenceIds: { hasSome: ids } }] }] }))
+        .filter((r) => !found.has(r.id) && !isMailSystemAddress(r.fromAddress) && !sameAddress(r.fromAddress, email) && !senders.some((s) => sameAddress(s, r.fromAddress)));
+      const own = rows.length ? await excludedAddresses(enrollment.tenantId, rows.map((r) => r.fromAddress), lead.id) : new Set<string>();
+      for (const r of rows) if (!own.has((r.fromAddress || '').trim().toLowerCase())) add(r, 'THREAD');
+    }
+  }
+
+  return [...found.values()]
     .filter((r) => r.at.getTime() > since.getTime())
-    .sort((a, b) => a.at.getTime() - b.at.getTime())
+    // At the same moment the lead's own reply counts as the newer one.
+    .sort((a, b) => a.at.getTime() - b.at.getTime() || Number(a.matchedBy === 'ADDRESS') - Number(b.matchedBy === 'ADDRESS'))
     .slice(-MAX_FOUND);
 }
 

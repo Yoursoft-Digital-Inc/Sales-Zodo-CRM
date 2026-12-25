@@ -15,6 +15,7 @@ import { createOwnerTask, Enrollment, handOver, leadName, notifyOwner, save, sto
 import { handleOpenCall, runCallStep } from './ai-rep.call-engine';
 import { addWorkingDays, check, GuardResult, GuardSettings, resolveTimeZone } from './ai-rep.guard';
 import { classifyReply, findNewReplies, FoundReply, ReplyClassification, SentContext } from './ai-rep.replies';
+import { nextReplyBatch } from './ai-rep.reply-batch';
 import { emailCount, nextPlanAction, planPosition, resolvePlan } from './ai-rep.plan';
 import { getSettings } from './ai-rep.settings';
 import { introEventMetadata, introForFirstEmail } from './ai-rep.intro-test';
@@ -154,7 +155,7 @@ function replyText(replies: FoundReply[]): string {
   if (earlier.length) {
     text +=
       '\n\n--- Earlier messages from the same lead (context only) ---\n' +
-      earlier.map((r) => `Subject: ${r.subject}\n${r.bodyText}`).join('\n---\n');
+      earlier.map((r) => `${r.matchedBy === 'THREAD' && newest.matchedBy !== 'THREAD' ? '(written by someone else in this email thread)\n' : ''}Subject: ${r.subject}\n${r.bodyText}`).join('\n---\n');
   }
   return text.slice(0, MAX_CONTEXT_REPLY_CHARS);
 }
@@ -174,18 +175,32 @@ async function handleReplies(
     sent: await sentContext(enrollment),
     knowledge,
   });
-  const summary = result.summary || 'The lead replied';
+  // D3: the newest reply came from another address and was linked by its thread headers (a colleague, a personal account).
+  // The AI never answers such a reply by itself (its answer would go to the lead's address, not to the sender): a person does.
+  const otherSender = newest.matchedBy === 'THREAD';
+  const threadIds = replies.filter((r) => r.matchedBy === 'THREAD').map((r) => r.id);
+  const fromNote = otherSender ? ` (from ${newest.fromAddress || 'another address'}, linked by the email thread)` : '';
+  const summary = (result.summary || 'The lead replied') + fromNote;
   await assertLease(enrollment); // before the first write of the reply path (the event, the lead's temperature)
   await logEvent(enrollment, 'REPLY_RECEIVED', `${leadName(lead)} replied: ${summary}`, {
     channel: 'EMAIL',
     emailId: newest.id,
-    metadata: { category: result.category, confident: result.confident },
+    metadata: {
+      category: result.category,
+      confident: result.confident,
+      ...(threadIds.length ? { linkedByThread: threadIds.length } : {}),
+      ...(otherSender ? { matchedBy: 'THREAD', fromAddress: newest.fromAddress.slice(0, 320) } : {}),
+    },
   });
+  // Thread-matched replies are linked to the lead in the mailbox too (only when not linked to anything else already).
+  if (threadIds.length) {
+    await prisma.email.updateMany({ where: { tenantId: enrollment.tenantId, id: { in: threadIds }, leadId: null }, data: { leadId: lead.id } });
+  }
 
   const timeZone = await resolveTimeZone(enrollment.tenantId, lead);
   const guardCfg = guardSettings(settings);
 
-  if (result.category === 'interested' || result.category === 'meeting_request' || result.category === 'other') {
+  if (!otherSender && (result.category === 'interested' || result.category === 'meeting_request' || result.category === 'other')) {
     if (result.category !== 'other') await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
     const step = await bookingStep({
       enrollment,
@@ -213,7 +228,8 @@ async function handleReplies(
     }
 
     case 'question': {
-      const draft = result.answer
+      // An approved answer goes to the lead's address, so none is kept for a question that came from another one.
+      const draft = result.answer && !otherSender
         ? ({ subject: result.answer.subject, bodyText: result.answer.body, kind: 'REPLY' } as Prisma.InputJsonValue)
         : undefined;
       // Counted for this run only (since startedAt): a re-enrol resets the row but keeps its old events.
@@ -226,7 +242,8 @@ async function handleReplies(
         },
       });
       let reason = '';
-      if (!result.answer || !result.confident) reason = `asked something the AI could not answer for sure: ${summary}`;
+      if (otherSender) reason = `asked a question from another address (a person answers): ${summary}`;
+      else if (!result.answer || !result.confident) reason = `asked something the AI could not answer for sure: ${summary}`;
       else if (autoAnswers >= MAX_AUTO_ANSWERS) reason = `asked another question (the AI answers at most ${MAX_AUTO_ANSWERS}): ${summary}`;
       else if (enrollment.status !== 'ACTIVE') reason = `asked a question while the AI was not working this lead: ${summary}`;
 
@@ -262,6 +279,11 @@ async function handleReplies(
     }
 
     case 'out_of_office': {
+      // D3: an away message from another address (a colleague in the thread) says nothing about the lead: the plan goes on.
+      if (otherSender) {
+        await save(enrollment, { lastInboundAt });
+        return { outcome: 'reply', detail: 'out_of_office_other' };
+      }
       const next = addWorkingDays(now, OUT_OF_OFFICE_WORKING_DAYS, guardCfg, timeZone);
       await save(enrollment, { lastInboundAt, nextActionAt: next });
       await logEvent(enrollment, 'RESCHEDULED', `${leadName(lead)} is away; next email moved to ${next.toISOString().slice(0, 10)}`, {
@@ -288,6 +310,8 @@ async function handleReplies(
 
     case 'unsubscribe': {
       if (lead.email) await outreachService.suppress(enrollment.tenantId, lead.email, 'UNSUBSCRIBED', 'ai-rep');
+      // D3: the person who asked wrote from another address, so that one is never emailed either.
+      if (otherSender && newest.fromAddress) await outreachService.suppress(enrollment.tenantId, newest.fromAddress, 'UNSUBSCRIBED', 'ai-rep');
       await save(enrollment, { lastInboundAt });
       await stopEnrollment(enrollment, 'The lead asked not to be emailed again', 'OPTED_OUT', now);
       return { outcome: 'reply', detail: 'unsubscribe' };
@@ -414,8 +438,8 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   }
 
   // 3. Replies. Never send a scheduled step in the same run as a reply.
-  const replies = await findNewReplies(enrollment, lead);
-  if (replies.length) return handleReplies(enrollment, lead, settings, replies, now);
+  const replies = await findNewReplies(enrollment, lead, { byThread: settings.threadMatchEnabled === true });
+  if (replies.length) return handleReplies(enrollment, lead, settings, nextReplyBatch(replies), now);
 
   // 4. Status gate.
   if (enrollment.status !== 'ACTIVE') {

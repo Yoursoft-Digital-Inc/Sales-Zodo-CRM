@@ -282,6 +282,32 @@ worth it.
   the intro-test routes in `tests/integration/ai-rep-p4-reports-api.db.test.ts`,
   `frontend/src/features/ai-rep/reports/intro-test.test.tsx`.
 
+### D3 as built (reply matching by thread)
+
+- What the IMAP poller stored before: `Email.messageId` and, in `Email.threadId`, the `In-Reply-To` header. `References` was dropped.
+  It is now kept in `Email.referenceIds` (at most 50 ids: the first and the 49 newest). Mail stored before this release has no
+  `References`, so it can be matched by `In-Reply-To` only.
+- Switch: `AiRepSettings.threadMatchEnabled` (default **off**), in Settings, Limits and leads ("Match replies by thread"). Off means
+  only the lead's own address is looked at, exactly as before. Migration `20261223000000_add_ai_rep_thread_match` (two columns), so
+  the next deploy is a schema release and needs a backup reference.
+- Match: a received email, newer than the last handled reply, whose `In-Reply-To` or `References` names the message id of an email
+  the AI sent to this lead (the newest 40, an earlier run included), in the same tenant.
+- Never matched: bounces (empty sender, mailer-daemon, postmaster), this tenant's own users and connected mailboxes, and another lead
+  the AI is working (that reply belongs to that lead's own enrollment).
+- A reply from another address is logged with that address and linked to the lead in the mailbox (`Email.leadId`, only when empty). The
+  AI **never answers it by itself** and keeps no draft (an answer would go to the lead's address): a person takes over. "Not
+  interested" stops the plan; a request to stop also puts both addresses on the do-not-email list; a colleague's away message
+  changes nothing in the plan.
+- The lead's own words win: when both wrote, everything up to the lead's newest own reply is handled first and decides; a later
+  reply from another address is handled at the next check.
+- No minimum sample: this is a match, not a statistic, and the report shows counts.
+- Visible effect: the Results tab has a "Replies matched by thread" card (On / Off, email replies in the period, those linked by
+  thread, leads linked by thread), also in the CSV. The API adds `threadMatch` to `GET /ai-rep/reports/results`.
+- Known limit: a mail provider that replaces the Message-ID while sending (Amazon SES does) cannot be matched this way.
+- Tests: `tests/unit/ai-rep-thread-match.spec.ts`, `tests/integration/ai-rep-p4-thread-match.db.test.ts` (through the real mail
+  parser and engine), `frontend/src/features/ai-rep/reports/thread-match.test.tsx`,
+  `frontend/src/features/ai-rep/components/ai-rep-thread-match-setting.test.tsx`.
+
 ### D6 measurement (13 December 2026)
 
 Script: `backend/scripts/ai-rep-load-tick.ts` (refuses anything but a throwaway database, removes what it seeded). Seeded 5
@@ -338,4 +364,4 @@ Notice caps (per address 4 a day, per link 150 bookings a day, per address 12 bo
   - B1 and B3 were built and merged in the ai-agent-platform repository (commit 8201058 and its fixes).
   - B4 (real test calls to the owner's phone) waits for a live platform server and a tenant Twilio number.
 - Part C: - [x] C1 - [x] C2 - [x] C3
-- Part D: - [x] D1 - [x] D2 - [ ] D3 - [ ] D4 - [ ] D5 - [x] D6 (measured, no change needed)
+- Part D: - [x] D1 - [x] D2 - [x] D3 - [ ] D4 - [ ] D5 - [x] D6 (measured, no change needed)

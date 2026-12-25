@@ -57,6 +57,13 @@ export function SettingsTab() {
     setGaps(next.join(", "));
   };
 
+  // Match replies by thread (D3) has its own switch, saved at once, so a plain save never carries it.
+  const toggleThreadMatch = (on: boolean) => {
+    if (readOnly) return;
+    set("threadMatchEnabled", on);
+    save.mutate({ threadMatchEnabled: on }, { onError: () => setDraft((d) => (d ? { ...d, threadMatchEnabled: settings?.threadMatchEnabled === true } : d)) });
+  };
+
   const toggleEnabled = (on: boolean) => {
     if (readOnly) return;
     set("enabled", on);
@@ -175,6 +182,17 @@ export function SettingsTab() {
               <small>Gmail, Yahoo and similar. Off by default.</small>
             </div>
             <Toggle on={draft.allowPersonalEmails} onChange={(on: boolean) => !readOnly && set("allowPersonalEmails", on)} label="Allow personal email addresses" />
+          </div>
+          <div className="ai-rep-switch">
+            <div>
+              <strong>Match replies by thread</strong>
+              <small>
+                {draft.threadMatchEnabled
+                  ? "On. A reply that answers an AI email counts for its lead even from another address (a colleague, a personal account). Those replies always go to you. See Results."
+                  : "Off. Only replies from the lead's own email address are picked up."}
+              </small>
+            </div>
+            <Toggle on={draft.threadMatchEnabled === true} onChange={toggleThreadMatch} disabled={readOnly || save.isPending} label="Match replies by thread" />
           </div>
         </fieldset>
         {!readOnly ? (

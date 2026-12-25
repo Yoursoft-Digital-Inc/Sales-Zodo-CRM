@@ -4999,6 +4999,7 @@ model Email {
   // Email metadata
   messageId String? // For external email systems
   threadId  String? // For conversation threading
+  referenceIds String[] @default([]) // Message ids from the References header (Phase 4 D3: link a reply to the email it answers)
 
   // Sender/Recipients
   fromAddress  String
@@ -7433,6 +7434,7 @@ model AiRepSettings {
   bookingEnabled          Boolean @default(false) // Phase 4: an interested lead is offered meeting times instead of an immediate handover
   bestCallTimeEnabled     Boolean @default(false) // Phase 4 D1: retry a missed call at the hour this business's leads answer most (needs 50 answered calls)
   introTest               Json? // Phase 4 D2: two versions of the first-email instruction { enabled, a, b, testId, startedAt, winner, ... }; null = off
+  threadMatchEnabled      Boolean @default(false) // Phase 4 D3: also link a reply that answers an AI email by its thread headers, from any address
   updatedByUserId     String?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt

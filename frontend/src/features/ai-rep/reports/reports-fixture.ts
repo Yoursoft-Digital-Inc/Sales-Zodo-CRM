@@ -60,6 +60,7 @@ export function sampleReport(over: Partial<ResultsReport> = {}): ResultsReport {
       topHours: [{ hour: 14, placed: 50, answered: 30, answerRate: 0.6 }, { hour: 10, placed: 60, answered: 28, answerRate: 0.4667 }],
       retries: { bestHour: 5, alternate: 2 },
     },
+    threadMatch: { enabled: true, emailReplies: 25, byThread: 3, leadsByThread: 2 },
     introTest: {
       enabled: true, testing: true, minimumSends: 100, startedAt: "2026-11-01T00:00:00.000Z", winner: null, pickedAt: null, ready: true, leader: "B", canPick: true,
       variants: [
@@ -89,6 +90,7 @@ export function emptyReport(): ResultsReport {
       { variant: "B", text: "", sends: 0, replied: 0, replyRate: null, positive: 0, positiveRate: null },
     ],
   };
+  r.threadMatch = { enabled: false, emailReplies: 0, byThread: 0, leadsByThread: 0 };
   r.bestTime = { enabled: false, minimumAnswered: 50, minimumPerHour: 10, lookbackDays: 180, answeredCalls: 0, placedCalls: 0, ready: false, topHours: [], retries: { bestHour: 0, alternate: 0 } };
   return r;
 }

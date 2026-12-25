@@ -166,6 +166,8 @@ export interface ResultsReport {
   };
   /** D2: the intro test. The whole current test since it started (not the chosen range); the owner picks the version to keep. */
   introTest: IntroTestReport;
+  /** D3: reply matching by thread. Email replies in the range, and those linked by their thread headers from another address. */
+  threadMatch: { enabled: boolean; emailReplies: number; byThread: number; leadsByThread: number };
 }
 
 // ---------------------------------------------------------------- queries
@@ -517,6 +519,18 @@ async function bestTimeStats(w: Window, enabled: boolean, callWindow: { callStar
   };
 }
 
+/** D3: email replies handled in the range, and how many of them were linked by thread from another address (this tenant only). */
+async function threadMatchStats(w: Window, enabled: boolean): Promise<ResultsReport['threadMatch']> {
+  const rows = await prisma.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
+    SELECT count(*) AS replies,
+           count(*) FILTER (WHERE x.metadata->>'linkedByThread' IS NOT NULL) AS thread,
+           count(DISTINCT x."leadId") FILTER (WHERE x.metadata->>'linkedByThread' IS NOT NULL) AS leads
+    FROM "AiRepEvent" x
+    WHERE x."tenantId" = ${w.tenantId} AND x."createdAt" >= ${lo(w)} AND x."createdAt" < ${hi(w)} AND x.type = 'REPLY_RECEIVED' AND x.channel = 'EMAIL'`);
+  const r = rows[0] ?? {};
+  return { enabled, emailReplies: n(r.replies), byThread: n(r.thread), leadsByThread: n(r.leads) };
+}
+
 // ---------------------------------------------------------------- the report
 
 export async function getResults(tenantId: string, input: { from?: string; to?: string; days?: number } = {}, now: Date = new Date()): Promise<ResultsReport> {
@@ -524,9 +538,9 @@ export async function getResults(tenantId: string, input: { from?: string; to?: 
   const range = resolveRange(zone, input, now);
   const w: Window = { tenantId, from: range.fromUtc, to: range.toUtc };
   const settings = await getReportSettings(tenantId);
-  const rep = await prisma.aiRepSettings.findUnique({ where: { tenantId }, select: { bestCallTimeEnabled: true, callStart: true, callEnd: true } });
+  const rep = await prisma.aiRepSettings.findUnique({ where: { tenantId }, select: { bestCallTimeEnabled: true, threadMatchEnabled: true, callStart: true, callEnd: true } });
 
-  const [fp, email, calls, messages, time, steps, optOuts, meetings, callTools, actions, bestTime, introTest] = await Promise.all([
+  const [fp, email, calls, messages, time, steps, optOuts, meetings, callTools, actions, bestTime, introTest, threadMatch] = await Promise.all([
     funnelAndProducts(w),
     emailStats(w),
     callStats(w),
@@ -539,6 +553,7 @@ export async function getResults(tenantId: string, input: { from?: string; to?: 
     actionCounts(w),
     bestTimeStats(w, Boolean(rep?.bestCallTimeEnabled), { callStart: rep?.callStart ?? '09:30', callEnd: rep?.callEnd ?? '17:30' }, now),
     introTestReport(tenantId),
+    threadMatchStats(w, Boolean(rep?.threadMatchEnabled)),
   ]);
 
   const f = fp.funnel as unknown as Record<string, number>;
@@ -578,5 +593,6 @@ export async function getResults(tenantId: string, input: { from?: string; to?: 
     },
     bestTime,
     introTest,
+    threadMatch,
   };
 }
