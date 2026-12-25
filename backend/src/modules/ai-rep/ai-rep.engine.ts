@@ -5,7 +5,8 @@
 
 import { bookingActive, bookingStep, readOffered, stripQuoted } from './booking/booking.engine';
 import { fillEmptyBodies } from './ai-rep.email-text';
-import { blockAfterStop, holdUnread, markTold, modelUnavailable, notRead, readChecks, readForStop, readState, recordRead, stopGate, type GateInput } from './ai-rep.stop-gate';
+import { stripOurQuotes } from './ai-rep.quotes';
+import { blockAfterStop, holdUnread, markTold, modelUnavailable, notRead, readChecks, readForStop, readState, recordRead, ownSentTexts, stopGate, tellReplyWaiting, takeRead, type GateInput } from './ai-rep.stop-gate';
 import { gapCandidate } from './ai-rep.gaps';
 import { CallFacts, decideReply } from './ai-rep.reply-brain';
 import { decideStep } from './ai-rep.step-brain';
@@ -20,7 +21,7 @@ import { assertLease, attachLease, LeaseLostError } from './ai-rep.lease';
 import { createOwnerTask, Enrollment, handOver, leadName, notifyOwner, save, stopEnrollment } from './ai-rep.actions';
 import { handleOpenCall, runCallStep } from './ai-rep.call-engine';
 import { addWorkingDays, callTimeZone, check, GuardResult, GuardSettings, resolveTimeZone } from './ai-rep.guard';
-import { classifyReply, findNewReplies, FoundReply, ReplyClassification, SentContext } from './ai-rep.replies';
+import { classifyReply, findNewReplies, MAX_REPLY_CHARS, FoundReply, ReplyClassification, SentContext } from './ai-rep.replies';
 import { nextReplyBatch } from './ai-rep.reply-batch';
 import { isReengagedRun, reengageAllowedAfterRun, reengageBlockedNow, writeReengageEmail } from './ai-rep.reengage';
 import { emailCount, nextPlanAction, planPosition, resolvePlan } from './ai-rep.plan';
@@ -469,6 +470,7 @@ async function readAfterEnd(
     const knowledge = settings.knowledge as AiRepKnowledge;
     const sent = await sentContext(enrollment);
     // Each one is read by itself: a request to stop must not be hidden by a later message.
+    const ours = await ownSentTexts(tenantId, lead.id);
     const stoppers = new Map<string, FoundReply>();
     const failed: string[] = [];
     let shown = { reply: replies[replies.length - 1], result: null as ReplyClassification | null };
@@ -477,10 +479,11 @@ async function readAfterEnd(
       if (stoppers.has(from)) continue;
       let result = alreadyRead?.get(reply.id);
       if (!result) {
-        result = await classifyReply(tenantId, { reply: replyText([reply]), sent, knowledge });
+        const text = replyText([{ ...reply, bodyText: stripOurQuotes(reply.bodyText, ours) }]);
+        result = await classifyReply(tenantId, { reply: text, sent, knowledge });
         if (result.category === 'unsubscribe') await blockAfterStop(tenantId, lead.email, reply.fromAddress);
         // The run is over, so a failed read sets no pause: the next contact of this lead reads it at once.
-        await recordRead(tenantId, lead.id, reply, result, new Date(0));
+        await recordRead(tenantId, lead.id, reply, result, new Date(0), text.length < MAX_REPLY_CHARS);
       }
       if (notRead(result)) failed.push(reply.id);
       if (result.category === 'unsubscribe') {
@@ -544,25 +547,31 @@ async function stopAmongUnread(
   const read = new Map<string, ReplyClassification>();
   let stop = false;
   let retryAt: Date | null = null;
+  let later = false; // over this minute's reads for the business
   const holding: string[] = [];
   for (const reply of others) {
     const before = known.find((row) => row.emailId === reply.id);
-    if (before && before.verdict !== 'UNREADABLE') {
+    if (before && !['UNREADABLE', 'TOO_LONG'].includes(before.verdict)) {
       stop = stop || before.verdict === 'STOP';
       continue;
     }
     const decided = Boolean(before?.decidedAt);
+    if (before?.verdict === 'TOO_LONG') {
+      if (!decided) { retryAt = before.nextTryAt ?? now; holding.push(reply.id); }
+      continue;
+    }
     if (before?.nextTryAt && before.nextTryAt.getTime() > now.getTime()) {
       if (!decided) { retryAt = before.nextTryAt; holding.push(reply.id); }
       continue;
     }
+    if (!takeRead(tenantId, now)) { later = true; continue; }
     const done = await readForStop(input, reply);
     read.set(reply.id, done.result);
     if (done.result.category === 'unsubscribe') stop = true;
     else if (done.retryAt && !decided) { retryAt = done.retryAt; holding.push(reply.id); }
     if (modelUnavailable(done.result)) break;
   }
-  if (!stop && !retryAt) return null;
+  if (!stop && !retryAt) return later ? waitForReading(enrollment, new Date(now.getTime() + 60_000)) : null;
   await assertLease(enrollment);
   if (stop) {
     // The addresses are blocked already; readAfterEnd records every unread message and tells the owner.
@@ -572,6 +581,7 @@ async function stopAmongUnread(
     return { outcome: 'reply', detail: 'unsubscribe' };
   }
   await holdUnread(input, retryAt as Date, holding);
+  await tellReplyWaiting(input, batch[batch.length - 1].at);
   return waitForReading(enrollment, retryAt as Date);
 }
 
@@ -594,10 +604,17 @@ async function handleReplies(
   const input = gateInput(enrollment, lead, settings, now);
   // The model was down the last time this email was tried: not before its time, so an outage costs little.
   const before = await readState(enrollment.tenantId, newest.id);
-  if (!before.decided && before.nextTryAt && before.nextTryAt.getTime() > now.getTime()) return waitForReading(enrollment, before.nextTryAt);
+  if (!before.decided && before.nextTryAt && before.nextTryAt.getTime() > now.getTime()) {
+    await tellReplyWaiting(input, newest.at);
+    return waitForReading(enrollment, before.nextTryAt);
+  }
+  // Our own quoted email and footer are not the sender's words.
+  const ours = await ownSentTexts(enrollment.tenantId, lead.id);
+  const theirs = (reply: FoundReply): FoundReply => ({ ...reply, bodyText: stripOurQuotes(reply.bodyText, ours) });
+  const whole = replyText([theirs(newest)]).length < MAX_REPLY_CHARS;
   const gaps = settings.knowledgeGapsEnabled === true;
   const result: ReplyClassification = await classifyReply(enrollment.tenantId, {
-    reply: replyText(deciding),
+    reply: replyText(deciding.map(theirs)),
     sent: await sentContext(enrollment),
     knowledge,
     ...(gaps ? { gaps } : {}),
@@ -614,10 +631,11 @@ async function handleReplies(
     const retryAt = (await recordRead(enrollment.tenantId, lead.id, newest, result, now)) ?? new Date(now.getTime() + 5 * 60_000);
     await assertLease(enrollment);
     await holdUnread(input, retryAt, [newest.id]);
+    await tellReplyWaiting(input, newest.at);
     return waitForReading(enrollment, retryAt);
   }
   if (result.category === 'unsubscribe') await blockAfterStop(enrollment.tenantId, lead.email, newest.matchedBy === 'THREAD' ? newest.fromAddress : '');
-  await recordRead(enrollment.tenantId, lead.id, newest, result, now);
+  await recordRead(enrollment.tenantId, lead.id, newest, result, now, whole);
   /** D4: the classifier's unanswered question, for the hand-overs below that happen because an answer is missing. */
   const missing = gapCandidate(result.unansweredQuestion, { knowledge, lead, reply: deciding.map((r) => `${r.subject}\n${r.bodyText}`).join('\n') });
   const threadIds = replies.filter((r) => r.matchedBy === 'THREAD').map((r) => r.id);

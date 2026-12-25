@@ -4,6 +4,7 @@
  */
 import { randomUUID } from 'crypto';
 import { cleanOwners, dbEnabled, seedOwner, SeededOwner } from './ai-rep-p4-helpers';
+import { stripOurQuotes } from '../../src/modules/ai-rep/ai-rep.quotes';
 
 process.env.OPENAI_API_KEY = process.env.OPENAI_API_KEY || 'test-key-not-used';
 jest.mock('../../src/config/redis', () => ({ getRedisClient: () => null }));
@@ -398,6 +399,63 @@ d('AI Rep P4: a request to stop is noticed before the next contact', () => {
     expect(await rows()).toBe(0);
     const keys = await prisma.$queryRaw`SELECT conrelid::regclass::text AS "table", confdeltype FROM pg_constraint WHERE contype = 'f' AND conrelid IN ('"AiRepMailCheck"'::regclass, '"AiRepKnowledgeGap"'::regclass)`;
     expect((keys as any[]).map((k) => k.confdeltype)).toEqual(['c', 'c', 'c', 'c']);
+  });
+
+  const sentBody = 'Hi Lena,\n\nWe build CRMs for small teams. Shall we talk?\n\nSam\n\n—\nDon\'t want these emails? Unsubscribe: https://crm.example.invalid/u/abc123';
+  const quoted = sentBody.split('\n').map((l) => `> ${l}`).join('\n');
+  const outlook = `________________________________\nFrom: Sam <rep@ourco.test>\nSent: Thursday\nSubject: Hello\n\n${sentBody.replace('Unsubscribe: https://crm.example.invalid/u/abc123', 'Unsubscribe <https://crm.example.invalid/u/abc123>')}`;
+  it.each([
+    ['top-posted, Gmail', `How much is it?\n\nOn Thu, 3 Dec 2026 at 14:00, Sam <rep@ourco.test> wrote:\n${quoted}`, ['How much is it?']],
+    ['bottom-posted, Gmail', `On Thu, 3 Dec 2026 Sam wrote:\n${quoted}\n\nHow much is it?`, ['How much is it?']],
+    ['inline', '> We build CRMs for small teams. Shall we talk?\nYes, next week.\n> Sam\nAnd the price?\n> Don\'t want these emails? Unsubscribe: https://crm.example.invalid/u/abc123', ['Yes, next week.', 'And the price?']],
+    ['Outlook', `How much is it?\n\n${outlook}`, ['How much is it?']],
+    ['written under an Outlook quote', `${outlook}\n\nPlease unsubscribe me.`, ['Please unsubscribe me.']],
+    ['their own stop above the quote', `Unsubscribe\n\n${quoted}`, ['Unsubscribe']],
+  ])('our quoted email and footer are taken out, their words stay: %s', (_n, reply, kept) => {
+    const left = stripOurQuotes(reply, [sentBody]);
+    for (const words of kept) expect(left).toContain(words);
+    expect(left.replace(/please unsubscribe me\.|^unsubscribe$/gim, '')).not.toMatch(/unsubscribe|small teams/i);
+  });
+
+  it('a reply quoting our footer is classified without it', async () => {
+    const w = await world();
+    await prisma.email.updateMany({ where: { tenantId: w.o.tenantId, status: 'SENT' }, data: { bodyText: sentBody } });
+    await w.receive(`How much is it?\n\n> Don't want these emails? Unsubscribe: https://crm.example.invalid/u/abc123`);
+    await w.run();
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).not.toMatch(/unsubscribe/i);
+  });
+
+  it('an email longer than the maximum is never clear: it holds until a person decides', async () => {
+    const w = await world({ status: 'COMPLETED', outcome: 'NO_RESPONSE', nextActionAt: null });
+    await w.receive(`${'x '.repeat(9000)}STOPNOW ${'y '.repeat(12000)}`);
+    await w.again();
+    await w.run();
+    expect(outbox).toEqual([]);
+    expect(await check(w)).toMatchObject({ verdict: 'TOO_LONG' });
+    expect((await check(w)).toldAt).not.toBeNull();
+  });
+
+  it('old mail of one business is read at most thirty times a minute', async () => {
+    const w = await world();
+    const more = [await w.addLead(), await w.addLead(), await w.addLead()];
+    for (const who of [w, ...more]) {
+      for (let i = 0; i < 12; i++) await w.receive(`old note ${i}`, who.lead.email);
+      await prisma.aiRepEnrollment.update({ where: { id: who.row.id }, data: { lastInboundAt: NOW } });
+    }
+    for (const who of [w, ...more]) await processEnrollment(who.row.id, DUE);
+    expect(reads).toHaveLength(30);
+    for (const who of [w, ...more]) await processEnrollment(who.row.id, after(20));
+    expect(reads.length).toBeGreaterThan(30);
+  });
+
+  it('in an outage the owner is told once about a reply that has waited over an hour', async () => {
+    const w = await world();
+    await w.receive('I want to buy', w.lead.email, { receivedAt: new Date(DUE.getTime() - 2 * 60 * 60_000) });
+    modelDown = true;
+    for (let i = 0; i < 4; i++) await w.run(after(i * 200));
+    const waiting = await prisma.notification.findMany({ where: { tenantId: w.o.tenantId, title: 'A reply has been waiting over an hour' } });
+    expect(waiting).toHaveLength(1);
   });
 
   it('do not contact stops a lead as before, without the model', async () => {

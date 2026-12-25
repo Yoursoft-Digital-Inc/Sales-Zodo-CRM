@@ -324,8 +324,15 @@ Code `ai-rep.stop-gate.ts`, tests `ai-rep-p4-stops.db.test.ts`, table `AiRepMail
 - The check runs right before the AI contacts a lead: a planned email, call or message, an answer, a meeting offer, a meeting
   reminder, an approval. Whatever ended an earlier run (a person, a booking, no response), a lead added again is checked at its
   first contact. Confirmations, moves and cancellations are not checked. Messages a person sends are not checked.
-- What is read: received mail from the lead's own address (no switch), and mail from others in the AI's email threads only while
-  thread matching is on. Bounces, our own mail and our own people are left out before any limit.
+- What is read: received mail from the lead's address and from every address the AI wrote to them at (no switch, moved to the
+  trash included), and mail from others in the AI's email threads while thread matching is on. A colleague who is also a lead
+  the AI is working counts in the thread even with matching off; who answers them does not change. Bounces, our own mail and
+  our own people are left out before any limit.
+- Our own quoted email and unsubscribe footer are taken out before a reply is classified (`ai-rep.quotes.ts`).
+- Up to 20,000 characters of an email are read. A longer one is never "clear": it holds contact until a person, told about it,
+  resumes the run or adds the lead again. A message the model provider refuses (400, 413, 422) goes to a person; only an
+  outage is retried. An owner hears once per lead when a reply has waited over an hour in an outage.
+- At most 30 earlier emails of a business are read in one worker minute; the other leads wait their turn.
 - Each email is read by the model once. The verdict (stop, clear, unreadable) is kept, and the reply handling writes the same
   record, so it is not read again. A reply already classified before this release is taken as read.
 - A stop puts the address (and the other sender) on the do-not-email list; the run stops as `OPTED_OUT`. If a person takes the

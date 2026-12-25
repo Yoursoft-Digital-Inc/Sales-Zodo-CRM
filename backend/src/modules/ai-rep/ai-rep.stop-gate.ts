@@ -16,10 +16,13 @@ import type { Enrollment } from './ai-rep.actions';
 import { fillEmptyBodies } from './ai-rep.email-text';
 import { logEvent } from './ai-rep.events';
 import { withTenantLock } from './ai-rep.lock';
+import { stripOurQuotes } from './ai-rep.quotes';
 import {
+  AI_EMAIL_EVENTS,
   classifyReply,
   excludedAddresses,
   isMailSystemAddress,
+  MAX_REPLY_CHARS,
   modelUnavailable,
   NOT_MAIL_SYSTEM,
   notRead,
@@ -35,6 +38,12 @@ export const STOP_LOOKBACK_DAYS = 90;
 /** Emails of one lead read by the model in one pass; the lead is held until the rest have been read too. */
 export const STOP_READS_PER_PASS = 10;
 const MAX_CANDIDATES = 500;
+/** The most of one email that is read for a stop. A longer one is never taken as clear. */
+export const STOP_MAX_CHARS = 20_000;
+/** Earlier emails of one business read by the model in one worker tick; the other leads wait their turn. */
+export const STOP_READS_PER_TENANT_TICK = 30;
+const HOUR = 60 * MINUTE;
+const WAITING_TITLE = 'A reply has been waiting over an hour';
 const RETRY_MINUTES = [5, 15, 60, 180];
 const HELD_TITLE = 'AI Sales Rep is holding contact: an email is not checked yet';
 const STOPPED_REASON = 'The lead asked not to be emailed again';
@@ -60,7 +69,6 @@ export interface MailToRead {
   fromAddress: string;
 }
 
-const literal = (value: string) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export { modelUnavailable, notRead };
@@ -76,7 +84,7 @@ export async function readState(tenantId: string, emailId: string): Promise<{ ne
 
 /** The owner was told that these emails could not be read. */
 export async function markTold(tenantId: string, emailIds: string[]): Promise<void> {
-  await prisma.aiRepMailCheck.updateMany({ where: { tenantId, emailId: { in: emailIds }, verdict: 'UNREADABLE', toldAt: null }, data: { toldAt: new Date() } });
+  await prisma.aiRepMailCheck.updateMany({ where: { tenantId, emailId: { in: emailIds }, verdict: { in: ['UNREADABLE', 'TOO_LONG'] }, toldAt: null }, data: { toldAt: new Date() } });
 }
 
 /**
@@ -85,7 +93,7 @@ export async function markTold(tenantId: string, emailIds: string[]): Promise<vo
  */
 export async function decideUnreadable(enrollment: Enrollment, userId: string): Promise<void> {
   const { tenantId, leadId } = enrollment;
-  const where = { tenantId, leadId, verdict: 'UNREADABLE', toldAt: { not: null }, decidedAt: null };
+  const where = { tenantId, leadId, verdict: { in: ['UNREADABLE', 'TOO_LONG'] }, toldAt: { not: null }, decidedAt: null };
   const rows = await prisma.aiRepMailCheck.findMany({ where, select: { emailId: true } });
   if (!rows.length) return;
   const emailIds = rows.map((r) => r.emailId);
@@ -97,13 +105,25 @@ export async function decideUnreadable(enrollment: Enrollment, userId: string): 
 }
 
 /** Keeps the verdict of an email the classifier was asked about, wherever it was asked. A stop must be blocked first. */
-export async function recordRead(tenantId: string, leadId: string, email: { id: string; fromAddress: string }, result: ReplyClassification, now: Date): Promise<Date | null> {
-  const verdict = result.category === 'unsubscribe' ? 'STOP' : notRead(result) ? 'UNREADABLE' : 'CLEAR';
+export async function recordRead(
+  tenantId: string,
+  leadId: string,
+  email: { id: string; fromAddress: string },
+  result: ReplyClassification,
+  now: Date,
+  /** Was the whole email read? */
+  complete = true,
+  tooLong = false,
+): Promise<Date | null> {
+  const verdict = result.category === 'unsubscribe' ? 'STOP' : tooLong ? 'TOO_LONG' : notRead(result) ? 'UNREADABLE' : 'CLEAR';
+  // Only a part was read: the check reads the rest before the next contact.
+  if (verdict === 'CLEAR' && !complete) return null;
   const before = await prisma.aiRepMailCheck.findFirst({ where: { tenantId, emailId: email.id }, select: { attempts: true, verdict: true } });
   // A verdict once reached is not undone by a later failed read.
   if (verdict === 'UNREADABLE' && before && before.verdict !== 'UNREADABLE') return null;
   const attempts = (before?.attempts ?? 0) + 1;
-  const nextTryAt = verdict === 'UNREADABLE' ? new Date(now.getTime() + RETRY_MINUTES[Math.min(attempts, RETRY_MINUTES.length) - 1] * MINUTE) : null;
+  const wait = verdict === 'TOO_LONG' ? 24 * 60 : RETRY_MINUTES[Math.min(attempts, RETRY_MINUTES.length) - 1];
+  const nextTryAt = verdict === 'UNREADABLE' || verdict === 'TOO_LONG' ? new Date(now.getTime() + wait * MINUTE) : null;
   // A meeting guest who is not a lead has no lead to keep it under.
   const data = { leadId: leadId.startsWith('meeting:') ? null : leadId, fromAddress: (email.fromAddress || '').slice(0, 320), verdict, attempts, nextTryAt };
   try {
@@ -125,13 +145,32 @@ export async function blockAfterStop(tenantId: string, leadEmail: string | null 
   if (fromAddress?.trim() && !(leadEmail && same(leadEmail, fromAddress))) await outreachService.suppress(tenantId, fromAddress, 'UNSUBSCRIBED', 'ai-rep');
 }
 
+/** The emails the AI sent this lead, as they went out: what is taken out of a reply before it is read. */
+export async function ownSentTexts(tenantId: string, leadId: string): Promise<string[]> {
+  const events = await prisma.aiRepEvent.findMany({
+    where: { tenantId, leadId, type: { in: AI_EMAIL_EVENTS }, emailId: { not: null } },
+    select: { emailId: true },
+    orderBy: { createdAt: 'desc' },
+    take: 40,
+  });
+  if (!events.length) return [];
+  const sent = await prisma.email.findMany({ where: { tenantId, id: { in: events.map((e) => e.emailId as string) } }, select: { bodyText: true } });
+  return sent.map((m) => m.bodyText || '');
+}
+
 /** Reads one email for a request to stop and keeps the verdict. */
 export async function readForStop(input: GateInput, email: MailToRead): Promise<{ result: ReplyClassification; retryAt: Date | null }> {
   const { tenantId, lead, now } = input;
   await fillEmptyBodies(tenantId, [email]);
-  const result = await classifyReply(tenantId, { reply: `Subject: ${email.subject}\n${email.bodyText}`, sent: [], knowledge: input.settings.knowledge as AiRepKnowledge });
-  if (result.category === 'unsubscribe') await blockAfterStop(tenantId, lead.email, email.fromAddress);
-  return { result, retryAt: await recordRead(tenantId, lead.id, email, result, now) };
+  const own = stripOurQuotes(email.bodyText, await ownSentTexts(tenantId, lead.id));
+  let text = `Subject: ${email.subject}\n${own}`;
+  const tooLong = text.length > STOP_MAX_CHARS;
+  // Beyond the maximum the start and the end are looked at: a stop there still counts, anything else is "not read".
+  if (tooLong) text = `${text.slice(0, STOP_MAX_CHARS / 2)}\n[...]\n${text.slice(-STOP_MAX_CHARS / 2)}`;
+  const read = await classifyReply(tenantId, { reply: text, sent: [], knowledge: input.settings.knowledge as AiRepKnowledge, maxChars: STOP_MAX_CHARS + 10 });
+  if (read.category === 'unsubscribe') await blockAfterStop(tenantId, lead.email, email.fromAddress);
+  const result: ReplyClassification = tooLong && read.category !== 'unsubscribe' ? { category: 'other', summary: '', answer: null, confident: false } : read;
+  return { result, retryAt: await recordRead(tenantId, lead.id, email, result, now, true, tooLong) };
 }
 
 /** The received emails that could hold this lead's request to stop, newest first. */
@@ -140,23 +179,50 @@ async function candidates(input: GateInput): Promise<MailToRead[]> {
   const email = (lead.email || '').trim();
   const first = await prisma.aiRepEvent.findFirst({ where: { tenantId, leadId: lead.id }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
   const since = new Date(Math.min(first?.createdAt.getTime() ?? now.getTime(), now.getTime()) - STOP_LOOKBACK_DAYS * DAY);
-  const find = (match: Prisma.EmailWhereInput[]) =>
-    prisma.email.findMany({
-      where: { tenantId, status: 'RECEIVED', deletedAt: null, AND: [{ OR: [{ receivedAt: { gt: since } }, { receivedAt: null, createdAt: { gt: since } }] }, ...match] },
-      select: { id: true, subject: true, bodyText: true, fromAddress: true, receivedAt: true, createdAt: true },
-      orderBy: [{ receivedAt: { sort: 'desc', nulls: 'first' } }, { createdAt: 'desc' }],
-      take: MAX_CANDIDATES,
-    });
-  const own = email ? await find([{ fromAddress: { equals: literal(email), mode: 'insensitive' } }]) : [];
+  // Deleting an email (moving it to the trash) does not take back what it says.
+  const find = async (ids: string[], match: Prisma.EmailWhereInput[] = []) =>
+    ids.length
+      ? prisma.email.findMany({
+          where: { id: { in: ids }, tenantId, status: 'RECEIVED', AND: [{ OR: [{ receivedAt: { gt: since } }, { receivedAt: null, createdAt: { gt: since } }] }, ...match] },
+          select: { id: true, subject: true, bodyText: true, fromAddress: true, receivedAt: true, createdAt: true },
+          orderBy: [{ receivedAt: { sort: 'desc', nulls: 'first' } }, { createdAt: 'desc' }],
+          take: MAX_CANDIDATES,
+        })
+      : [];
+  // The lead's address now, and every address the AI wrote to them at: correcting an address loses nothing.
+  const addresses = new Set([email.toLowerCase()].filter(Boolean));
+  const mine = await prisma.aiRepEvent.findMany({ where: { tenantId, leadId: lead.id, type: { in: AI_EMAIL_EVENTS }, emailId: { not: null } }, select: { emailId: true }, orderBy: { createdAt: 'desc' }, take: 40 });
+  if (mine.length) {
+    const sent = await prisma.email.findMany({ where: { tenantId, id: { in: mine.map((e) => e.emailId as string) } }, select: { toAddresses: true } });
+    for (const to of sent.flatMap((m) => (Array.isArray(m.toAddresses) ? (m.toAddresses as unknown[]) : []))) {
+      const address = String(typeof to === 'string' ? to : ((to as { email?: unknown })?.email ?? '')).trim().toLowerCase();
+      if (address) addresses.add(address);
+    }
+  }
+  // Raw, so the two indexes are used: lower(sender) and the References ids.
+  const fromIds = addresses.size
+    ? await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT "id" FROM "Email" WHERE "tenantId" = ${tenantId} AND lower("fromAddress") IN (${Prisma.join([...addresses])})`)
+    : [];
+  const own = await find(fromIds.map((r) => r.id));
   let others: typeof own = [];
-  if (settings.threadMatchEnabled === true && enrollment) {
+  // Without thread matching, mail in the thread counts only from a colleague the AI is also working: elsewhere their
+  // mail is taken as being about themselves alone.
+  if (enrollment) {
     const { ids, senders } = await sentThreadIds(enrollment);
     if (ids.length) {
-      const rows = (await find([{ OR: [{ threadId: { in: ids } }, { referenceIds: { hasSome: ids } }] }, ...NOT_MAIL_SYSTEM])).filter(
-        (r) => !isMailSystemAddress(r.fromAddress) && !(email && same(r.fromAddress, email)) && !senders.some((s) => same(s, r.fromAddress)),
+      const inThread = await prisma.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "Email" WHERE "tenantId" = ${tenantId} AND ("threadId" IN (${Prisma.join(ids)}) OR "referenceIds" && ARRAY[${Prisma.join(ids)}]::text[])`,
       );
-      const team = rows.length ? await excludedAddresses(tenantId, rows.map((r) => r.fromAddress), lead.id) : new Set<string>();
+      const rows = (await find(inThread.map((r) => r.id), NOT_MAIL_SYSTEM)).filter(
+        (r) => !isMailSystemAddress(r.fromAddress) && !addresses.has(r.fromAddress.trim().toLowerCase()) && !senders.some((s) => same(s, r.fromAddress)),
+      );
+      // Our own people are left out. A colleague the AI also works counts here: their "stop" in this thread is about it.
+      const team = rows.length ? await excludedAddresses(tenantId, rows.map((r) => r.fromAddress), lead.id, false) : new Set<string>();
       others = rows.filter((r) => !team.has(r.fromAddress.trim().toLowerCase()));
+      if (settings.threadMatchEnabled !== true && others.length) {
+        const working = await excludedAddresses(tenantId, others.map((r) => r.fromAddress), lead.id);
+        others = others.filter((r) => working.has(r.fromAddress.trim().toLowerCase()));
+      }
     }
   }
   const all = new Map([...own, ...others].map((r) => [r.id, r]));
@@ -192,7 +258,7 @@ async function tellOwnerHeld(input: GateInput): Promise<void> {
       title: HELD_TITLE,
       message:
         'The AI could not read an email to see whether it asks to stop, so it sends nothing to that lead and tries again by itself. ' +
-        'The lead\'s timeline shows it. If it stays, read the email yourself. Then pause and resume the lead, or add it again, ' +
+        'The lead\'s timeline shows it. If it stays, read the email yourself (also in the trash). Then pause and resume the lead, or add it again, ' +
         'and the AI goes on without that email. If it asks to stop, mark the lead do not contact.',
       type: 'WARNING',
       actionUrl: `/leads/${enrollment.leadId}`,
@@ -215,6 +281,51 @@ export async function holdUnread(input: GateInput, retryAt: Date, emailIds: stri
   return { ok: false, retryAt, reason };
 }
 
+/** The reads of each business in the current worker tick (a minute), in this process. */
+const tickReads = new Map<string, { tick: number; used: number }>();
+export function takeRead(tenantId: string, now: Date): boolean {
+  const tick = Math.floor(now.getTime() / MINUTE);
+  const entry = tickReads.get(tenantId);
+  if (!entry || entry.tick !== tick) {
+    tickReads.set(tenantId, { tick, used: 1 });
+    return true;
+  }
+  if (entry.used >= STOP_READS_PER_TENANT_TICK) return false;
+  entry.used++;
+  return true;
+}
+
+/**
+ * During an outage a reply is kept unread, so a keen lead would hear nothing: after an hour the owner is told, once per
+ * lead until the lead's emails can be read again.
+ */
+export async function tellReplyWaiting(input: GateInput, receivedAt: Date): Promise<void> {
+  const { tenantId, lead, enrollment, now } = input;
+  if (!enrollment || now.getTime() - receivedAt.getTime() < HOUR) return;
+  const userId = enrollment.ownerUserId;
+  const actionUrl = `/leads/${lead.id}`;
+  try {
+    await withTenantLock(tenantId, 'stop-notice', async () => {
+      const first = await prisma.aiRepMailCheck.findFirst({ where: { tenantId, leadId: lead.id, verdict: 'UNREADABLE', decidedAt: null }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
+      if (!first) return;
+      const seen = await prisma.notification.findFirst({ where: { tenantId, userId, title: WAITING_TITLE, actionUrl, createdAt: { gte: first.createdAt } }, select: { id: true } });
+      if (seen) return;
+      await notificationsService.create({
+        userId,
+        tenantId,
+        title: WAITING_TITLE,
+        message: 'This lead wrote and the AI cannot read it at the moment, so nothing has been answered. Please read the email and answer them if it is urgent.',
+        type: 'WARNING',
+        actionUrl,
+        actionLabel: 'Open lead',
+        metadata: { source: 'ai-rep', enrollmentId: enrollment.id },
+      });
+    });
+  } catch (error) {
+    logger.warn('[AI Rep] could not tell the owner about a waiting reply', { leadId: lead.id, error: (error as Error).message });
+  }
+}
+
 async function judge(input: GateInput): Promise<StopGate> {
   const { tenantId, lead, enrollment, settings, now } = input;
   const stopped: StopGate = { ok: false, block: 'STOP', reason: STOPPED_REASON, outcome: 'OPTED_OUT' };
@@ -228,7 +339,7 @@ async function judge(input: GateInput): Promise<StopGate> {
   }
   // With the AI Sales Rep switched off nothing is read.
   if (!settings.enabled) return { ok: true };
-  let unread = mail.filter((m) => (checked.get(m.id)?.verdict ?? 'UNREADABLE') === 'UNREADABLE');
+  let unread = mail.filter((m) => ['UNREADABLE', 'TOO_LONG'].includes(checked.get(m.id)?.verdict ?? 'UNREADABLE'));
   if (!unread.length) return { ok: true };
 
   // Already classified when it arrived (also before this table existed): that reading counts.
@@ -240,6 +351,8 @@ async function judge(input: GateInput): Promise<StopGate> {
     const data = (event.metadata ?? {}) as { category?: string; confident?: boolean };
     const email = unread.find((m) => m.id === event.emailId);
     if (!email || !data.category || (data.category === 'other' && !data.confident)) continue;
+    // That reading saw only the start of a long email.
+    if (`Subject: ${email.subject}\n${email.bodyText}`.length > MAX_REPLY_CHARS) continue;
     if (data.category === 'unsubscribe') continue; // read again: the block may never have been written
     await recordRead(tenantId, lead.id, email, { category: data.category as ReplyClassification['category'], summary: 'read', answer: null, confident: true }, now);
     unread = unread.filter((m) => m.id !== email.id);
@@ -259,7 +372,7 @@ async function judge(input: GateInput): Promise<StopGate> {
       continue;
     }
     // While the model is down one try per pass is enough.
-    if (down || reads >= STOP_READS_PER_PASS) { if (!decided) left++; continue; }
+    if (down || reads >= STOP_READS_PER_PASS || !takeRead(tenantId, now)) { if (!decided) left++; continue; }
     reads++;
     const { result, retryAt } = await readForStop(input, email);
     if (result.category === 'unsubscribe') {

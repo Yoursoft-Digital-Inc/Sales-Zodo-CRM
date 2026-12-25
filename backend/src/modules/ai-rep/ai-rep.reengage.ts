@@ -22,6 +22,7 @@ import { leadName, notifyOwner, stopEnrollment, type Enrollment } from './ai-rep
 import { resolveTimeZone, startOfLocalDayIn } from './ai-rep.guard';
 import { withTenantLock } from './ai-rep.lock';
 import { resolvePlan } from './ai-rep.plan';
+import { AI_EMAIL_EVENTS } from './ai-rep.replies';
 import { getSettings, knowledgeMissing } from './ai-rep.settings';
 import { tagSafe } from './ai-rep.text';
 import type { ReengageReport } from './ai-rep.types';
@@ -161,7 +162,7 @@ async function bookedByLead(e: Enrollment, person: LeadRow[]): Promise<boolean> 
 
 /** Every email the AI sent to this person, in any run: its row ids, message ids and the addresses it was sent from. */
 async function aiEmails(tenantId: string, leadIds: string[]): Promise<{ rowIds: string[]; ids: string[]; senders: string[] }> {
-  const events = await prisma.aiRepEvent.findMany({ where: { tenantId, leadId: { in: leadIds }, type: { in: ['EMAIL_SENT', 'AUTO_REPLIED'] }, emailId: { not: null } }, select: { emailId: true } });
+  const events = await prisma.aiRepEvent.findMany({ where: { tenantId, leadId: { in: leadIds }, type: { in: AI_EMAIL_EVENTS }, emailId: { not: null } }, select: { emailId: true } });
   if (!events.length) return { rowIds: [], ids: [], senders: [] };
   const rowIds = events.map((e) => e.emailId as string);
   const sent = await prisma.email.findMany({ where: { tenantId, id: { in: rowIds } }, select: { messageId: true, fromAddress: true } });

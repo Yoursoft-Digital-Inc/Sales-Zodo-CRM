@@ -9,5 +9,8 @@ export const readState = async () => ({ nextTryAt: null, decided: false });
 export const markTold = async () => undefined;
 export const decideUnreadable = async () => undefined;
 export const notRead = () => false;
+export const ownSentTexts = async () => [];
+export const takeRead = () => true;
+export const tellReplyWaiting = async () => undefined;
 export const readChecks = async () => [];
 export const modelUnavailable = () => false;

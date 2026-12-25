@@ -5099,6 +5099,7 @@ model Email {
   @@index([sentById])
   @@index([messageId])
   @@index([threadId])
+  @@index([referenceIds], type: Gin, map: "Email_referenceIds_idx")
   @@index([isRead])
   @@index([isImportant])
   @@index([snoozedUntil])
