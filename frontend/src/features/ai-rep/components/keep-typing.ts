@@ -9,11 +9,13 @@ const stable = (value: unknown): string =>
 const same = (a: unknown, b: unknown) => stable(a) === stable(b);
 const keyOf = (f: Faq) => f.question.trim().toLowerCase();
 
-/** Typed FAQs, with the stored changes to rows that were not touched and the FAQs added since `before`. */
+/** Typed FAQs, with the stored changes and deletions of rows that were not touched and the FAQs added since `before`. */
 function mergeFaqs(typed: Faq[], before: Faq[], next: Faq[]): Faq[] {
-  const rows = typed.map((row) => {
-    const untouched = before.some((f) => same(f, row));
-    return (untouched && next.find((f) => keyOf(f) === keyOf(row))) || row;
+  const rows = typed.flatMap((row) => {
+    if (!before.some((f) => same(f, row))) return [row];
+    // An untouched row follows what is stored: changed there, it changes here; deleted there, it goes.
+    const stored = next.find((f) => keyOf(f) === keyOf(row));
+    return stored ? [stored] : [];
   });
   const known = new Set([...before, ...typed].map(keyOf));
   return [...rows, ...next.filter((f) => !known.has(keyOf(f)))];

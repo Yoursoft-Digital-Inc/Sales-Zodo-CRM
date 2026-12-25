@@ -16,8 +16,6 @@ const MAX_FAQS = 40;
 const MAX_LIST = 100;
 const MAX_LINKED_LEADS = 5;
 const MAX_TOP = 5;
-const SIMILAR_AMONG = 200;
-const SIMILAR_SHARE = 0.75;
 
 // ---------------------------------------------------------------- cleaning and grouping
 
@@ -26,6 +24,46 @@ const FOR_A_PERSON =
   /\b(discounts?|contracts?|complain\w*|complaints?|lawyers?|attorneys?|legal|lawsuits?|sue)\b|\b(speak|talk|chat)\s+(to|with)\s+(a\s+|an\s+|your\s+)?(real\s+)?(person|human|someone|somebody|manager|representative|rep)\b|\breal person\b/i;
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Names that are also everyday words. Such a word is taken out only where it is clearly used as the person's name. */
+const WORD_NAMES = new Set(
+  ('april art august autumn banks bell best bill black bond brown bush case cash chase cloud cook day drew english faith field ford frank free french glass grace grant gray green ' +
+    'guy hall hand high hill hope house hunter joy june king lake land law light little long love main march mark may mayor miles moon new page park pat penny price ray rice rich ' +
+    'rose sales savage short small snow stone summer sunny support team trial van wade ward waters web west north south east white will winter wise wood young ' +
+    'access basic business card data design digital global growth link media premium pro smart solutions standard store systems tech trade')
+    .split(' '),
+);
+
+/** Dates and year ranges have as many digits as a phone number but are part of the question. */
+const DATES = /(?<![\d+][-.]?)(?:(?:19|20)\d\d([-.])\d{1,2}\1\d{1,2}|\d{1,2}([-.])\d{1,2}\2(?:19|20)\d\d|(?:19|20)\d\d\s?-\s?(?:19|20)\d\d)(?![-.]?\d)/g;
+
+/** Takes out what looks like a phone number; dates and round quantities ("1000000 records") stay. */
+function dropPhones(text: string): string {
+  const dates: string[] = [];
+  return text
+    .replace(DATES, (date) => `\ue000${String.fromCharCode(0xe100 + dates.push(date) - 1)}`)
+    .replace(/\+?\d(?:[\s().-]*\d){6,}/g, (found) => (/^(?:[1-9]\d{0,5}000|[1-9]\d{0,2}(?: \d{3})* 000)$/.test(found) && found.replace(/\D/g, '').length <= 9 ? found : ' '))
+    .replace(/\ue000(.)/g, (_mark, index: string) => dates[index.charCodeAt(0) - 0xe100] ?? '');
+}
+
+/** The lead's own name and company, out of the question. */
+function dropNames(text: string, lead: { firstName?: string | null; lastName?: string | null; companyName?: string | null }): string {
+  const [first, last, company] = [lead.firstName, lead.lastName, lead.companyName].map((n) => (n || '').trim());
+  const word = (pattern: string, flags = 'giu') => new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])(['\u2019]s)?`, flags);
+  let out = text;
+  if (first && last) out = out.replace(word(`${escape(first)}\\s+${escape(last)}|${escape(last)},\\s*${escape(first)}`), ' ');
+  for (const name of [company, first, last]) {
+    if (name.length < 2) continue;
+    if (!WORD_NAMES.has(name.toLowerCase())) {
+      out = out.replace(word(escape(name)), ' ');
+      continue;
+    }
+    // "Mr Price", "I am Will", "this is May": a name. "What is the price?", "Will it work?": not.
+    const written = escape(name[0].toUpperCase() + name.slice(1).toLowerCase());
+    out = out.replace(new RegExp(`(\\b(?:[Mm]rs?|[Mm]s|[Dd]r)\\.?\\s+|\\b(?:[Ii] am|[Ii][\u2019']m|[Mm]y name is|[Tt]his is)\\s+)${written}(?![\\p{L}\\p{N}])`, 'gu'), '$1');
+  }
+  return out;
+}
 
 /**
  * The question as it may be stored, or null when it is not a gap: plain text without tags, links, addresses, numbers that
@@ -44,45 +82,42 @@ export function gapCandidate(
     .replace(/[<>]/g, ' ')
     .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
     .replace(/(?:https?:\/\/|www\.)\S+/gi, ' ')
-    .replace(/[^\s,;()]+@[^\s,;()]+/g, ' ')
-    .replace(/\+?\d(?:[\s().-]*\d){6,}/g, ' ');
-  const { firstName, lastName, companyName } = context.lead;
-  for (const name of [companyName, firstName, lastName]) {
-    const n = (name || '').trim();
-    if (n.length > 1) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(n)}(?![\\p{L}\\p{N}])(['\u2019]s)?`, 'giu'), ' ');
-  }
+    .replace(/[^\s,;()]+@[^\s,;()]+/g, ' ');
+  text = dropNames(dropPhones(text), context.lead);
   text = text.replace(/\s+/g, ' ').replace(/ ([?.!,])/g, '$1').trim().slice(0, MAX_QUESTION).trim();
   if (!/\p{L}{2}/u.test(text) || FOR_A_PERSON.test(text)) return null;
   return text;
 }
 
+/** Only words with no meaning of their own. "US" and "IT" written in capitals are kept (see gapKey). */
 const FILLER = new Set(
   ('a an the is are am was were be been do does did doing can could will would shall should may might you your yours we our us i my me it its ' +
-    'this that these those there any some of for to in on at by with and or so please kindly what whats which how about have has had get gets tell know much')
+    'this that these those there any some of for to in on at by with and or so please kindly what whats which how about have has had get gets tell know')
     .split(' '),
 );
 const PRICE_WORDS = new Set(['price', 'prices', 'priced', 'pricing', 'cost', 'costs', 'costing', 'fee', 'fees', 'rate', 'rates', 'charge', 'charges']);
 
-/** The question reduced to its words: the same question in other words order or with other filler gives the same key. */
+/**
+ * The question reduced to its words: the same question in other words order or with other filler gives the same key.
+ * Only the same key joins two questions.
+ */
 export function gapKey(question: string): string {
   const plain = question
+    .replace(/(?<![\p{L}\p{N}])U\.?S\.?(?:A\.?)?(?![\p{L}\p{N}])/gu, ' usa ')
+    .replace(/(?<![\p{L}\p{N}])IT(?![\p{L}\p{N}'\u2019])/gu, ' infotech ')
     .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
+    // Accents come off Latin letters only: in other scripts the marks are vowels and tones.
+    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
+    .normalize('NFC')
     .toLowerCase()
     .replace(/['\u2019]/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim()
-    .replace(/\bhow much\b/g, 'price');
+    // "How much" asks for a price ("how much is Premium", "how much does it cost"), not for a quantity ("how much storage").
+    .replace(/\bhow much (do|does|will|would) (.*?)\b(cost|charge|be)\b/g, 'price $2')
+    .replace(/\bhow much(?= (is|are|for)\b(?! (included|there|left|allowed|available))|$)/g, 'price');
   const words = plain.split(' ').filter((w) => w && !FILLER.has(w)).map((w) => (PRICE_WORDS.has(w) ? 'price' : w));
   return words.length ? [...new Set(words)].sort().join(' ') : plain;
-}
-
-/** Shared words over the longer list, or 0 when fewer than two words are shared. */
-function similarity(a: string, b: string): number {
-  const x = a.split(' ');
-  const y = new Set(b.split(' '));
-  const shared = x.filter((w) => y.has(w)).length;
-  return shared >= 2 ? shared / Math.max(x.length, y.size) : 0;
 }
 
 /** Keeps one asked question and returns its id (null when it could not be kept: the hand-over goes on). */
@@ -91,17 +126,6 @@ export async function recordGap(tenantId: string, question: string, now: Date = 
     const key = gapKey(question);
     if (!key) return null;
     let found = await prisma.aiRepKnowledgeGap.findUnique({ where: { tenantId_key: { tenantId, key } }, select: { id: true } });
-    if (!found) {
-      const recent = await prisma.aiRepKnowledgeGap.findMany({ where: { tenantId }, orderBy: { lastAskedAt: 'desc' }, take: SIMILAR_AMONG, select: { id: true, key: true } });
-      let best = SIMILAR_SHARE;
-      for (const row of recent) {
-        const share = similarity(key, row.key);
-        if (share >= best) {
-          best = share;
-          found = row;
-        }
-      }
-    }
     if (!found) {
       try {
         const created = await prisma.aiRepKnowledgeGap.create({ data: { tenantId, key, question, firstAskedAt: now, lastAskedAt: now }, select: { id: true } });

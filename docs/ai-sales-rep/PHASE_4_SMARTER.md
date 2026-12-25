@@ -334,7 +334,14 @@ worth it.
   touching a never-say topic.
 - Stored text is plain: tags, links, email addresses, phone numbers and the lead's own name and company are removed, at most 300
   characters. It is never put into a prompt. Other people's names are left to the model to keep out.
-- Grouping is by the words of the question (no model call), as in the plan's rule 6. Table `AiRepKnowledgeGap`; each time asked is a
+- Grouping uses no model call. Only questions with the same key join: lower case, no punctuation, accents removed from Latin
+  letters only (other scripts keep their marks), words with no meaning of their own removed, the words price, cost, fee, rate,
+  charge and "how much is / does it cost" made one word, sorted. "US" and "IT" in capitals are kept, and "how much storage" is
+  not a price question. There is no similarity threshold: when unsure, the questions stay separate.
+- A lead's name that is also an everyday word (Price, Will, May) is removed only where it is clearly a name (first and last
+  name together, after Mr, Ms or Dr, after "I am", "my name is" or "this is"). Dates, year ranges and round quantities are not
+  treated as phone numbers.
+- Table `AiRepKnowledgeGap`; each time asked is a
   `HANDOVER` event with `metadata.gapId`, and every count comes from those events of the business.
 - Answering adds the FAQ and closes the question in one transaction with the settings row locked; the same FAQ question again
   replaces the answer; at 40 FAQs it is refused. `PUT /ai-rep/settings` takes an optional `knowledgeFaqsSeen` (the FAQ questions
