@@ -433,7 +433,7 @@ export type CallGuardResult =
 const MIN_CALL_GAP_WORKING_DAYS = 1;
 export const CONNECTION_NOT_READY = 'The AI calling connection is not ready';
 
-const REGION_ZONE = /^(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)\/[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)?$/;
+export const REGION_ZONE = /^(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)\/[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)?$/;
 
 /**
  * A timezone that may decide calling hours: an IANA region name ("America/Toronto") that Intl knows.
