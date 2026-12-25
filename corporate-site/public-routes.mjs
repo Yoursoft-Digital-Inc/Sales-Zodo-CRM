@@ -6,6 +6,12 @@ export const publicRoutes = new Map([
     [`/${route}/`, `${route}/index.html`],
   ]),
   ...["about-us", "contact-us", "product", "pricing", "book-demo", "sign-in"].map((route) => [`/${route}.html`, `${route}.html`]),
+  // Launch site feature pages, and the older product addresses that now lead to them.
+  ...["automation", "ai-sales-rep", "whatsapp-sms-calls", "leads", "deals", "meeting-booking", "proposals", "invoices"].map((slug) => `features/${slug}`)
+    .concat(["job-management", "customer-crm", "proposals", "invoicing", "mobile-app"].map((slug) => `product/${slug}`)).flatMap((route) => [
+      [`/${route}`, `${route}/index.html`],
+      [`/${route}/`, `${route}/index.html`],
+    ]),
   ["/robots.txt", "robots.txt"],
   ["/sitemap.xml", "sitemap.xml"],
   ["/zodo-site/favicon.png", "favicon.png"],

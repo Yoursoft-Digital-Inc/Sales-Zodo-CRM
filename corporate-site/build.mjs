@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { access, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { buildLaunchSite } from "./launch/build-launch.mjs";
 import { fileURLToPath } from "node:url";
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
@@ -401,7 +402,6 @@ const redirects = [
   ["pricing.html", "/pricing", "ZODO Pricing"],
   ["book-demo.html", "/book-demo", "Book a ZODO Demo"],
   ["demo/index.html", "/book-demo", "Book a ZODO Sales Demo"],
-  ["features/index.html", "/#features", "ZODO Features"],
 ];
 for (const [output, destination, title] of redirects) await writeRedirect(output, destination, title);
 
@@ -413,5 +413,7 @@ ${pages.filter(({ route }) => !sharedCorporateRoutes.has(route)).map(({ route })
     .map(({ url, lastmod }) => `  <url><loc>${url}</loc><lastmod>${lastmod}</lastmod></url>`).join("\n")}
 </urlset>\n`);
 await writeFile(path.join(outputDir, "404.html"), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page not found - ZODO</title><meta name="robots" content="noindex"><link rel="icon" href="/assets/zodofavicon512by512gg.svg"><style>body{font-family:Inter,system-ui,sans-serif;background:#f8fafc;color:#111827;display:grid;min-height:100vh;place-items:center;margin:0;text-align:center}.box{max-width:32rem;padding:2rem}img{width:9rem}h1{font-size:2rem}p{color:#64748b;line-height:1.6}a{display:inline-block;margin-top:1rem;padding:.75rem 1.15rem;border-radius:10px;background:#2563eb;color:white;text-decoration:none;font-weight:700}</style></head><body><main class="box"><img src="/assets/zodofavicon512by512.svg" alt="ZODO"><h1>Page not found</h1><p>The page you requested is not available.</p><a href="/">Return home</a></main></body></html>`);
+
+await buildLaunchSite({ outputDir, writeRedirect, runtimeVersion: sharedAssetVersion });
 
 console.log(`Built ${pages.length} ZODO pages in ${outputDir}`);

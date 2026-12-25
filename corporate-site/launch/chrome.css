@@ -1,0 +1,33 @@
+/* Header and footer. Kept separate, with their own class names, because the older pages (About, Blog, legal) use them too. */
+.zs-top,.zs-foot{--ink:#0f1f29;--line:#d9e0e3;--pad:max(5vw,18px);font:17px/1.55 "Figtree","Segoe UI",sans-serif;box-sizing:border-box;text-align:left}
+.zs-top *,.zs-foot *{box-sizing:border-box}
+.zs-top .in,.zs-foot .in{padding-inline:var(--pad);max-width:1440px;margin-inline:auto}
+.zs-top{position:sticky;top:0;z-index:60;background:#fff;color:var(--ink);border-bottom:1px solid var(--line)}
+.zs-top .in{display:flex;align-items:center;gap:28px;height:68px}
+.zs-brand{display:flex;align-items:center;gap:9px;font:700 25px/1 "Gabarito","Trebuchet MS",sans-serif;text-decoration:none;color:inherit;white-space:nowrap}
+.zs-brand img{width:36px;height:36px;display:block}
+.zs-top nav{display:flex;align-items:center;gap:2px;margin:0 0 0 auto;padding:0;position:static;background:none;width:auto;height:auto}
+.zs-top nav a{padding:12px;color:var(--ink);text-decoration:none;font-weight:500;font-size:17px;border-radius:8px}
+.zs-top nav a:hover{background:#f3f6f7}
+.zs-top nav a[aria-current]{box-shadow:inset 0 -3px 0 #fdbf02;border-radius:0}
+.zs-top nav a.zs-demo{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;margin-left:8px;border-radius:12px;background:var(--ink);color:#fff;font-weight:600}
+.zs-top .menu{display:none;margin-left:auto;border:2px solid var(--ink);background:#fff;color:var(--ink);border-radius:10px;min-height:44px;padding:0 16px;font:600 17px/1 "Figtree","Segoe UI",sans-serif;cursor:pointer}
+.zs-top :focus-visible{outline:3px solid var(--ink);outline-offset:3px;border-radius:6px}
+@media(max-width:1140px){
+  .zs-top .menu{display:block}
+  .zs-top nav{display:none;position:absolute;top:68px;left:0;right:0;background:#fff;flex-direction:column;align-items:stretch;padding:12px var(--pad) 22px;border-bottom:1px solid var(--line);box-shadow:0 24px 30px -20px rgb(15 31 41/.3)}
+  .zs-top nav.open{display:flex;max-height:calc(100dvh - 68px);overflow-y:auto}
+  .zs-top nav a{font-size:19px;padding:14px 4px}
+  .zs-top nav a.zs-demo{margin:10px 0 0;min-height:50px}
+}
+.zs-foot{background:var(--ink);color:#fff}
+.zs-foot .in{padding-block:56px 34px;display:grid;grid-template-columns:1.7fr 1.2fr 1fr 1fr;gap:34px}
+.zs-foot h2{font:700 17px/1.2 "Gabarito","Trebuchet MS",sans-serif;margin:0 0 10px;color:#fff}
+.zs-foot .links a{display:block;padding:7px 0;text-decoration:none;color:#d5dfe4;font-size:17px}
+.zs-foot a:hover{color:#fff;text-decoration:underline}
+.zs-foot .zs-brand{color:#fff;margin-bottom:12px}
+.zs-foot p{margin:0;color:#d5dfe4;max-width:28em;font-size:17px}
+.zs-foot .legal{max-width:none;grid-column:1/-1;border-top:1px solid #31444f;padding-top:20px;font-size:14.5px}
+.zs-foot .legal a{color:#d5dfe4;margin-left:14px;text-decoration:underline;font-size:14.5px}
+.zs-foot :focus-visible{outline:3px solid #fff;outline-offset:3px;border-radius:6px}
+@media(max-width:860px){.zs-foot .in{grid-template-columns:1fr 1fr}.zs-foot .in>:first-child{grid-column:1/-1}}
