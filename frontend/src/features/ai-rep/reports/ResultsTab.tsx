@@ -368,7 +368,9 @@ function GapsCard({ g }: { g: GapsReport }) {
             ? g.enabled
               ? "Not measured yet."
               : "Not measured. Switch on Collect unanswered questions in Settings, Limits and leads."
-            : g.handovers === 0
+            : !g.enabled && g.handovers === 0
+              ? "Off. No new question is collected, and none was passed to you in this period."
+              : g.handovers === 0
               ? "No question was passed to you for a missing answer in this period."
               : "Answer them on the Knowledge tab, and the AI can answer the next lead itself."}
         </p>

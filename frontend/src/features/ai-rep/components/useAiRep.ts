@@ -16,8 +16,11 @@ export function useAiRepSettings() {
   return useQuery({ queryKey: aiRepKeys.settings, queryFn: () => aiRepApi.getSettings(), staleTime: 15_000 });
 }
 
-/** Runs a mutation, refreshes every AI Sales Rep query, and shows a toast. */
-export function useAiRepAction<V>(fn: (vars: V) => Promise<unknown>, success: string) {
+/**
+ * Runs a mutation, refreshes every AI Sales Rep query, and shows a toast. With reloadOnError the queries are also
+ * refreshed after a refusal, for actions where the server may have changed something while refusing.
+ */
+export function useAiRepAction<V>(fn: (vars: V) => Promise<unknown>, success: string, { reloadOnError = false } = {}) {
   const client = useQueryClient();
   const { toast } = useToast();
   return useMutation({
@@ -26,7 +29,10 @@ export function useAiRepAction<V>(fn: (vars: V) => Promise<unknown>, success: st
       toast({ title: success });
       void client.invalidateQueries({ queryKey: aiRepKeys.all });
     },
-    onError: (error) => toast({ title: "Could not do that", description: errorText(error), variant: "destructive" }),
+    onError: (error) => {
+      toast({ title: "Could not do that", description: errorText(error), variant: "destructive" });
+      if (reloadOnError) void client.invalidateQueries({ queryKey: aiRepKeys.all });
+    },
   });
 }
 

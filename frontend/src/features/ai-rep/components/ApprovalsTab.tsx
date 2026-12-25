@@ -24,6 +24,8 @@ function DraftCard({ row }: { row: AiRepEnrollment }) {
       return aiRepApi.approve(row.id, edited ? { subject: edits.subject.trim(), body: edits.body.trim() } : undefined);
     },
     "Approved and sent",
+    // A refusal can stop the run (the draft stays stored), so the list and the lead are read again.
+    { reloadOnError: true },
   );
   const stop = useAiRepAction(() => aiRepApi.stop(row.id), "Stopped");
 
@@ -85,7 +87,8 @@ export function ApprovalsTab() {
         fetchList("WAITING_HUMAN", pageParam?.waiting ?? null, first),
       ]);
       return {
-        rows: [...a.items, ...b.items].filter((r) => r.pendingDraft && (r.pendingDraft.subject || r.pendingDraft.bodyText)),
+        // A stopped or finished run can still hold its draft: only these two statuses can be approved.
+        rows: [...a.items, ...b.items].filter((r) => (r.status === "PENDING_APPROVAL" || r.status === "WAITING_HUMAN") && r.pendingDraft && (r.pendingDraft.subject || r.pendingDraft.bodyText)),
         next: { pending: a.nextCursor, waiting: b.nextCursor } as ApprovalCursors,
       };
     },
