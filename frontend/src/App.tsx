@@ -1,5 +1,6 @@
 // src/App.tsx
 
+import { applyFreshTenantAccess } from "@/features/auth/lib/refresh-tenant-access";
 import { lazy, Suspense, type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -25,7 +26,10 @@ import {
 import { getCurrentAccessContext } from "@/features/auth/services/access-context-service";
 import { WorkspaceBrandingProvider } from "@/features/settings/context/workspace-branding";
 import { getGeneralSettings } from "@/features/settings/services/settings-service";
-import { canPerformAction } from "@/lib/access-control";
+import { setWorkspaceCurrency } from "@/lib/workspace-currency";
+import { canOpenRoute, canPerformAction } from "@/lib/access-control";
+import { BlockedRouteRedirect } from "@/components/BlockedRouteRedirect";
+import { isMacPlatform } from "@/lib/shortcuts";
 import { isOnboardingRequired } from "@/lib/enabled-features";
 import {
   isRoofingProductVariant,
@@ -100,7 +104,6 @@ const LeadSourceDetail = lazy(() => import("./pages/LeadSources/LeadSourceDetail
 const FormBuilderPage = lazy(() => import("./pages/Forms/FormBuilderPage"));
 const PublicFormPage = lazy(() => import("./pages/Forms/PublicFormPage"));
 const CalendarPage = lazy(() => import("./pages/Calendar"));
-const CRMPage = lazy(() => import("./pages/CRMPage"));
 const ClientDetailPage = lazy(() => import("./pages/ClientDetail"));
 const InvoiceList = lazy(() => import("./components/invoices/InvoiceList"));
 const CreateInvoice = lazy(() => import("./components/invoices/CreateInvoice"));
@@ -227,14 +230,37 @@ const LegacyProjectRedirect = () => {
   return <Navigate to={id ? `/deals?dealId=${encodeURIComponent(id)}` : "/deals"} replace />;
 };
 
+const BookingsRedirect = () => {
+  const { bookingId } = useParams();
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  if (bookingId) params.set("bookingId", bookingId);
+  const query = params.toString();
+  return <Navigate to={`/calendar${query ? `?${query}` : ""}`} replace />;
+};
+
+// The expense report lives in Bookkeeping. People who can view reports but not bookkeeping
+// go back to Reports with a short explanation instead of bouncing through a blocked page.
+const ExpensesReportRedirect = () => {
+  if (canOpenRoute("/bookkeeping")) return <Navigate to="/bookkeeping?tab=reports" replace />;
+  return <BlockedRouteRedirect to="/reports" reason="permission" />;
+};
+
 const LegacyProposalRedirect = () => {
   const location = useLocation();
   const token = new URLSearchParams(location.search).get("token")?.trim();
+  if (token) return <Navigate to={`/proposal/sign/${encodeURIComponent(token)}`} replace />;
+  // Old /proposal-view/:id links only work with their ?token. Without it there is
+  // nothing to look up, so say so instead of firing requests for "invalid".
   return (
-    <Navigate
-      to={token ? `/proposal/sign/${encodeURIComponent(token)}` : "/proposal/sign/invalid"}
-      replace
-    />
+    <main className="flex min-h-screen items-center justify-center bg-background px-6 text-center">
+      <div className="max-w-md space-y-3">
+        <h1 className="text-xl font-semibold text-foreground">This proposal link is incomplete</h1>
+        <p className="text-sm text-muted-foreground">
+          The link is missing its access code. Ask the person who sent the proposal to send you the link again.
+        </p>
+      </div>
+    </main>
   );
 };
 
@@ -274,7 +300,10 @@ const WorkspaceThemeSync = () => {
     const loadWorkspaceTheme = async () => {
       try {
         const general = await getGeneralSettings();
-        if (cancelled || isDeviceFollowingSystemTheme()) return;
+        if (cancelled) return;
+        // Home currency for dashboards, reports and other money shown without a record currency.
+        setWorkspaceCurrency(general.currency);
+        if (isDeviceFollowingSystemTheme()) return;
 
         const nextTheme = normalizeWorkspaceTheme(general.theme);
         setTheme(nextTheme);
@@ -511,12 +540,21 @@ const AppRoutes = () => {
         employee: currentAccessContext.employee,
         permissions: currentAccessContext.permissions,
       });
+      // Pick up modules the workspace gained or lost since sign-in (NEW-069).
+      applyFreshTenantAccess(currentAccessContext.tenant);
     } catch {
       // Non-blocking: route/API guards still enforce access server-side.
     }
   }, []);
 
   const handleOpenHelp = useCallback(() => {
+    if (!canOpenRoute("/help")) {
+      toast({
+        title: "Help Center isn't available",
+        description: "Your workspace or role doesn't include the Support module. Ask a workspace admin for access.",
+      });
+      return;
+    }
     navigate("/help");
   }, [navigate]);
 
@@ -645,6 +683,16 @@ const AppRoutes = () => {
         return;
       }
 
+      // While typing in a field, leave the browser's and the field's own shortcuts alone
+      // (Ctrl+N, Ctrl+S, Ctrl+Shift+I…); only the search shortcut above stays global.
+      const target = event.target as HTMLElement | null;
+      const typing = Boolean(
+        target
+          && (target.isContentEditable
+            || /^(input|textarea|select)$/i.test(target.tagName)),
+      );
+      if (typing) return;
+
       if (key === "p" && event.shiftKey) {
         event.preventDefault();
         setCommandPaletteOpen(true);
@@ -681,7 +729,8 @@ const AppRoutes = () => {
         return;
       }
 
-      if (key === "i" && event.shiftKey) {
+      // Ctrl+Shift+I opens the developer tools on Windows and Linux; only take it on a Mac.
+      if (key === "i" && event.shiftKey && (event.metaKey || isMacPlatform())) {
         event.preventDefault();
         void handleImportShortcut();
       }
@@ -899,14 +948,8 @@ const AppRoutes = () => {
             </AccessGuard>
           }
         />
-        <Route
-          path="/crm"
-          element={
-            <AccessGuard featureId={["leads", "clients"]} anyOf={["leads.view", "clients.view"]}>
-              <CRMPage />
-            </AccessGuard>
-          }
-        />
+        {/* /crm was an in-app marketing page that nothing linked to (UX-213); old links land on the dashboard. */}
+        <Route path="/crm" element={<Navigate to="/dashboard" replace />} />
 
         <Route path="/projects" element={<Navigate to="/deals" replace />} />
         <Route path="/projects/add" element={<Navigate to="/deals?create=1" replace />} />
@@ -1096,6 +1139,9 @@ const AppRoutes = () => {
 
         {/* ========== BUSINESS ROUTES ========== */}
         <Route path="/services" element={<AccessGuard featureId="finance" permissionModule="services" action="view"><ServicesPage /></AccessGuard>} />
+        {/* Bookings live in the Calendar now; keep old links and bookmarks working. */}
+        <Route path="/bookings" element={<BookingsRedirect />} />
+        <Route path="/bookings/:bookingId" element={<BookingsRedirect />} />
         {/* <Route
           path="/bookings"
           element={
@@ -1269,7 +1315,7 @@ const AppRoutes = () => {
         />
         <Route
           path="/reports/expenses"
-          element={<Navigate to="/bookkeeping?tab=reports" replace />}
+          element={<ExpensesReportRedirect />}
         />
         <Route
           path="/reports/custom"

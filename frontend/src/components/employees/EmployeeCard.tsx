@@ -25,7 +25,7 @@ export const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, onView, on
   const name = `${employee.firstName} ${employee.lastName}`.trim();
   const items: any[] = [{ label: 'View Profile', icon: 'eye', run: () => onView?.(employee) }];
   if (onEdit) items.push({ label: 'Edit Employee', icon: 'pencil', run: () => onEdit(employee) });
-  if (onDelete) items.push('divider', { label: 'Delete Employee', icon: 'trash', tone: 'danger', run: () => onDelete(employee) });
+  if (onDelete) items.push('divider', { label: 'Deactivate Employee', icon: 'archive', tone: 'danger', run: () => onDelete(employee) });
   const tone = EMPLOYEE_STATUS_TONE[employee.status] ?? 'muted';
 
   return (
@@ -63,7 +63,7 @@ export const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, onView, on
         </div>
         <div>
           <dt>Email</dt>
-          <dd style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{employee.email || '—'}</dd>
+          <dd style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }} title={employee.email || undefined}>{employee.email || '—'}</dd>
         </div>
         <div>
           <dt>Phone</dt>

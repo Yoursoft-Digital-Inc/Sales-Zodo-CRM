@@ -6,7 +6,10 @@ const { get } = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("@/lib/axios", () => ({ default: { get } }));
 
 describe("dashboard collection revenue", () => {
-  beforeEach(() => get.mockReset());
+  // Braces matter: a function returned from beforeEach runs as teardown, which would call the mock.
+  beforeEach(() => {
+    get.mockReset();
+  });
 
   it("uses tenant summary net collections, including partial payments, for the KPI periods", async () => {
     get.mockResolvedValue({
@@ -52,5 +55,43 @@ describe("dashboard collection revenue", () => {
     const result = await fetchDashboardData({ canViewInvoices: true });
 
     expect(result.revenueAvailable).toBe(false);
+  });
+
+  it("throws when the summary and every fallback request fail, so the page can show its error state", async () => {
+    get.mockImplementation(() => Promise.reject(new Error("Network Error")));
+
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    await expect(fetchDashboardData({})).rejects.toThrow(/could not be loaded/);
+  });
+
+  it("still returns data when only some fallback requests fail", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    get.mockImplementation((url: string) =>
+      url === "/leads" ? Promise.resolve({ data: { data: [{ id: "lead-1" }] } }) : Promise.reject(new Error("boom")),
+    );
+
+    const result = await fetchDashboardData({});
+
+    expect(result.leads).toHaveLength(1);
+  });
+  it("names the summary and each fallback list that failed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    get.mockImplementation((url: string) =>
+      url === "/projects" ? Promise.resolve({ data: { data: [{ id: "deal-1" }] } }) : Promise.reject(new Error("boom")),
+    );
+
+    const result = await fetchDashboardData({});
+
+    expect(result.failedSources).toEqual(expect.arrayContaining(["dashboard summary", "leads", "invoices", "tasks"]));
+    expect(result.failedSources).not.toContain("deals");
+  });
+
+  it("reports no failed sources when the summary loads", async () => {
+    get.mockResolvedValue({ data: { data: { leads: [] } } });
+
+    const result = await fetchDashboardData({});
+
+    expect(result.failedSources).toEqual([]);
   });
 });

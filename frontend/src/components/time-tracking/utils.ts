@@ -139,16 +139,37 @@ export const calculateEarnings = (seconds: number, hourlyRate: number): number =
   return hours * hourlyRate;
 };
 
+let activeCurrency = "USD";
+
+/** The workspace currency (Settings → General). Falls back to USD when unknown. */
+export const setTimeTrackingCurrency = (code: string | null | undefined) => {
+  const next = String(code || "").trim().toUpperCase();
+  try {
+    if (/^[A-Z]{3}$/.test(next)) {
+      new Intl.NumberFormat(undefined, { style: "currency", currency: next });
+      activeCurrency = next;
+    }
+  } catch {
+    /* unknown code: keep the previous currency */
+  }
+};
+
+export const getTimeTrackingCurrency = () => activeCurrency;
+
+/** Symbol for the workspace currency, e.g. "$" or "€", for labels. */
+export const currencySymbol = (): string =>
+  new Intl.NumberFormat(undefined, { style: "currency", currency: activeCurrency }).formatToParts(0).find((part) => part.type === "currency")?.value || activeCurrency;
+
 export const formatCurrency = (amount: number): string => {
-  return new Intl.NumberFormat("en-US", {
+  return new Intl.NumberFormat(undefined, {
     style: "currency",
-    currency: "USD",
+    currency: activeCurrency,
   }).format(amount);
 };
 
 export const getProjectColor = (color: string): { bg: string; text: string; border: string } => {
   const colors: Record<string, { bg: string; text: string; border: string }> = {
-    teal: { bg: "bg-[#23D3EE]/10", text: "text-[#23D3EE]", border: "border-[#23D3EE]" },
+    teal: { bg: "bg-primary/10", text: "text-primary", border: "border-primary" },
     gold: { bg: "bg-warning/10", text: "text-warning", border: "border-[#FBBF23]" },
     blue: { bg: "bg-info/10", text: "text-info", border: "border-info" },
     purple: { bg: "bg-primary/10", text: "text-primary", border: "border-primary" },
@@ -159,3 +180,24 @@ export const getProjectColor = (color: string): { bg: string; text: string; bord
   };
   return colors[color] || colors.teal;
 };
+
+/** Swatch colour for a deal: named colours map to theme tokens, CSS colours (e.g. hsl(var(--info))) pass through. */
+export const projectDotColor = (color: string | undefined): string => {
+  if (!color || color === "teal") return "hsl(var(--primary))";
+  if (color === "gold") return "hsl(var(--warning))";
+  return color;
+};
+
+/**
+ * Seconds shown on the running timer. While paused it stays frozen at the moment the pause began, so a
+ * reload during a pause shows the real time instead of 00:00 (NEW-062).
+ */
+export function timerElapsedSeconds(
+  state: { isRunning: boolean; isPaused: boolean; startTime: Date | null; pausedTime: number },
+  pauseStartedAt: number | null | undefined,
+  now: number = Date.now(),
+): number {
+  if (!state.isRunning || !state.startTime) return 0;
+  const end = state.isPaused && pauseStartedAt ? pauseStartedAt : now;
+  return Math.max(0, Math.floor((end - state.startTime.getTime()) / 1000 - state.pausedTime));
+}

@@ -29,7 +29,7 @@ import { copyText, downloadCsv } from "@/components/planora/tpl/files";
 import { Notice } from "@/components/planora";
 import { pageWindow } from "@/components/planora/utils";
 import { useToast } from "@/components/ui/use-toast";
-import { getClients as getClientEntities } from "@/features/clients";
+import { getAllClients as getClientEntities, loadAllPages } from "@/features/clients";
 import { getDeals } from "@/features/projects/services/projects-service";
 import { getEmployees } from "@/features/users";
 import api from "@/lib/axios";
@@ -74,6 +74,7 @@ import {
 } from "./contacts/constants";
 
 const OVERDUE_MS = 30 * DAY;
+const CONTACT_LOAD_CAP = 5000;
 
 const lastContactedLabel = (c: Contact, now: number) => (c.lastContacted && timeOf(c.lastContacted) ? ago(timeOf(c.lastContacted), now) : "Never");
 
@@ -268,6 +269,8 @@ const ClientContactListPage = () => {
   const [employees, setEmployees] = useState<{ id: string; name: string }[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // True when the contact list hit CONTACT_LOAD_CAP and more records exist on the server.
+  const [loadCapped, setLoadCapped] = useState(false);
   const [isOffline, setIsOffline] = useState(typeof window !== "undefined" ? !window.navigator.onLine : false);
 
   // View state (template Contacts)
@@ -378,10 +381,14 @@ const ClientContactListPage = () => {
   const fetchContacts = async () => {
     setIsLoading(true);
     try {
-      const res = await api.get("/contacts", { params: { limit: 100, sortBy: "contactName", sortOrder: "asc" } });
-      const apiContacts = res.data?.data?.data || res.data?.data || [];
-      const mapped: Contact[] = (apiContacts || []).map(mapApiContact);
+      // Search, filters and paging run client-side, so load every page (API max is 100/page).
+      const { items: apiContacts, capped } = await loadAllPages<any>("/contacts", {
+        params: { sortBy: "contactName", sortOrder: "asc" },
+        cap: CONTACT_LOAD_CAP,
+      });
+      const mapped: Contact[] = apiContacts.map(mapApiContact);
       setContacts(mapped);
+      setLoadCapped(capped);
       setLoadError(null);
     } catch (error) {
       console.error("Network error:", error);
@@ -1089,6 +1096,7 @@ const ClientContactListPage = () => {
           </div>
 
           {isOffline && contacts.length > 0 ? <Notice tone="amber">You&apos;re offline. Showing the latest loaded contact data.</Notice> : null}
+          {loadCapped ? <Notice tone="amber">Showing the first {contacts.length.toLocaleString()} contacts. Search and filters only cover these.</Notice> : null}
 
           {tab === "people" ? (
             <div key="people" className="ct-people">

@@ -3708,11 +3708,15 @@ model Invoice {
   items    InvoiceItem[]
   payments InvoicePayment[]
 
-  // FUTURE: Recurring invoice fields
-  // isRecurring       Boolean         @default(false)
-  // recurringInterval String?         // e.g., "monthly", "quarterly"
-  // recurringEndDate  DateTime?
-  // parentInvoiceId   String?
+  // Payment reminders: when false, no due/overdue reminders are scheduled or sent.
+  sendReminder Boolean @default(true)
+
+  // Recurring invoices: the template invoice keeps isRecurring + nextRecurringAt;
+  // each generated copy points back through recurringParentId.
+  isRecurring        Boolean   @default(false)
+  recurringFrequency String? // weekly | biweekly | monthly | quarterly | yearly
+  nextRecurringAt    DateTime?
+  recurringParentId  String?
 
   @@unique([tenantId, invoiceNumber])
   @@unique([tenantId, automationKey])
@@ -3725,6 +3729,8 @@ model Invoice {
   @@index([quoteId])
   @@index([projectId])
   @@index([contractId])
+  @@index([isRecurring, nextRecurringAt])
+  @@index([recurringParentId])
 }
 
 model InvoiceItem {
@@ -6212,6 +6218,11 @@ model Subscription {
   monthlyRate     Decimal   @default(0) @db.Decimal(10, 2)
   totalPaid       Decimal   @default(0) @db.Decimal(10, 2)
   failedPayments  Int       @default(0)
+  // A plan the workspace asked for that is waiting on payment. It does not change
+  // planType or unlock modules until payment for it is confirmed.
+  pendingPlanType     String?
+  pendingBillingCycle String?
+  pendingRequestedAt  DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 

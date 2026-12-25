@@ -1,5 +1,5 @@
 import type { FeatureId } from "@/lib/enabled-features";
-import { getEnabledFeatures } from "@/lib/enabled-features";
+import { getEnabledFeatures, subscribeEnabledFeatures } from "@/lib/enabled-features";
 import {
   canAccessPermission,
   canPerformAction,
@@ -7,12 +7,14 @@ import {
   getRoutePermissionCodes,
   hasTenantAccessForPermissionCode,
   hasTenantAccessForPermissionModule,
+  subscribeToPermissionChanges,
 } from "@/lib/access-control";
 import type { PermissionAction } from "@/lib/access-control";
 import { getStoredTenant } from "@/features/auth/lib/auth-storage";
 import { hasTenantModuleAccess } from "@/lib/tenant-module-access";
-import type { PropsWithChildren } from "react";
-import { Navigate, useLocation } from "react-router-dom";
+import { useEffect, useReducer, type PropsWithChildren } from "react";
+import { useLocation } from "react-router-dom";
+import { BlockedRouteRedirect } from "@/components/BlockedRouteRedirect";
 
 export function AccessGuard({
   featureId,
@@ -33,6 +35,17 @@ export function AccessGuard({
   fallbackTo?: string;
 }>) {
   const location = useLocation();
+  // Re-check when the stored access changes (for example the workspace lost a module after a
+  // plan downgrade, NEW-069), so an open page is blocked without waiting for a navigation.
+  const [, recheck] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    const offPermissions = subscribeToPermissionChanges(recheck);
+    const offFeatures = subscribeEnabledFeatures(recheck);
+    return () => {
+      offPermissions();
+      offFeatures();
+    };
+  }, []);
   const enabled = new Set(getEnabledFeatures());
   const requiredFeatures = featureId ? (Array.isArray(featureId) ? featureId : [featureId]) : [];
 
@@ -57,7 +70,7 @@ export function AccessGuard({
 
   if (!hasFeatureAccess || !hasPermissionAccess || !hasTenantAccess) {
     const nextFallback = fallbackTo || getDefaultAuthorizedRoute();
-    return <Navigate to={nextFallback} replace state={{ from: location.pathname }} />;
+    return <BlockedRouteRedirect to={nextFallback} reason={!hasFeatureAccess || !hasTenantAccess ? "feature" : "permission"} />;
   }
 
   return children;

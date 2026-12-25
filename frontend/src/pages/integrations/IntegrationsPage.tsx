@@ -27,9 +27,17 @@ type App = {
   popular?: boolean;
   route?: string;
   action: string;
+  /** Chip text once set up (default "Settings saved"). */
+  onLabel?: string;
+  /** Its status could not be loaded: offer a retry, not "Set up". */
+  loadFailed?: boolean;
+  /** Whether this page can tell if it is set up; cards it cannot check are left out of the "set up" count. */
+  trackable?: boolean;
 };
 
 const CATEGORIES = ["All", "Communication", "Analytics", "Sales"];
+/** How long a card stays highlighted after ?focus= or the top bar's "Connect App". */
+const HIGHLIGHT_MS = 4000;
 
 const EMAIL_SETTINGS_READ_PERMISSIONS = [
   "settings.view",
@@ -52,7 +60,7 @@ function ConnectControl({ app, checking, onRefresh, solid = false }: any) {
     return (
       <span className="ig-on">
         <Chip tone="green" className="ig-chip">
-          <Icon name="check" size={13} stroke={2.8} /> Settings saved
+          <Icon name="check" size={13} stroke={2.8} /> {app.onLabel || "Settings saved"}
         </Chip>
         <Menu
           icon="gear"
@@ -64,6 +72,13 @@ function ConnectControl({ app, checking, onRefresh, solid = false }: any) {
           ]}
         />
       </span>
+    );
+  }
+  if (app.loadFailed) {
+    return (
+      <button type="button" className="btn sm soft" onClick={onRefresh}>
+        <Icon name="refresh" size={14} /> Try again
+      </button>
     );
   }
   if (!app.route) {
@@ -81,14 +96,21 @@ function ConnectControl({ app, checking, onRefresh, solid = false }: any) {
 }
 
 /**
- * WhatsApp Business: the backend has no WhatsApp connection API yet, so the
- * card can't connect, sync or disconnect a number. The control says so
- * instead of saving a browser-only "connection" that nothing else uses.
+ * WhatsApp Business: each business owner connects its own WhatsApp number
+ * (Meta or Twilio) in Settings › Channels & AI, so the card links there.
  */
-function WhatsAppControl() {
+function WhatsAppControl({ app, solid = false }: { app: App; solid?: boolean }) {
+  const navigate = useNavigate();
+  if (!app.route) {
+    return (
+      <button type="button" className="btn sm soft" disabled data-tip="Your role cannot open workspace settings">
+        <Icon name="lock" size={14} /> {app.action}
+      </button>
+    );
+  }
   return (
-    <button type="button" className="btn sm soft" disabled data-tip="Server-side WhatsApp support is not available yet">
-      <Icon name="lock" size={14} /> Not available yet
+    <button type="button" className={cx("btn sm", solid ? "solid" : "accent")} onClick={() => navigate(app.route as string)}>
+      <Icon name="sliders" size={14} /> {app.action}
     </button>
   );
 }
@@ -97,10 +119,12 @@ function WhatsAppControl() {
    Page
    ============================================================ */
 export default function IntegrationsPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const canReadEmailSettings = useHasAnyPermission(EMAIL_SETTINGS_READ_PERMISSIONS);
   const canViewLeadSources = useHasPermission("lead-sources.view");
   const canViewWebsiteAnalytics = useHasPermission("website_analytics.view");
+  // Settings › Channels & AI is shown to roles with settings.view.
+  const canOpenChannelSettings = useHasPermission("settings.view");
   const canLoadAnyStatus = canReadEmailSettings || canViewLeadSources || canViewWebsiteAnalytics;
   const [isLoading, setIsLoading] = useState(true);
   const [emailStatus, setEmailStatus] = useState<{ smtp: boolean; imap: boolean } | null>(null);
@@ -152,6 +176,8 @@ export default function IntegrationsPage() {
             : "Add SMTP credentials to enable sending.",
       route: canReadEmailSettings ? "/settings/email" : undefined,
       action: canReadEmailSettings ? "Open email settings" : "Access unavailable",
+      loadFailed: canReadEmailSettings && !isLoading && emailStatus === null,
+      trackable: true,
     },
     {
       id: "imap",
@@ -170,6 +196,8 @@ export default function IntegrationsPage() {
             : "Add IMAP credentials to enable inbox sync.",
       route: canReadEmailSettings ? "/settings/email" : undefined,
       action: canReadEmailSettings ? "Open email settings" : "Access unavailable",
+      loadFailed: canReadEmailSettings && !isLoading && emailStatus === null,
+      trackable: true,
     },
     {
       id: "whatsapp",
@@ -179,9 +207,12 @@ export default function IntegrationsPage() {
       category: "Communication",
       popular: true,
       desc: "Connect your own WhatsApp Business number through Meta or Twilio and chat with leads inside CRM.",
-      status: "unavailable",
-      detail: "Connecting a WhatsApp number isn't available yet: this workspace has no server-side WhatsApp connection.",
-      action: "Not available yet",
+      status: canOpenChannelSettings ? "available" : "unavailable",
+      detail: canOpenChannelSettings
+        ? "Connect your WhatsApp Business number with your own Meta or Twilio account in Settings › Channels & AI."
+        : "Your role cannot open channel settings. Ask a workspace admin to connect WhatsApp.",
+      route: canOpenChannelSettings ? "/settings/channels" : undefined,
+      action: canOpenChannelSettings ? "Set up in Settings" : "Access unavailable",
     },
     {
       id: "website-analytics",
@@ -191,7 +222,7 @@ export default function IntegrationsPage() {
       category: "Analytics",
       popular: true,
       desc: "Track sessions, journeys, conversions, recordings, and funnels from your websites.",
-      status: !canViewWebsiteAnalytics || websiteCount === null ? "unavailable" : "available",
+      status: !canViewWebsiteAnalytics || websiteCount === null ? "unavailable" : websiteCount > 0 ? "configured" : "available",
       detail: !canViewWebsiteAnalytics
         ? "Your role cannot view website analytics."
         : websiteCount === null
@@ -201,6 +232,9 @@ export default function IntegrationsPage() {
             : "Add a website and install its tracking snippet.",
       route: canViewWebsiteAnalytics ? "/website-analytics" : undefined,
       action: canViewWebsiteAnalytics ? "Manage websites" : "Access unavailable",
+      onLabel: "Website added",
+      loadFailed: canViewWebsiteAnalytics && !isLoading && websiteCount === null,
+      trackable: true,
     },
     {
       id: "lead-sources",
@@ -209,7 +243,7 @@ export default function IntegrationsPage() {
       color: "var(--pink)",
       category: "Sales",
       desc: "Connect forms and source tracking to route captured leads into the CRM.",
-      status: !canViewLeadSources || leadSourceCount === null ? "unavailable" : "available",
+      status: !canViewLeadSources || leadSourceCount === null ? "unavailable" : leadSourceCount > 0 ? "configured" : "available",
       detail: !canViewLeadSources
         ? "Your role cannot view lead sources."
         : leadSourceCount === null
@@ -219,18 +253,37 @@ export default function IntegrationsPage() {
             : "Create a lead source or public form.",
       route: canViewLeadSources ? "/leads/sources" : undefined,
       action: canViewLeadSources ? "Manage lead sources" : "Access unavailable",
+      onLabel: "Source added",
+      loadFailed: canViewLeadSources && !isLoading && leadSourceCount === null,
+      trackable: true,
     },
-  ], [canReadEmailSettings, canViewLeadSources, canViewWebsiteAnalytics, emailStatus, leadSourceCount, websiteCount]);
+  ], [canOpenChannelSettings, canReadEmailSettings, canViewLeadSources, canViewWebsiteAnalytics, emailStatus, isLoading, leadSourceCount, websiteCount]);
 
   // `/integrations?focus=<id>` (e.g. the old WhatsApp settings link) highlights that card.
+  // The highlight fades after a few seconds and the parameter is dropped, so it does not stay on for the whole visit.
   const focus = searchParams.get("focus");
   useEffect(() => {
     if (!focus) return;
-    const timer = window.setTimeout(() => {
+    const scroll = window.setTimeout(() => {
       document.getElementById(`integration-${focus}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 400);
+    const clear = window.setTimeout(() => {
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        next.delete("focus");
+        return next;
+      }, { replace: true });
+    }, HIGHLIGHT_MS);
+    return () => {
+      window.clearTimeout(scroll);
+      window.clearTimeout(clear);
+    };
+  }, [focus, setSearchParams]);
+  useEffect(() => {
+    if (!highlight) return;
+    const timer = window.setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
     return () => window.clearTimeout(timer);
-  }, [focus]);
+  }, [highlight]);
 
   /* The top bar's "Connect App" action: bring the first integration that can still be set up
      into view, highlight it and focus its Set up button. */
@@ -270,12 +323,14 @@ export default function IntegrationsPage() {
 
   const control = (app: App, solid = false) =>
     app.id === "whatsapp" ? (
-      <WhatsAppControl />
+      <WhatsAppControl app={app} solid={solid} />
     ) : (
       <ConnectControl app={app} checking={isChecking(app.id)} onRefresh={() => void loadStatuses()} solid={solid} />
     );
 
   const connected = integrations.filter((a) => a.status === "configured").length;
+  // WhatsApp is connected in Settings › Channels & AI and is not checked here, so it is not counted.
+  const trackableCount = integrations.filter((a) => a.trackable).length;
   const featured = integrations.filter((a) => a.popular).slice(0, 3);
   const term = q.trim().toLowerCase();
   const shown = integrations
@@ -292,7 +347,7 @@ export default function IntegrationsPage() {
             <b>
               <CountUp value={connected} duration={700} />
             </b>
-            / {integrations.length} set up
+            / {trackableCount} set up
           </span>
           <button type="button" className="btn outline" onClick={() => void loadStatuses()} disabled={isLoading || !canLoadAnyStatus}>
             <Icon name="refresh" size={17} className={isLoading ? "spin" : undefined} /> Refresh status
@@ -393,9 +448,11 @@ export default function IntegrationsPage() {
           </Card>
         )}
 
-        <p className="ig-plan-note muted">
-          WhatsApp messaging is billed by your provider (Meta or Twilio), not by Zodo CRM.
-        </p>
+        {canOpenChannelSettings ? (
+          <p className="ig-plan-note muted">
+            If you connect WhatsApp, its messages are billed by your provider (Meta or Twilio), not by Zodo CRM.
+          </p>
+        ) : null}
       </div>
 
     </div>

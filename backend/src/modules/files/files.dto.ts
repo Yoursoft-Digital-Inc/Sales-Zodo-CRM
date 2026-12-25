@@ -60,6 +60,7 @@ export interface FileQueryDto {
     quoteId?: string;
     mimeType?: string;
     tag?: string;
+    shared?: boolean;
     sortBy?: 'name' | 'createdAt' | 'size';
     sortOrder?: 'asc' | 'desc';
 }
@@ -87,7 +88,7 @@ export interface FileResponseDto {
 
 export interface StorageAnalyticsDto {
     totalUsed: number;       // bytes
-    totalLimit: number;      // bytes (plan-based)
+    totalLimit: number;      // bytes; 0 = no limit set (no quota is enforced yet)
     fileCount: number;
     breakdown: {
         documents: number;

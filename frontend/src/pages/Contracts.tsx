@@ -30,7 +30,7 @@ import {
   sendContract,
   updateContract,
 } from "@/features/contracts";
-import { getClients, type ClientEntity } from "@/features/clients/services/clients-service";
+import { getAllClients, getClients, type ClientEntity } from "@/features/clients/services/clients-service";
 import { getDealById, getDeals, type ProjectEntity } from "@/features/projects/services/projects-service";
 import { getQuoteById, getQuotes, type QuoteEntity } from "@/features/quotes/services/quotes-service";
 import api from "@/lib/axios";
@@ -44,6 +44,32 @@ function money(value: unknown, currency = "CAD") {
   return new Intl.NumberFormat("en-CA", { style: "currency", currency }).format(Number(value || 0));
 }
 
+/** Show a calendar date (start/end) without shifting it a day in western time zones. */
+function formatCalendarDate(value?: string | null) {
+  if (!value) return "-";
+  const calendarDate = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const date = calendarDate
+    ? new Date(Number(calendarDate[1]), Number(calendarDate[2]) - 1, Number(calendarDate[3]))
+    : new Date(value);
+  return Number.isNaN(date.getTime()) ? "-" : date.toLocaleDateString();
+}
+
+/** Sum values per currency so different currencies are never added together. */
+function formatPipelineValue(contracts: Array<Pick<ContractEntity, "value" | "currency" | "showValue">>) {
+  const totals = new Map<string, number>();
+  for (const contract of contracts) {
+    if (contract.showValue === false) continue;
+    const currency = (contract.currency || "CAD").toUpperCase();
+    totals.set(currency, (totals.get(currency) || 0) + Number(contract.value || 0));
+  }
+  if (totals.size === 0) return money(0);
+  const sorted = [...totals.entries()].sort((a, b) => b[1] - a[1]);
+  const shown = sorted.slice(0, 2).map(([currency, total]) => money(total, currency)).join(" + ");
+  return sorted.length > 2 ? `${shown} + ${sorted.length - 2} more` : shown;
+}
+
+const CONTRACTS_PAGE_SIZE = 25;
+
 function awaitingCompany(contract: ContractEntity) {
   return Boolean(contract.customerSignedAt || ["CUSTOMER_SIGNED", "OWNER_ISSUED", "OWNER_OPENED", "OWNER_VIEWED", "OWNER_PROCESSING"].includes(contract.signingStatus || ""));
 }
@@ -56,16 +82,22 @@ function canRemindCompanySigner(contract: ContractEntity) {
   return contract.status === "SENT" && Boolean(contract.customerSignedAt && contract.ownerSigningEmailSentAt) && !contract.ownerSignedAt;
 }
 
+// The template's amber and accent chips measure 4.48:1 and 3.91:1 (accent 3.13:1 dark), so the
+// list chips use deeper text in light mode and a lighter accent in dark mode. Green, blue and red
+// already pass (5.0-8.5:1). Important is needed to beat the template's .pl-tpl .chip.<tone> rule.
+const CHIP_AMBER_TEXT = "!text-[#7a4a0c] dark:!text-[#f2d29b]";
+const CHIP_ACCENT_TEXT = "!text-[#4c44c9] dark:!text-[#b8b3ff]";
+
 function statusBadge(contract: ContractEntity) {
   const normalized = contract.status.toUpperCase();
   if (normalized === "ACTIVE" || normalized === "COMPLETED") return <FinChip tone="green">{normalized === "ACTIVE" ? "Fully signed" : "Completed"}</FinChip>;
-  if (normalized === "SENT" && awaitingCompany(contract)) return <FinChip tone="amber">{contract.ownerSigningEmailSentAt ? "Awaiting company" : "Company invite pending"}</FinChip>;
+  if (normalized === "SENT" && awaitingCompany(contract)) return <FinChip tone="amber" className={CHIP_AMBER_TEXT}>{contract.ownerSigningEmailSentAt ? "Awaiting company" : "Company invite pending"}</FinChip>;
   if (normalized === "SENT" && (contract.customerViewedAt || contract.signingStatus === "VIEWED")) return <FinChip tone="blue">Viewed</FinChip>;
   if (normalized === "SENT" && (contract.customerOpenedAt || contract.signingStatus === "OPENED")) return <FinChip tone="blue">Opened</FinChip>;
   if (normalized === "SENT") return <FinChip tone="blue">Sent</FinChip>;
   if (normalized === "CANCELLED") return <FinChip tone="red">Declined</FinChip>;
-  if (normalized === "EXPIRED") return <FinChip tone="amber">Expired</FinChip>;
-  return <FinChip tone="accent">Draft</FinChip>;
+  if (normalized === "EXPIRED") return <FinChip tone="amber" className={CHIP_AMBER_TEXT}>Expired</FinChip>;
+  return <FinChip tone="accent" className={CHIP_ACCENT_TEXT}>Draft</FinChip>;
 }
 
 function contactName(contact?: ContractContactEntity | ContractEntity["contact"] | null) {
@@ -422,12 +454,14 @@ function ContractDetailDialog({
   onClose,
   onDownload,
   onViewPdf,
-  onAction,
+  onSaveDocument,
   onDecline,
   onCreateInvoice,
   onSend,
   onRemindOwner,
   remindingOwner,
+  creatingInvoice,
+  savingDocument,
   onDelete,
   canUpdate,
   canDelete,
@@ -441,12 +475,14 @@ function ContractDetailDialog({
   onClose: () => void;
   onDownload: (contract: ContractEntity) => void;
   onViewPdf: (contract: ContractEntity) => void;
-  onAction: (label: string, action: () => Promise<unknown>) => void;
+  onSaveDocument: (contract: ContractEntity) => void;
   onDecline: (contract: ContractEntity) => void;
   onCreateInvoice: (contract: ContractEntity) => void;
   onSend: (contract: ContractEntity) => void;
   onRemindOwner: (contract: ContractEntity) => void;
   remindingOwner: boolean;
+  creatingInvoice: boolean;
+  savingDocument: boolean;
   onDelete: (contract: ContractEntity) => void;
   canUpdate: boolean;
   canDelete: boolean;
@@ -496,7 +532,7 @@ function ContractDetailDialog({
                 ["Company viewed PDF", contract.ownerViewedAt, Boolean(contract.ownerViewedAt || contract.signedAt || ["OWNER_VIEWED", "OWNER_PROCESSING"].includes(contract.signingStatus || ""))],
                 ["Company signed", contract.ownerSignedAt || contract.signedAt, Boolean(contract.ownerSignedAt || contract.signedAt)],
               ] as const).map(([label, at, complete], index) => {
-                return <li key={label} className="flex items-start gap-2"><span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs ${complete ? "bg-success text-success-foreground" : "border border-border text-muted-foreground"}`}>{complete ? <Check className="h-3 w-3" /> : index + 1}</span><span className={complete ? "font-medium text-foreground" : "text-muted-foreground"}>{label}{at && <span className="block text-xs font-normal text-muted-foreground">{new Date(at).toLocaleString()}</span>}</span></li>;
+                return <li key={label} className="flex items-start gap-2"><span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs ${complete ? "bg-[#096748] text-white dark:bg-success dark:text-success-foreground" : "border border-border text-muted-foreground"}`}>{complete ? <Check className="h-3 w-3" /> : index + 1}</span><span className={complete ? "font-medium text-foreground" : "text-muted-foreground"}>{label}{at && <span className="block text-xs font-normal text-muted-foreground">{new Date(at).toLocaleString()}</span>}</span></li>;
               })}
             </ol>
           </section>}
@@ -518,8 +554,8 @@ function ContractDetailDialog({
             <section className="rounded-md border bg-card p-4">
               <h3 className="mb-3 flex items-center gap-2 font-semibold text-foreground"><CalendarClock className="h-4 w-4 text-brand-active" />Lifecycle</h3>
               <div className="grid gap-3 sm:grid-cols-2">
-                <DetailRow label="Start Date" value={new Date(contract.startDate).toLocaleDateString()} />
-                <DetailRow label="End Date" value={new Date(contract.endDate).toLocaleDateString()} />
+                <DetailRow label="Start Date" value={formatCalendarDate(contract.startDate)} />
+                <DetailRow label="End Date" value={formatCalendarDate(contract.endDate)} />
                 <DetailRow label="Created" value={new Date(contract.createdAt).toLocaleDateString()} />
                 <DetailRow label="Updated" value={new Date(contract.updatedAt).toLocaleDateString()} />
               </div>
@@ -543,8 +579,8 @@ function ContractDetailDialog({
           {canUpdate && canRemindCompanySigner(contract) && <Button className="w-full sm:w-auto" variant="outline" disabled={remindingOwner} onClick={() => onRemindOwner(contract)}>{remindingOwner ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mail className="mr-2 h-4 w-4" />}Remind company signer</Button>}
           {canUpdate && contract.status === "SENT" && <Button className="w-full sm:w-auto" variant="outline" onClick={() => onDecline(contract)}><XCircle className="mr-2 h-4 w-4" />Decline</Button>}
           <Button className="w-full sm:w-auto" variant="outline" onClick={() => onDownload(contract)}><Download className="mr-2 h-4 w-4" />{contract.signedFileId ? "Download signed PDF" : contract.status === "CANCELLED" && contract.customerSignedAt ? "Download customer-signed PDF" : "Download PDF"}</Button>
-          {contract.signedFileId ? <span className="flex min-h-9 items-center text-sm text-muted-foreground">Signed copy saved to Documents</span> : canUpdate && <Button className="w-full sm:w-auto" variant="outline" onClick={() => onAction("Contract saved to Documents", () => saveContractDocument(contract.id, "sent"))}><Save className="mr-2 h-4 w-4" />Save to Documents</Button>}
-          {canCreateInvoice && contract.kind !== "CONTRACTOR" && contract.showValue !== false && <Button className="w-full sm:w-auto" variant="outline" onClick={() => onCreateInvoice(contract)}><FileText className="mr-2 h-4 w-4" />Create Invoice</Button>}
+          {contract.signedFileId ? <span className="flex min-h-9 items-center text-sm text-muted-foreground">Signed copy saved to Documents</span> : canUpdate && <Button className="w-full sm:w-auto" variant="outline" disabled={savingDocument} onClick={() => onSaveDocument(contract)}>{savingDocument ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}{savingDocument ? "Saving..." : "Save to Documents"}</Button>}
+          {canCreateInvoice && contract.kind !== "CONTRACTOR" && contract.showValue !== false && <Button className="w-full sm:w-auto" variant="outline" disabled={creatingInvoice} onClick={() => onCreateInvoice(contract)}>{creatingInvoice ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileText className="mr-2 h-4 w-4" />}{creatingInvoice ? "Creating invoice..." : "Create Invoice"}</Button>}
           {canDelete && contract.status === "DRAFT" && <Button variant="outline" className="w-full border-destructive/30 text-destructive hover:bg-destructive/15 hover:text-destructive sm:w-auto" onClick={() => onDelete(contract)}><Trash2 className="mr-2 h-4 w-4" />Delete</Button>}
           {canDelete && contract.status !== "DRAFT" && <span className="flex min-h-9 items-center text-sm text-muted-foreground">Sent and signed contracts are retained</span>}
         </DialogFooter>
@@ -568,7 +604,8 @@ function ContractPdfPreviewDialog({ contract, onClose, onDownload }: {
     setUrl(null);
     setError(false);
     void downloadContractPdf(contract.id).then((blob) => {
-      objectUrl = URL.createObjectURL(blob);
+      // Force the PDF type so the browser always uses its PDF viewer (which does not run inside sandbox="").
+      objectUrl = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
       if (cancelled) URL.revokeObjectURL(objectUrl);
       else setUrl(objectUrl);
     }).catch(() => {
@@ -586,7 +623,7 @@ function ContractPdfPreviewDialog({ contract, onClose, onDownload }: {
         <DialogTitle>{contract?.signedFileId ? "Signed contract" : "Contract PDF"} {contract?.contractNumber}</DialogTitle>
         <DialogDescription>{contract?.title}</DialogDescription>
       </DialogHeader>
-      {url ? <iframe title={`Contract ${contract?.contractNumber} PDF`} src={url} sandbox="" className="h-full w-full border-0 bg-card" />
+      {url ? <iframe title={`Contract ${contract?.contractNumber} PDF`} src={url} className="h-full w-full border-0 bg-card" />
         : <div className="flex items-center justify-center px-4 text-center text-sm text-muted-foreground">{error ? "PDF preview is unavailable. Try downloading the contract." : "Loading PDF..."}</div>}
       <DialogFooter className="border-t px-4 py-3 sm:px-6">
         <Button variant="outline" onClick={onClose}>Close</Button>
@@ -617,15 +654,16 @@ function SendContractDialog({
     setOwnerEmail(contract.ownerSignerEmail || "");
   }, [contract?.id]);
 
+  const recipientLabel = contract?.kind === "CONTRACTOR" ? "contractor" : "customer";
   const handleSend = async () => {
     if (!contract || !email.trim() || !ownerEmail.trim()) return;
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailPattern.test(email.trim()) || !emailPattern.test(ownerEmail.trim())) {
-      toast.error("Enter valid contractor and company Owner email addresses.");
+      toast.error(`Enter valid ${recipientLabel} and company Owner email addresses.`);
       return;
     }
     if (email.trim().toLowerCase() === ownerEmail.trim().toLowerCase()) {
-      toast.error("Contractor and company Owner must use different email addresses.");
+      toast.error(`The ${recipientLabel} and company Owner must use different email addresses.`);
       return;
     }
     setIsSending(true);
@@ -649,7 +687,7 @@ function SendContractDialog({
           <DialogHeader>
             <DialogTitle className="text-xl font-bold text-foreground">{contract?.status === "SENT" ? "Resend Contract" : "Send Contract"}</DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              Email the contractor first. The company Owner gets a signing link after the contractor signs.
+              Email the {recipientLabel} first. The company Owner gets a signing link after the {recipientLabel} signs.
             </DialogDescription>
           </DialogHeader>
         </div>
@@ -666,7 +704,7 @@ function SendContractDialog({
           </div>
           <div className="space-y-2">
             <label htmlFor="contract-recipient-email" className="text-sm font-medium text-muted-foreground">
-              Customer / Contractor Email <span className="text-destructive">*</span>
+              {contract?.kind === "CONTRACTOR" ? "Contractor" : "Customer"} Email <span className="text-destructive">*</span>
             </label>
             <div className="relative">
               <Mail size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -685,15 +723,15 @@ function SendContractDialog({
             <Input id="contract-owner-email" type="email" autoComplete="email" value={ownerEmail}
               onChange={(event) => { requestIdRef.current = null; setOwnerEmail(event.target.value); }}
               placeholder="owner@example.com" className="h-11 rounded-md border-border focus:border-brand-active focus:ring-2 focus:ring-brand-active/20" />
-            <p className="text-xs text-muted-foreground">This address will receive the private company-signing link after the customer signs. Check it carefully.</p>
+            <p className="text-xs text-muted-foreground">This address will receive the private company-signing link after the {recipientLabel} signs. Check it carefully.</p>
           </div>
           {contract?.status === "SENT" && contract.signingEmailSentAt && (
             <p className="text-xs text-muted-foreground">Last sent {new Date(contract.signingEmailSentAt).toLocaleString()}</p>
           )}
           <div className="flex items-start gap-3 p-3 bg-info/10 rounded-md">
-            <AlertCircle size={18} className="text-info mt-0.5" />
-            <p className="text-xs text-info">
-              The contractor receives the PDF and a 14-day signing link. The Owner receives a separate link only after the contractor signs.
+            <AlertCircle size={18} className="text-[#1147bb] dark:text-info mt-0.5" />
+            <p className="text-xs text-[#1147bb] dark:text-info">
+              The {recipientLabel} receives the PDF and a 14-day signing link. The Owner receives a separate link only after the {recipientLabel} signs.
             </p>
           </div>
         </div>
@@ -736,6 +774,11 @@ export default function ContractsPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [detailError, setDetailError] = useState(false);
+  const [creatingInvoiceId, setCreatingInvoiceId] = useState<string | null>(null);
+  const [savingDocumentId, setSavingDocumentId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [previewReturnContract, setPreviewReturnContract] = useState<ContractEntity | null>(null);
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     if (searchParams.get("create") !== "1" || !canCreate) return;
@@ -775,7 +818,7 @@ export default function ContractsPage() {
     try {
       const [contractResult, clientResult, contactResult] = await Promise.all([
         getContracts(),
-        getClients().catch((error) => {
+        getAllClients().catch((error) => {
           console.warn("Could not load companies for contracts", error);
           return [];
         }),
@@ -799,7 +842,8 @@ export default function ContractsPage() {
 
   useEffect(() => {
     const contractId = pathContractId || searchParams.get("contractId");
-    if (!contractId || loading) return;
+    if (!contractId) { setDetailError(false); return; }
+    if (loading) return;
     let cancelled = false;
     setDetailError(false);
     const contract = contracts.find((item) => item.id === contractId);
@@ -872,9 +916,7 @@ export default function ContractsPage() {
   const signedCount = baseFilteredContracts.filter((c) => c.status === "ACTIVE").length;
   const draftCount = baseFilteredContracts.filter((c) => c.status === "DRAFT").length;
   const otherCount = baseFilteredContracts.filter((c) => ["CANCELLED", "EXPIRED", "COMPLETED"].includes(c.status)).length;
-  const pipelineValue = baseFilteredContracts
-    .filter((c) => c.status === "DRAFT" || c.status === "SENT")
-    .reduce((sum, c) => sum + (c.showValue === false ? 0 : Number(c.value || 0)), 0);
+  const pipelineValue = formatPipelineValue(baseFilteredContracts.filter((c) => c.status === "DRAFT" || c.status === "SENT"));
 
   // 2. Tab Filter & Sorting (for the table)
   const filteredContracts = useMemo(() => {
@@ -901,6 +943,11 @@ export default function ContractsPage() {
 
     return result;
   }, [baseFilteredContracts, activeTab, sortBy, sortOrder]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredContracts.length / CONTRACTS_PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pagedContracts = filteredContracts.slice((currentPage - 1) * CONTRACTS_PAGE_SIZE, currentPage * CONTRACTS_PAGE_SIZE);
+  useEffect(() => { setPage(1); }, [search, statusFilter, nameFilter, yearFilter, activeTab, sortBy, sortOrder]);
 
   const changeSort = (field: "date" | "value" | "name") => {
     if (sortBy === field) {
@@ -933,6 +980,16 @@ export default function ContractsPage() {
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (error: any) {
       toast.error(error?.response?.data?.message || "Could not download PDF");
+    }
+  };
+
+  const saveToDocuments = async (contract: ContractEntity) => {
+    if (savingDocumentId) return;
+    setSavingDocumentId(contract.id);
+    try {
+      await runAction("Contract saved to Documents", () => saveContractDocument(contract.id, "sent"));
+    } finally {
+      setSavingDocumentId(null);
     }
   };
 
@@ -983,7 +1040,8 @@ export default function ContractsPage() {
   };
 
   const handleDelete = async () => {
-    if (!contractToDelete) return;
+    if (!contractToDelete || deleting) return;
+    setDeleting(true);
     try {
       await deleteContract(contractToDelete.id);
       toast.success("Contract deleted successfully");
@@ -994,10 +1052,14 @@ export default function ContractsPage() {
       await load();
     } catch (error: any) {
       toast.error(error?.response?.data?.message || "Could not delete contract");
+    } finally {
+      setDeleting(false);
     }
   };
 
   const createInvoice = async (contract: ContractEntity) => {
+    if (creatingInvoiceId) return;
+    setCreatingInvoiceId(contract.id);
     try {
       const invoice = await createInvoiceFromContract(contract.id) as { id?: string; invoiceNumber?: string };
       toast.success(invoice?.invoiceNumber ? `Invoice ${invoice.invoiceNumber} is ready` : "Invoice is ready");
@@ -1006,6 +1068,8 @@ export default function ContractsPage() {
       else navigate(`/invoice?contractId=${encodeURIComponent(contract.id)}`);
     } catch (error: any) {
       toast.error(error?.response?.data?.message || "Could not create invoice from contract");
+    } finally {
+      setCreatingInvoiceId(null);
     }
   };
 
@@ -1061,7 +1125,7 @@ export default function ContractsPage() {
             <FinKpis
               tiles={[
                 { id: "total", label: "Total Contracts", value: baseFilteredContracts.length, icon: "file", note: "on the current filters" },
-                { id: "pipeline", label: "Pipeline Value", value: money(pipelineValue), icon: "dollar", tone: "var(--amber)", note: "draft and sent contracts" },
+                { id: "pipeline", label: "Pipeline Value", value: pipelineValue, icon: "dollar", tone: "var(--amber)", note: "draft and sent contracts" },
                 { id: "sent", label: "Sent", value: sentCount, icon: "send", tone: "var(--blue)", note: "waiting for signatures" },
                 { id: "signed", label: "Signed", value: signedCount, icon: "checkCircle", tone: "var(--green)", note: "fully signed" },
               ]}
@@ -1247,7 +1311,7 @@ export default function ContractsPage() {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      filteredContracts.map((contract) => (
+                      pagedContracts.map((contract) => (
                         <TableRow key={contract.id} className="group cursor-pointer transition-colors" onClick={() => openContract(contract)}>
                           <TableCell>
                             <div>
@@ -1272,14 +1336,14 @@ export default function ContractsPage() {
                           <TableCell>{statusBadge(contract)}</TableCell>
                           <TableCell>
                             <div className="text-sm text-muted-foreground">
-                              {new Date(contract.startDate).toLocaleDateString()}
+                              {formatCalendarDate(contract.startDate)}
                               <span className="mx-1 text-muted-foreground">→</span>
-                              {new Date(contract.endDate).toLocaleDateString()}
+                              {formatCalendarDate(contract.endDate)}
                             </div>
-                            {contract.signedAt ? <div className="text-xs text-success mt-0.5 font-medium">Fully signed {new Date(contract.signedAt).toLocaleDateString()}</div> : contract.customerSignedAt ? <>
-                              <div className="mt-0.5 text-xs font-medium text-warning">Customer signed {new Date(contract.customerSignedAt).toLocaleDateString()}</div>
+                            {contract.signedAt ? <div className="text-xs text-[#096748] dark:text-success mt-0.5 font-medium">Fully signed {new Date(contract.signedAt).toLocaleDateString()}</div> : contract.customerSignedAt ? <>
+                              <div className="mt-0.5 text-xs font-medium text-[#7e4207] dark:text-warning">Customer signed {new Date(contract.customerSignedAt).toLocaleDateString()}</div>
                               {contract.ownerViewedAt ? <div className="mt-0.5 text-xs text-muted-foreground">Company viewed PDF {new Date(contract.ownerViewedAt).toLocaleDateString()}</div> : contract.ownerOpenedAt && <div className="mt-0.5 text-xs text-muted-foreground">Company opened {new Date(contract.ownerOpenedAt).toLocaleDateString()}</div>}
-                            </> : contract.customerViewedAt ? <div className="mt-0.5 text-xs font-medium text-info">Viewed PDF {new Date(contract.customerViewedAt).toLocaleDateString()}</div> : contract.customerOpenedAt && <div className="mt-0.5 text-xs font-medium text-info">Opened {new Date(contract.customerOpenedAt).toLocaleDateString()}</div>}
+                            </> : contract.customerViewedAt ? <div className="mt-0.5 text-xs font-medium text-[#1147bb] dark:text-info">Viewed PDF {new Date(contract.customerViewedAt).toLocaleDateString()}</div> : contract.customerOpenedAt && <div className="mt-0.5 text-xs font-medium text-[#1147bb] dark:text-info">Opened {new Date(contract.customerOpenedAt).toLocaleDateString()}</div>}
                           </TableCell>
                           <TableCell>
                             <span className="font-semibold text-foreground">
@@ -1345,11 +1409,11 @@ export default function ContractsPage() {
                                   <DropdownMenuItem onClick={() => downloadPdf(contract)} className="rounded-md">
                                     <Download size={14} className="mr-2" /> Download PDF
                                   </DropdownMenuItem>
-                                  {canUpdate && !contract.signedFileId && <DropdownMenuItem onClick={() => runAction("Contract saved to Documents", () => saveContractDocument(contract.id, "sent"))} className="rounded-md">
+                                  {canUpdate && !contract.signedFileId && <DropdownMenuItem disabled={Boolean(savingDocumentId)} onClick={() => void saveToDocuments(contract)} className="rounded-md">
                                     <Save size={14} className="mr-2" /> Save to Documents
                                   </DropdownMenuItem>}
-                                  {canCreateInvoice && contract.kind !== "CONTRACTOR" && contract.showValue !== false && <DropdownMenuItem onClick={() => createInvoice(contract)} className="rounded-md">
-                                    <FileText size={14} className="mr-2" /> Create Invoice
+                                  {canCreateInvoice && contract.kind !== "CONTRACTOR" && contract.showValue !== false && <DropdownMenuItem disabled={Boolean(creatingInvoiceId)} onClick={() => void createInvoice(contract)} className="rounded-md">
+                                    {creatingInvoiceId === contract.id ? <Loader2 size={14} className="mr-2 animate-spin" /> : <FileText size={14} className="mr-2" />} {creatingInvoiceId === contract.id ? "Creating invoice..." : "Create Invoice"}
                                   </DropdownMenuItem>}
                                   {canDelete && contract.status === "DRAFT" && <DropdownMenuItem onClick={() => setContractToDelete(contract)} className="rounded-md text-destructive focus:text-destructive focus:bg-destructive/10">
                                     <Trash2 size={14} className="mr-2" /> Delete Contract
@@ -1369,7 +1433,12 @@ export default function ContractsPage() {
             {/* Results Count Footer */}
             {!loading && filteredContracts.length > 0 && (
               <div className="pager">
-                <span>Showing {filteredContracts.length} of {baseFilteredContracts.length} contract{baseFilteredContracts.length !== 1 ? "s" : ""}</span>
+                <span>Showing {pagedContracts.length < filteredContracts.length ? `${(currentPage - 1) * CONTRACTS_PAGE_SIZE + 1}-${(currentPage - 1) * CONTRACTS_PAGE_SIZE + pagedContracts.length} of ${filteredContracts.length}` : filteredContracts.length} of {baseFilteredContracts.length} contract{baseFilteredContracts.length !== 1 ? "s" : ""}</span>
+                {pageCount > 1 && <div className="pager-btns">
+                  <Button variant="outline" size="sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+                  <span className="text-sm text-muted-foreground">Page {currentPage} of {pageCount}</span>
+                  <Button variant="outline" size="sm" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>Next</Button>
+                </div>}
               </div>
             )}
           </FinCard>
@@ -1380,13 +1449,15 @@ export default function ContractsPage() {
         contract={selectedContract} 
         onClose={closeContract} 
         onDownload={downloadPdf} 
-        onViewPdf={(contract) => { closeContract(); setPreviewContract(contract); }}
-        onAction={runAction} 
+        onViewPdf={(contract) => { closeContract(); setPreviewReturnContract(contract); setPreviewContract(contract); }}
+        onSaveDocument={(contract) => { void saveToDocuments(contract); }}
         onDecline={setContractToDecline}
         onCreateInvoice={createInvoice} 
         onSend={setContractToSend} 
         onRemindOwner={(contract) => { void remindCompanySigner(contract); }}
         remindingOwner={remindingOwnerId === selectedContract?.id}
+        creatingInvoice={Boolean(creatingInvoiceId)}
+        savingDocument={Boolean(savingDocumentId)}
         canUpdate={canUpdate}
         canDelete={canDelete}
         canCreateInvoice={canCreateInvoice}
@@ -1399,7 +1470,12 @@ export default function ContractsPage() {
           setContractToDelete(c);
         }}
       />
-      <ContractPdfPreviewDialog contract={previewContract} onClose={() => setPreviewContract(null)} onDownload={downloadPdf} />
+      <ContractPdfPreviewDialog contract={previewContract} onClose={() => {
+        setPreviewContract(null);
+        const returnTo = previewReturnContract;
+        setPreviewReturnContract(null);
+        if (returnTo) openContract(returnTo);
+      }} onDownload={downloadPdf} />
       <Dialog open={Boolean(contractToDecline)} onOpenChange={(open) => { if (!open && !declining) { setContractToDecline(null); setDeclineReason(""); } }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Decline {contractToDecline?.contractNumber}?</DialogTitle><DialogDescription>This ends the signing request for both parties. Signatures already recorded remain in the contract history.</DialogDescription></DialogHeader>
@@ -1413,7 +1489,7 @@ export default function ContractsPage() {
         onSent={load} 
       />}
       
-      <AlertDialog open={Boolean(contractToDelete)} onOpenChange={(open) => { if (!open) setContractToDelete(null); }}>
+      <AlertDialog open={Boolean(contractToDelete)} onOpenChange={(open) => { if (!open && !deleting) setContractToDelete(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Contract?</AlertDialogTitle>
@@ -1422,8 +1498,8 @@ export default function ContractsPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            {canDelete && <AlertDialogAction onClick={handleDelete} className="bg-destructive hover:bg-destructive text-destructive-foreground">Delete</AlertDialogAction>}
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            {canDelete && <AlertDialogAction disabled={deleting} onClick={(event) => { event.preventDefault(); void handleDelete(); }} className="bg-destructive hover:bg-destructive text-destructive-foreground">{deleting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{deleting ? "Deleting..." : "Delete"}</AlertDialogAction>}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

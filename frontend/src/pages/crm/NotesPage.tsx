@@ -22,6 +22,20 @@ import {
 import { useCanPerformAction } from "@/hooks/usePermissionAccess";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 
+const DEAL_PAGE_SIZE = 100;
+const DEAL_LOAD_CAP = 2000;
+
+/** Page through every deal (the API caps a page at 100) so later deals can still be picked. */
+async function loadAllProjects(): Promise<ProjectEntity[]> {
+  const all: ProjectEntity[] = [];
+  for (let page = 1; all.length < DEAL_LOAD_CAP; page += 1) {
+    const batch = await getProjects({ page, limit: DEAL_PAGE_SIZE });
+    all.push(...batch);
+    if (batch.length < DEAL_PAGE_SIZE) break;
+  }
+  return all;
+}
+
 function readError(error: unknown, fallback: string) {
   const candidate = error as { response?: { data?: { message?: string } }; message?: string };
   return candidate.response?.data?.message || candidate.message || fallback;
@@ -53,7 +67,7 @@ export default function NotesPage() {
     setProjectsLoading(true);
     setProjectsError(false);
     try {
-      const records = await getProjects({ limit: 200 });
+      const records = await loadAllProjects();
       setProjects(records);
       setProjectId((current) => current || records[0]?.id || "");
     } catch {
@@ -65,7 +79,10 @@ export default function NotesPage() {
   }, []);
 
   useEffect(() => { void loadProjects(); }, [loadProjects]);
-  useEffect(() => { setProjectId(requestedProjectId); }, [requestedProjectId]);
+  // A URL deal wins; with no deal in the URL (e.g. opened from the sidebar) keep the current deal, or fall back to the first one.
+  useEffect(() => {
+    setProjectId((current) => requestedProjectId || (current && projects.some((project) => project.id === current) ? current : projects[0]?.id || ""));
+  }, [requestedProjectId, projects]);
 
   const loadNotes = useCallback(async () => {
     const requestId = ++notesRequestRef.current;
@@ -174,6 +191,20 @@ export default function NotesPage() {
     }
   };
 
+  /* Escape, an outside click, the X and Cancel all come through here: typed text is never dropped silently (UX-227). */
+  const requestCloseEditor = async () => {
+    if (isSaving) return;
+    const dirty = content !== (editingNote?.content || "") || isPinned !== Boolean(editingNote?.isPinned);
+    if (dirty) {
+      const discard = await confirmDialog(
+        editingNote ? "Close without saving? Your changes to this note will be lost." : "Close without saving? The note you typed will be lost.",
+        { title: "Discard unsaved changes?", confirmLabel: "Discard changes", cancelLabel: "Keep editing" },
+      );
+      if (!discard) return;
+    }
+    setEditorOpen(false);
+  };
+
   const removeNote = async (note: ProjectNoteEntity) => {
     if (!canDeleteNotes) {
       toast({ title: "Permission required", description: "You cannot delete deal notes.", variant: "destructive" });
@@ -223,7 +254,7 @@ export default function NotesPage() {
         <div className="toolbar">
           <label className="search-input"><Icon name="search" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search notes" aria-label="Search notes" /></label>
           <span className="grow" />
-          <div style={{ minWidth: 260 }}><Select value={projectId} onValueChange={(value) => { setProjectId(value); setSearchParams({ projectId: value }); }}><SelectTrigger><SelectValue placeholder="Select a deal" /></SelectTrigger><SelectContent>{projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>)}</SelectContent></Select></div>
+          <div style={{ flex: "1 1 220px", maxWidth: 320, minWidth: 0 }}><Select value={projectId} onValueChange={(value) => { setProjectId(value); const next = new URLSearchParams(searchParams); next.delete("dealId"); next.set("projectId", value); setSearchParams(next); }}><SelectTrigger aria-label="Deal"><SelectValue placeholder="Select a deal" /></SelectTrigger><SelectContent>{projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>)}</SelectContent></Select></div>
         </div>
         {projectsError ? <TplError onRetry={() => void loadProjects()}>Deals could not be loaded.</TplError>
           : isLoading || projectsLoading ? <TplLoading label="Loading notes..." />
@@ -246,6 +277,6 @@ export default function NotesPage() {
           ))}</div>}
       </TplCard>
     </TplPage>
-    {canUpdateNotes && <Dialog open={editorOpen} onOpenChange={setEditorOpen}><DialogContent className="max-w-lg"><DialogHeader><DialogTitle>{editingNote ? "Edit note" : "New deal note"}</DialogTitle><DialogDescription>This is an internal CRM note and is not sent to the customer.</DialogDescription></DialogHeader><div className="space-y-4 py-2"><div className="space-y-2"><Label htmlFor="note-content">Note</Label><Textarea id="note-content" rows={7} value={content} onChange={(event) => setContent(event.target.value)} placeholder="Add context, next steps, or a decision..." /></div><div className="flex items-center justify-between rounded-md border border-border p-3"><div><Label htmlFor="pin-note">Pin note</Label><p className="text-xs text-muted-foreground">Keep this note at the top.</p></div><Switch id="pin-note" checked={isPinned} onCheckedChange={setIsPinned} /></div></div><DialogFooter><Button variant="outline" onClick={() => setEditorOpen(false)}>Cancel</Button><Button onClick={() => void saveNote()} disabled={!content.trim() || isSaving} className="bg-primary hover:bg-brand-active">{isSaving && <Loader2 className="mr-2 animate-spin" size={16} />}{editingNote ? "Save changes" : "Add note"}</Button></DialogFooter></DialogContent></Dialog>}
+    {canUpdateNotes && <Dialog open={editorOpen} onOpenChange={(open) => { if (open) setEditorOpen(true); else void requestCloseEditor(); }}><DialogContent className="max-w-lg"><DialogHeader><DialogTitle>{editingNote ? "Edit note" : "New deal note"}</DialogTitle><DialogDescription>This is an internal CRM note and is not sent to the customer.</DialogDescription></DialogHeader><div className="space-y-4 py-2"><div className="space-y-2"><Label htmlFor="note-content">Note</Label><Textarea id="note-content" rows={7} value={content} onChange={(event) => setContent(event.target.value)} placeholder="Add context, next steps, or a decision..." /></div><div className="flex items-center justify-between rounded-md border border-border p-3"><div><Label htmlFor="pin-note">Pin note</Label><p className="text-xs text-muted-foreground">Keep this note at the top.</p></div><Switch id="pin-note" checked={isPinned} onCheckedChange={setIsPinned} /></div></div><DialogFooter><Button variant="outline" onClick={() => void requestCloseEditor()}>Cancel</Button><Button onClick={() => void saveNote()} disabled={!content.trim() || isSaving} className="bg-primary hover:bg-brand-active">{isSaving && <Loader2 className="mr-2 animate-spin" size={16} />}{editingNote ? "Save changes" : "Add note"}</Button></DialogFooter></DialogContent></Dialog>}
   </>;
 }

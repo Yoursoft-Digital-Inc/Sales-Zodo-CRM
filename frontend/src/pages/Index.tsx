@@ -10,7 +10,6 @@ import {
 import {
   deleteNotification,
   getNotifications,
-  markAllAsRead as markAllNotificationsRead,
   markNotificationAsRead,
 } from "@/features/notifications";
 import { getTasks, updateTaskStatus } from "@/features/tasks";
@@ -58,6 +57,7 @@ import {
 } from "./dashboard/model";
 import "./dashboard/dashboard.css";
 import { loadAllDeals } from "./deal-list";
+import { formatWorkspaceMoney } from "@/lib/workspace-currency";
 
 type RevenuePipelineStage = "lead" | "contacted" | "estimate-sent" | "negotiation" | "won" | "lost";
 
@@ -162,7 +162,7 @@ function buildAddress(parts: Array<unknown>): string {
 }
 
 function formatMoney(amount: number): string {
-  return `$${Math.round(amount || 0).toLocaleString()}`;
+  return formatWorkspaceMoney(Math.round(amount || 0));
 }
 
 function formatDateLabel(value: string | null | undefined): string {
@@ -176,6 +176,33 @@ function isDateInRange(value: string | null | undefined, start: Date, end: Date)
   if (!value) return false;
   const time = new Date(value).getTime();
   return Number.isFinite(time) && time >= start.getTime() && time < end.getTime();
+}
+
+/** Records per request when paging a list (the backend's general maximum). */
+const DASHBOARD_PAGE_SIZE = 100;
+/** Hard stop for one dashboard list, so a huge workspace never pulls an unbounded list. */
+const DASHBOARD_LIST_CAP = 5000;
+
+/**
+ * Page through a list endpoint until a short page (the last one) or the cap. The cards built
+ * from tasks and invoices (task trail, weekly follow-ups, billing totals) need every record,
+ * not the first page. When the cap is hit, `label` goes into `capped` so the page can say so.
+ */
+async function pageThrough<T>(
+  label: string,
+  capped: string[],
+  fetchPage: (page: number, limit: number) => Promise<T[]>,
+): Promise<T[]> {
+  const items: T[] = [];
+  for (let page = 1; ; page += 1) {
+    const batch = await fetchPage(page, DASHBOARD_PAGE_SIZE);
+    items.push(...batch);
+    if (batch.length < DASHBOARD_PAGE_SIZE) return items;
+    if (items.length >= DASHBOARD_LIST_CAP) {
+      capped.push(label);
+      return items.slice(0, DASHBOARD_LIST_CAP);
+    }
+  }
 }
 
 function formatTrend(current: number, previous: number) {
@@ -458,6 +485,15 @@ const Index = () => {
   }), [accessRevision]);
 
   const [isLoading, setIsLoading] = useState(true);
+  // Main summary load failure: shown as an error card instead of fake zeros.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // Secondary card loaders (notifications, tasks, ...) that failed on the last load.
+  const [failedExtras, setFailedExtras] = useState<string[]>([]);
+  // Sources behind the summary (leads, deals...) that failed, and lists cut off at the page cap.
+  const [failedSources, setFailedSources] = useState<string[]>([]);
+  const [cappedExtras, setCappedExtras] = useState<string[]>([]);
+  const [lastSynced, setLastSynced] = useState<Date | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [user, setUser] = useState<User | null>(null);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [leads, setLeads] = useState<LeadItem[]>([]);
@@ -523,6 +559,7 @@ const Index = () => {
     let cancelled = false;
     const loadDashboard = async () => {
       setIsLoading(true);
+      setLoadError(null);
       try {
         const [data, allDeals] = await Promise.all([
           fetchDashboardData({
@@ -544,6 +581,11 @@ const Index = () => {
 
         if (cancelled) return;
 
+        const dealListFailed = !isRoofingProductVariant && dashboardAccess.canViewProjects && allDeals === null;
+        setFailedSources([
+          ...(data.failedSources ?? []),
+          ...(dealListFailed && !(data.failedSources ?? []).includes("deals") ? ["deals"] : []),
+        ]);
         setLeads(data.leads.map(mapLead));
         setInvoices(data.invoices.map(mapInvoice));
         setJobs(data.projects.map(mapProject));
@@ -556,9 +598,12 @@ const Index = () => {
           currentPeriod: data.revenueCurrentPeriod,
           previousPeriod: data.revenuePreviousPeriod,
         });
+        setLastSynced(new Date());
       } catch (error) {
         if (cancelled) return;
         console.error("Error fetching dashboard data:", error);
+        setLoadError((error as Error)?.message || "The dashboard summary could not be loaded.");
+        setFailedSources([]);
         setLeads([]);
         setInvoices([]);
         setJobs([]);
@@ -583,6 +628,7 @@ const Index = () => {
     dashboardAccess.canViewQuotes,
     dashboardAccess.canViewSiteVisits,
     dashboardAccess.canViewTasks,
+    reloadKey,
   ]);
 
   // The template's cards read records the summary endpoint doesn't return:
@@ -590,25 +636,33 @@ const Index = () => {
   useEffect(() => {
     if (!accessReady) return;
     let cancelled = false;
+    const failed: string[] = [];
+    const capped: string[] = [];
     const quietly = <T,>(label: string, request: () => Promise<T>, fallback: T): Promise<T> =>
       request().catch((error) => {
         console.warn(`Dashboard: failed to fetch ${label}`, error);
+        failed.push(label);
         return fallback;
       });
 
     Promise.all([
       quietly("notifications", () => getNotifications({ limit: 20 }), []),
-      dashboardAccess.canViewTasks ? quietly("tasks", () => getTasks({ limit: 200 }), []) : Promise.resolve([]),
+      dashboardAccess.canViewTasks
+        ? quietly("tasks", () => pageThrough("tasks", capped, (page, limit) => getTasks({ page, limit })), [])
+        : Promise.resolve([]),
       dashboardAccess.canViewCalendar ? quietly("calendar events", () => getCalendarEvents({ limit: 200 }), []) : Promise.resolve([]),
       dashboardAccess.canViewTeam || dashboardAccess.canViewTasks
         ? quietly("teammates", () => getEmployees({ isActive: true }), null)
         : Promise.resolve(null),
       dashboardAccess.canViewCalls ? quietly("calls", () => getCalls(), []) : Promise.resolve([]),
       dashboardAccess.canViewInvoices
-        ? quietly("invoices", () => getInvoices({ limit: 200, sortBy: "issueDate", sortOrder: "desc" } as never), [])
+        ? quietly("invoices", () => pageThrough("invoices", capped, (page, limit) =>
+            getInvoices({ page, limit, sortBy: "issueDate", sortOrder: "desc" } as never)), [])
         : Promise.resolve([]),
     ]).then(([noteRows, taskRows, eventRows, employeeRows, callRows, invoiceRows]) => {
       if (cancelled) return;
+      setFailedExtras(failed);
+      setCappedExtras(capped);
       setNotes((noteRows as unknown[]).map(mapNote));
       setTasks((taskRows as unknown[]).map(mapTask));
       setEvents((eventRows as unknown[]).map(mapEvent).filter((event): event is DashEvent => Boolean(event)));
@@ -638,6 +692,7 @@ const Index = () => {
     dashboardAccess.canViewInvoices,
     dashboardAccess.canViewTasks,
     dashboardAccess.canViewTeam,
+    reloadKey,
   ]);
 
   const hotLeads = useMemo(() => (
@@ -720,11 +775,13 @@ const Index = () => {
     }
   }, [toast]);
 
-  const clearNotes = useCallback(async () => {
+  // "Clear" on the card marks only the notifications it shows as read, not the whole account.
+  const clearNotes = useCallback(async (shown: DashNote[]) => {
     const saved = notes;
-    setNotes((list) => list.map((item) => ({ ...item, unread: false })));
+    const ids = new Set(shown.map((note) => note.id));
+    setNotes((list) => list.map((item) => (ids.has(item.id) ? { ...item, unread: false } : item)));
     try {
-      await markAllNotificationsRead();
+      await Promise.all([...ids].map((id) => markNotificationAsRead(id)));
     } catch (error) {
       setNotes(saved);
       toast({ title: "Couldn’t clear notifications", description: (error as Error)?.message, variant: "destructive" });
@@ -801,7 +858,6 @@ const Index = () => {
     acc[source].value += lead.value;
     return acc;
   }, {})).sort((left, right) => right.count - left.count).slice(0, 6);
-  const newLeadCount = leads.filter((lead) => lead.stage === "lead").length;
   const recentRevenueRecords = isRoofingProductVariant ? [
     ...leads.slice(0, 4).map((lead) => ({
       id: `lead-${lead.id}`,
@@ -850,18 +906,26 @@ const Index = () => {
   const firstName = user?.firstName?.trim() || "there";
   const teamPeople = team ?? [];
 
+  // A figure built from a source that failed shows "—", not a zero that looks real.
+  const leadsFailed = failedSources.includes("leads");
+  const pipelineFailed = isRoofingProductVariant ? leadsFailed : failedSources.includes("deals");
+  const tasksFailed = failedExtras.includes("tasks");
   const leadDate = (lead: LeadItem) => (lead.createdAt ? new Date(lead.createdAt) : null);
   const live = dashboardAccess.canViewLeads
     ? (() => {
         const trail = perDay(leads, 7, now, leadDate).values;
         const count = trail[trail.length - 1];
-        return { count, label: `new lead${count === 1 ? "" : "s"} today`, trail };
+        return leadsFailed
+          ? { count: null, label: "new leads today (couldn’t load)", trail }
+          : { count, label: `new lead${count === 1 ? "" : "s"} today`, trail };
       })()
     : dashboardAccess.canViewTasks
       ? (() => {
           const trail = perDay(tasks.filter((task) => task.status !== "cancelled"), 7, now, (task) => task.due).values;
           const count = trail[trail.length - 1];
-          return { count, label: `task${count === 1 ? "" : "s"} due today`, trail };
+          return tasksFailed
+            ? { count: null, label: "tasks due today (couldn’t load)", trail }
+            : { count, label: `task${count === 1 ? "" : "s"} due today`, trail };
         })()
       : null;
 
@@ -881,7 +945,12 @@ const Index = () => {
   ].filter(Boolean);
 
   const deltaNote = (current: number, previous: number) =>
-    previous ? "vs previous 7 days" : current ? "New activity this week" : "No prior data";
+    previous ? "Last 7 days vs previous 7" : current ? "New activity this week" : "None in the last 14 days";
+  // While loading, or when the summary failed, tiles show a placeholder instead of real-looking zeros.
+  const kpiPending = isLoading || Boolean(loadError);
+  const pendingNote = isLoading ? "Loading…" : "Couldn’t load";
+  const leadsPending = kpiPending || leadsFailed;
+  const pipelinePending = kpiPending || pipelineFailed;
   const kpiTiles = [
     dashboardAccess.canViewInvoices && {
       id: "revenue",
@@ -889,11 +958,11 @@ const Index = () => {
       icon: "dollar",
       color: "var(--accent)",
       graph: "spark",
-      value: revenueSummary.available ? revenueSummary.currentPeriod : null,
-      empty: "Unavailable",
+      value: !kpiPending && revenueSummary.available ? revenueSummary.currentPeriod : null,
+      empty: kpiPending ? "—" : "Unavailable",
       fmt: (n: number) => usd(n),
-      delta: revenueSummary.available ? changePct(revenueSummary.currentPeriod, revenueSummary.previousPeriod) : null,
-      note: !revenueSummary.available ? "Collection data unavailable" : revenueSummary.previousPeriod ? "Net collected vs previous 7 days" : "Net collected, last 7 days",
+      delta: !kpiPending && revenueSummary.available ? changePct(revenueSummary.currentPeriod, revenueSummary.previousPeriod) : null,
+      note: kpiPending ? pendingNote : !revenueSummary.available ? "Collection data unavailable" : revenueSummary.previousPeriod ? "Net collected vs previous 7 days" : "Net collected, last 7 days",
       spark: perWeek(revenuePoints, 8, now, (point) => point.date, (point) => point.amount),
       to: "/invoice",
     },
@@ -903,10 +972,12 @@ const Index = () => {
       icon: "users",
       color: "var(--green)",
       graph: "bars",
-      value: newLeadCount,
+      // Value and delta use the same measure: leads created in the last 7 days.
+      value: leadsPending ? null : newLeadsCurrentPeriod,
+      empty: "—",
       fmt: (n: number) => Math.round(n).toLocaleString("en-US"),
-      delta: changePct(newLeadsCurrentPeriod, newLeadsPreviousPeriod),
-      note: deltaNote(newLeadsCurrentPeriod, newLeadsPreviousPeriod),
+      delta: leadsPending ? null : changePct(newLeadsCurrentPeriod, newLeadsPreviousPeriod),
+      note: kpiPending ? pendingNote : leadsFailed ? "Leads couldn’t load" : deltaNote(newLeadsCurrentPeriod, newLeadsPreviousPeriod),
       spark: perDay(leads, 12, now, leadDate).values,
       to: "/leads",
     },
@@ -916,10 +987,12 @@ const Index = () => {
       icon: "trophy",
       color: "var(--amber)",
       graph: "spark",
-      value: wonCount,
+      // Value and delta use the same measure: deals won in the last 7 days.
+      value: pipelinePending ? null : wonDealsCurrentPeriod,
+      empty: "—",
       fmt: (n: number) => Math.round(n).toLocaleString("en-US"),
-      delta: changePct(wonDealsCurrentPeriod, wonDealsPreviousPeriod),
-      note: deltaNote(wonDealsCurrentPeriod, wonDealsPreviousPeriod),
+      delta: pipelinePending ? null : changePct(wonDealsCurrentPeriod, wonDealsPreviousPeriod),
+      note: kpiPending ? pendingNote : pipelineFailed ? `${isRoofingProductVariant ? "Leads" : "Deals"} couldn’t load` : deltaNote(wonDealsCurrentPeriod, wonDealsPreviousPeriod),
       spark: perWeek(closedItems.filter((item) => item.stage === "won"), 8, now, closedDate),
       to: "/deals",
     },
@@ -929,10 +1002,11 @@ const Index = () => {
       icon: "target",
       color: "var(--pink)",
       graph: "ring",
-      value: winRate,
+      value: pipelinePending ? null : winRate,
+      empty: "—",
       fmt: (n: number) => `${n.toFixed(1)}%`,
       delta: null,
-      note: `${wonCount} won of ${wonCount + lostCount} closed`,
+      note: kpiPending ? pendingNote : pipelineFailed ? `${isRoofingProductVariant ? "Leads" : "Deals"} couldn’t load` : `${wonCount} won of ${wonCount + lostCount} closed (all time)`,
       spark: [],
       to: "/deals",
     },
@@ -1059,8 +1133,19 @@ const Index = () => {
     dashboardAccess.canViewLeads && { label: `${hotLeads.length} hot leads need attention`, sub: "Call them while they’re warm", icon: "bolt", color: "var(--red)" },
     dashboardAccess.canViewLeads && { label: `${leads.filter((lead) => lead.isStalled).length} stalled leads need follow-up`, sub: "No update for 5 days or more", icon: "clock", color: "var(--amber)" },
     dashboardAccess.canViewTasks && { label: `${pendingTasksCount} open follow-ups remain`, sub: "Tasks still to finish", icon: "checkCircle", color: "var(--accent)" },
-    dashboardAccess.canViewProjects && { label: `${openDeals.slice(0, 3).length} deals should have next action checked`, sub: "Keep every deal moving", icon: "briefcase", color: "var(--blue)" },
+    dashboardAccess.canViewProjects && (() => {
+      // A real measure: open deals whose delivery health is at risk or delayed.
+      const flagged = isRoofingProductVariant
+        ? leads.filter((lead) => lead.isStalled).length
+        : deals.filter((deal) => deal.stage !== "won" && deal.stage !== "lost" && (deal.health === "at-risk" || deal.health === "delayed")).length;
+      return isRoofingProductVariant
+        ? { label: `${openDeals.length} open leads in the pipeline`, sub: `${flagged} with no update for 5+ days`, icon: "briefcase", color: "var(--blue)" }
+        : { label: `${flagged} open deal${flagged === 1 ? " is" : "s are"} at risk or delayed`, sub: "Check their next step", icon: "briefcase", color: "var(--blue)" };
+    })(),
   ].filter(Boolean);
+
+  // Every failed source once, summary sources first, for the notice above the KPI row.
+  const failedNames = [...new Set([...failedSources, ...failedExtras])];
 
   const showHighlights = dashboardAccess.canViewAiAssistant && (dashboardAccess.canViewLeads || dashboardAccess.canViewTasks || dashboardAccess.canViewProjects);
   const go = (path: string) => navigate(path);
@@ -1070,7 +1155,13 @@ const Index = () => {
     <div className="pl-tpl" aria-busy={isLoading}>
       <div className="dash">
         <div className="dash-top">
-          <Hero firstName={firstName} companyName={companyName} teamCount={team ? teamPeople.length : null} live={live} />
+          <Hero
+            firstName={firstName}
+            companyName={companyName}
+            teamCount={team ? teamPeople.length : null}
+            live={live}
+            syncLabel={isLoading ? "Syncing…" : loadError ? "Last sync failed" : lastSynced ? `Synced at ${formatTimeLabel(lastSynced)}` : "Not synced yet"}
+          />
           {boards.length || createItems.length ? <Boards boards={boards} createItems={createItems} onGo={go} /> : null}
         </div>
 
@@ -1080,10 +1171,35 @@ const Index = () => {
           </Card>
         ) : null}
 
+        {isLoading ? (
+          <p className="dash-status" role="status">Loading your dashboard…</p>
+        ) : null}
+
+        {loadError ? (
+          <Card className="dash-error" role="alert">
+            <Empty
+              icon="info"
+              title="Couldn’t load the dashboard"
+              body="The figures below are not available right now, so they are not shown as zeros. Try again in a moment."
+              action={<button type="button" className="btn sm accent" onClick={() => setReloadKey((key) => key + 1)}>Retry</button>}
+            />
+          </Card>
+        ) : !isLoading && failedNames.length ? (
+          <p className="dash-status warn" role="status">
+            Couldn’t load {failedNames.join(", ")}. Figures from {failedNames.length === 1 ? "it" : "them"} show “—” or may look empty.{" "}
+            <button type="button" className="link-btn" onClick={() => setReloadKey((key) => key + 1)}>Retry</button>
+          </p>
+        ) : null}
+        {!isLoading && !loadError && cappedExtras.length ? (
+          <p className="dash-status" role="status">
+            Based on the latest {DASHBOARD_LIST_CAP.toLocaleString("en-US")} {cappedExtras.join(" and ")}: older records aren’t counted on these cards.
+          </p>
+        ) : null}
+
         {kpiTiles.length ? <KpiRow tiles={kpiTiles} onGo={go} className={kpiTiles.length < 4 ? `n${kpiTiles.length}` : undefined} /> : null}
 
         <DashRow className="r-three" expected={3}>
-          <NotificationsCard d={520} notes={unreadNotes} onClear={clearNotes} onRemove={removeNote} onOpenTarget={openNote} onRead={readNote} />
+          <NotificationsCard d={520} notes={unreadNotes} onMore={() => navigate("/notifications")} onClear={clearNotes} onRemove={removeNote} onOpenTarget={openNote} onRead={readNote} />
           {dashboardAccess.canViewTasks ? (
             <AssignmentsCard d={600} tasks={assignments} onToggle={toggleTask} onOpen={openTask} onAdd={dashboardAccess.canCreateTasks ? () => navigate("/tasks?create=1") : null} />
           ) : null}
@@ -1103,7 +1219,7 @@ const Index = () => {
           <PipelineSection
             d={880}
             stages={pipelineHealthStages}
-            summary={`${openDeals.length} open deals · ${formatMoney(isRoofingProductVariant ? totalPotentialRevenue : openDealsValue)} pipeline value`}
+            summary={isLoading ? "Loading pipeline…" : loadError || pipelineFailed ? "Pipeline unavailable" : `${openDeals.length} open deals · ${formatMoney(isRoofingProductVariant ? totalPotentialRevenue : openDealsValue)} pipeline value`}
             health={`${wonTracked} won of ${trackedDeals} tracked deals`}
             onGo={(path: string | null) => navigate(path ?? (isRoofingProductVariant ? "/leads/pipeline" : "/deals"))}
             onAdd={canCreatePipelineItem ? () => navigate(isRoofingProductVariant ? "/leads?create=1" : "/deals?create=1") : null}

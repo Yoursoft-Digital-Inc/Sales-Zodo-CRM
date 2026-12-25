@@ -372,6 +372,13 @@
 .pl-tpl .fin-dates {
   display: flex;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.pl-tpl .fin-dates input {
+  /* two 146px date inputs made the page 336px wide at 320 (NEW-026): let them share the row */
+  flex: 1 1 0;
+  min-width: 0;
 }
 .pl-tpl .fin-dates input {
   height: 42px;
@@ -386,12 +393,31 @@
 }
 
 .pl-tpl .fin-page .ct-kpi .fin-kpi-spark {
+  /* .spark is width:100% in the template; in this flex row that made it as wide as the tile
+     and pushed it past the page edge. Keep it at its drawn size. */
+  width: 84px;
+  flex: 0 0 84px;
   margin-left: auto;
   flex-shrink: 0;
   align-self: flex-end;
 }
 .pl-tpl .fin-page .ct-kpi > div {
   flex: 1 1 auto;
+  min-width: 0;
+}
+/* KPI tiles with a sparkline (/payments): the text block may shrink and wrap, and the
+   sparkline hides when the tile is too narrow to hold it, so tiles never run past the page. */
+.pl-tpl .fin-page .ct-kpi {
+  min-width: 0;
+  container-type: inline-size;
+}
+.pl-tpl .fin-page .ct-kpi > div strong {
+  overflow-wrap: anywhere;
+}
+@container (max-width: 300px) {
+  .pl-tpl .fin-page .ct-kpi .fin-kpi-spark {
+    display: none;
+  }
 }
 
 /* Filters header inside a table card */
@@ -535,6 +561,10 @@
 }
 .pl-tpl .fin-alert.warn {
   background: var(--amber-bg);
+  /* amber-800: the amber accent is only 1.8:1 on its soft background in light mode */
+  color: #92400e;
+}
+.dark .pl-tpl .fin-alert.warn {
   color: var(--amber);
 }
 .pl-tpl .fin-alert.danger {
@@ -1144,4 +1174,15 @@
 }
 .pl-tpl .fin-page .fin-live-preview .card-head {
   margin-bottom: 12px;
+}
+
+/* Bookkeeping ledger "Synced" chip (UX-039/055): the solid green fill with white text was
+   2.4:1. A soft green fill with deep green text is 5.6:1 light and 8.2:1 dark. */
+.pl-tpl .fin-page .bk-chip-synced {
+  background: #e3f4ec;
+  color: #146c4e;
+}
+.dark .pl-tpl .fin-page .bk-chip-synced {
+  background: #12382c;
+  color: #7fe0bc;
 }

@@ -90,6 +90,90 @@
 @media (max-width: 1017px) {
   .pl-tpl .an-row.half,
   .pl-tpl .an-kpis.three {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* report / analytics body kept on screen while new filters load */
+.pl-tpl .an-body {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+}
+.pl-tpl .an-body > .an-note {
+  margin: 0;
+}
+.pl-tpl .an-body.updating > :not(.an-note) {
+  opacity: 0.55;
+  transition: opacity 0.2s var(--ease);
+  pointer-events: none;
+}
+.pl-tpl .an-note .link-btn {
+  display: inline;
+  font-size: inherit;
+}
+
+/* reversed custom date range */
+.pl-tpl .an-range-error {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--red);
+}
+
+/* keyboard focus on clickable rows and legend items */
+.pl-tpl .an-table tr.click:focus-visible,
+.pl-tpl .lb-table tr.click:focus-visible,
+.pl-tpl .ind-legend li:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.pl-tpl .ind-legend li {
+  cursor: pointer;
+}
+
+/* Contrast (UX-039/055): leaderboard rank badges. Muted on soft was 4.27:1, and the
+   gold and bronze badges about 1.8:1 and 2.7:1 in light mode. */
+.pl-tpl .lb-table .lb-rank {
+  color: var(--ink-2);
+}
+.pl-tpl .lb-table .lb-rank.top1 {
+  color: color-mix(in srgb, var(--amber) 45%, var(--ink));
+}
+.pl-tpl .lb-table .lb-rank.top3 {
+  color: color-mix(in srgb, #d97a3a 50%, var(--ink));
+}
+
+/* KPI tiles on /reports and /analytics: at tablet widths the content area is much narrower
+   than the viewport (sidebar), so a tile can be ~170px wide. Size the value to the tile
+   itself instead of the viewport, let long values wrap rather than be clipped, and let the
+   label row wrap under its delta chip. */
+.pl-tpl .an-kpis > .an-kpi {
+  min-width: 0;
+  container-type: inline-size;
+}
+.pl-tpl .an-kpis > .an-kpi .an-kpi-top {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.pl-tpl .an-kpis > .an-kpi .an-kpi-top > span:not(.an-kpi-ic) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pl-tpl .an-kpis > .an-kpi .an-kpi-val {
+  font-size: clamp(18px, 14cqi, 28px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* An implicit (auto) grid track grows to its widest child's min-content (charts, long KPI
+   values), which pushed /reports and /analytics to 908-953px at 768. Pin the body to one
+   shrinkable column. */
+.pl-tpl .analytics,
+.pl-tpl .an-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pl-tpl .analytics > *,
+.pl-tpl .an-body > *,
+.pl-tpl .an-row > * {
+  min-width: 0;
 }

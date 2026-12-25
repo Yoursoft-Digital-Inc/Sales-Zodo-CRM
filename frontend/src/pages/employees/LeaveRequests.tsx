@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { endOfDay, endOfMonth, startOfDay, startOfMonth } from 'date-fns';
 import { Card, CardHead, Chip, Field, Modal, SearchInput, Segmented, Select as TplSelect } from '@/components/planora/tpl/ui';
-import { Icon, TplEmpty, TplHead, TplPage } from '@/pages/workspace-tpl/parts';
+import { Icon, TplEmpty, TplHead, TplLoading, TplPage } from '@/pages/workspace-tpl/parts';
 import { toast } from 'sonner';
 import { useForwardEmployeeCreate } from './useForwardEmployeeCreate';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -15,7 +15,6 @@ import {
   AttendanceRecord,
   LeaveBalance,
   LeaveRequest,
-  LeaveStatus,
   LeaveType,
   getLeaveStatusConfig,
   getLeaveTypeConfig,
@@ -31,6 +30,7 @@ import {
   getMyLeaveRequests,
   reviewLeaveRequest,
 } from '@/features/users';
+import { loadFailureMessage } from '@/lib/load-error';
 
 const SUPPORTED_LEAVE_TYPES: LeaveType[] = ['annual', 'sick', 'personal', 'unpaid'];
 
@@ -135,12 +135,14 @@ const LeaveRequestsPage: React.FC = () => {
 
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<LeaveStatus | 'all'>('all');
   const [typeFilter, setTypeFilter] = useState<LeaveType | 'all'>('all');
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [activeTab, setActiveTab] = useState('all');
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  // UX-058: say whether the connection or the server failed, not always "check your connection".
+  const [loadErrorText, setLoadErrorText] = useState('');
   const [isActionLoading, setIsActionLoading] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(new Date());
   const [calendarAttendance, setCalendarAttendance] = useState<AttendanceRecord[]>([]);
@@ -154,8 +156,11 @@ const LeaveRequestsPage: React.FC = () => {
         ? await getLeaveRequests()
         : await getMyLeaveRequests();
       setLeaveRequests(data.map(toLeaveRequest));
+      setLoadFailed(false);
     } catch (error) {
       console.error('Failed to load leave requests:', error);
+      setLoadFailed(true);
+      setLoadErrorText(loadFailureMessage(error, 'leave requests'));
       if (showErrorToast) {
         toast.error(getErrorMessage(error, 'Failed to load leave requests'));
       }
@@ -250,10 +255,6 @@ const LeaveRequestsPage: React.FC = () => {
         break;
     }
 
-    if (statusFilter !== 'all') {
-      result = result.filter((request) => request.status === statusFilter);
-    }
-
     if (typeFilter !== 'all') {
       result = result.filter((request) => request.leaveType === typeFilter);
     }
@@ -269,7 +270,7 @@ const LeaveRequestsPage: React.FC = () => {
 
     result.sort((a, b) => b.appliedAt.getTime() - a.appliedAt.getTime());
     return result;
-  }, [activeTab, leaveRequests, searchQuery, statusFilter, typeFilter]);
+  }, [activeTab, leaveRequests, searchQuery, typeFilter]);
 
   const getTabCount = (tab: string) => {
     switch (tab) {
@@ -393,8 +394,8 @@ const LeaveRequestsPage: React.FC = () => {
                 items={[
                   { value: 'all', label: 'All', count: getTabCount('all') },
                   { value: 'pending', label: 'Pending', count: getTabCount('pending') },
-                  { value: 'approved', label: 'Approved' },
-                  { value: 'rejected', label: 'Rejected' },
+                  { value: 'approved', label: 'Approved', count: getTabCount('approved') },
+                  { value: 'rejected', label: 'Rejected', count: getTabCount('rejected') },
                 ]}
               />
               <span className="grow" />
@@ -433,9 +434,10 @@ const LeaveRequestsPage: React.FC = () => {
                   { value: 'unpaid', label: 'Unpaid Leave' },
                 ]}
               />
+              {/* Same state as the status tabs, so the two can never contradict each other. */}
               <TplSelect
-                value={statusFilter}
-                onChange={(value: string) => setStatusFilter(value as LeaveStatus | 'all')}
+                value={activeTab}
+                onChange={(value: string) => setActiveTab(value)}
                 icon="filter"
                 label="Status"
                 align="end"
@@ -458,7 +460,8 @@ const LeaveRequestsPage: React.FC = () => {
                       onApprove={isAdminUser ? handleApprove : undefined}
                       onReject={isAdminUser ? handleReject : undefined}
                       onViewDetails={handleViewDetails}
-                      showActions={isAdminUser && request.status === 'pending' && !isActionLoading}
+                      showActions={isAdminUser && request.status === 'pending'}
+                      actionsDisabled={isActionLoading}
                       index={index}
                     />
                   ))}
@@ -469,16 +472,40 @@ const LeaveRequestsPage: React.FC = () => {
                   onApprove={isAdminUser ? handleApprove : undefined}
                   onReject={isAdminUser ? handleReject : undefined}
                   onViewDetails={handleViewDetails}
-                  showActions={isAdminUser && !isActionLoading}
+                  showActions={isAdminUser}
+                  actionsDisabled={isActionLoading}
                 />
               )
             ) : null}
 
-            {!isLoading && filteredRequests.length === 0 && (
+            {isLoading && <TplLoading label="Loading leave requests…" />}
+
+            {!isLoading && loadFailed && leaveRequests.length === 0 && (
+              <TplEmpty
+                icon="calendar"
+                title="Leave requests could not be loaded"
+                body={loadErrorText || "Please try again."}
+                action={(
+                  <button
+                    type="button"
+                    className="btn outline sm"
+                    onClick={async () => {
+                      setIsLoading(true);
+                      await refreshData();
+                      setIsLoading(false);
+                    }}
+                  >
+                    <Icon name="refresh" size={15} /> Try again
+                  </button>
+                )}
+              />
+            )}
+
+            {!isLoading && !(loadFailed && leaveRequests.length === 0) && filteredRequests.length === 0 && (
               <TplEmpty
                 icon="calendar"
                 title="No leave requests found"
-                body={searchQuery || typeFilter !== 'all' || statusFilter !== 'all'
+                body={searchQuery || typeFilter !== 'all' || activeTab !== 'all'
                   ? 'Try adjusting your filters'
                   : isAdminUser
                     ? 'Employee leave requests will appear here'
@@ -547,7 +574,7 @@ const LeaveRequestsPage: React.FC = () => {
         open={isAddDialogOpen}
         onOpenChange={setIsAddDialogOpen}
         onSubmit={handleAddLeaveRequest}
-        leaveBalances={leaveBalances.filter((balance) => balance.total > 0)}
+        leaveBalances={leaveBalances}
       />
 
       {detailsRequest ? (

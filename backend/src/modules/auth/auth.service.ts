@@ -195,6 +195,11 @@ export class AuthService {
       );
     }
 
+    // Same rule as /auth/signup: the email must have passed the emailed signup code first
+    // (POST /auth/signup/otp/send then /auth/signup/otp/verify). Without this, anyone could
+    // create a verified account and workspace for an email address they don't own.
+    signupOtpService.assertVerified(input.email);
+
     // Hash password
     const passwordHash = await hashPassword(input.password);
 
@@ -269,6 +274,8 @@ export class AuthService {
 
       return { user, employee, tenant };
     });
+
+    signupOtpService.consumeVerification(input.email);
 
     // Generate tokens (tenantId + role from DB)
     const tokens = await this.generateTokens(
@@ -1088,6 +1095,29 @@ export class AuthService {
       enabledModules: configuredModules || [...fullAccess.enabledModules],
       enabledFeatures: configuredFeatures || [...fullAccess.uiFeatures],
     };
+  }
+
+  /**
+   * The workspace's current plan and module access, read fresh from the database. Signed-in
+   * clients refresh their stored tenant from this, so modules unlocked after login (for
+   * example once a plan payment is confirmed, NEW-069) apply without signing in again.
+   */
+  async getTenantAccessPayload(tenantId: string) {
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        logo: true,
+        settings: true,
+        subscriptionTier: true,
+        onboardingCompleted: true,
+        subscription: { select: { planType: true } },
+      },
+    });
+    if (!tenant) return null;
+    return { ...this.buildTenantPayload(tenant), logo: tenant.logo };
   }
 
   private buildTenantPayload(tenant: {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Link, useSearchParams } from "react-router-dom";
 import { Building2, ExternalLink, Loader2, Mail, Pencil, Phone, Plus, Search, Trash2, Users, X, RefreshCw } from "lucide-react";
@@ -26,9 +26,11 @@ import {
   type ClientEntity,
 } from "@/features/clients";
 import { getEmployees } from "@/features/users";
+import { getPhoneError, isValidEmailAddress, PHONE_PLACEHOLDER } from "@contracts/contact";
 import { useCanPerformAction } from "@/hooks/usePermissionAccess";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { FormSection } from "@/components/ui/form-section";
+import { resolveClientLogoUrl } from "@/features/clients/services/clients-service";
 
 type Organization = ClientEntity & {
   id: string;
@@ -104,9 +106,57 @@ const emptyForm: OrgForm = {
   preferredContactMethod: "",
 };
 
+/** True when Intl accepts the code (e.g. "CAD"); "CA" or "C$" would throw a RangeError. */
+const isValidCurrencyCode = (code: string) => {
+  if (!/^[A-Z]{3}$/.test(code)) return false;
+  try {
+    new Intl.NumberFormat("en-CA", { style: "currency", currency: code });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const formatCurrency = (value?: number | string | null, currency = "CAD") => {
   const amount = Number(value || 0);
-  return new Intl.NumberFormat("en-CA", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
+  const code = String(currency || "").trim().toUpperCase();
+  // A bad stored code must never crash the list, cards or detail view.
+  return new Intl.NumberFormat("en-CA", { style: "currency", currency: isValidCurrencyCode(code) ? code : "CAD", maximumFractionDigits: 0 }).format(amount);
+};
+
+const humanizeColumn = (column: string) => {
+  const spaced = column.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+};
+
+const MONEY_COLUMNS = new Set(["contractValue", "total", "amountDue", "amount"]);
+const DATE_COLUMNS = /(At|Date|Time|Until)$/;
+
+/** Readable value for a linked-record cell: dates, money, enums and nested objects. */
+const formatLinkedCell = (column: string, value: unknown, row: Record<string, unknown>): string => {
+  if (value === null || value === undefined || value === "") return "-";
+  if (MONEY_COLUMNS.has(column) && Number.isFinite(Number(value))) {
+    return formatCurrency(Number(value), String(row.currency || "CAD"));
+  }
+  if (DATE_COLUMNS.test(column) && typeof value === "string") {
+    const date = new Date(value);
+    if (!Number.isNaN(date.getTime())) {
+      const hasTime = /Time$|At$/.test(column);
+      return hasTime
+        ? date.toLocaleString("en-CA", { dateStyle: "medium", timeStyle: "short" })
+        : date.toLocaleDateString("en-CA", { dateStyle: "medium" });
+    }
+  }
+  if (typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    const label = obj.name ?? obj.title ?? obj.label ?? ([obj.firstName, obj.lastName].filter(Boolean).join(" ") || undefined);
+    return label ? String(label) : "-";
+  }
+  if (typeof value === "string" && /^[A-Z][A-Z0-9_]+$/.test(value)) {
+    const words = value.toLowerCase().replace(/_/g, " ");
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  }
+  return String(value);
 };
 
 const cleanWebsite = (website?: string | null) => {
@@ -190,6 +240,8 @@ export default function OrganizationsPage() {
   const [territoryFilter, setTerritoryFilter] = useState("ALL");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [formErrors, setFormErrors] = useState<Partial<Record<"clientName" | "primaryEmail" | "primaryPhone" | "currency", string>>>({});
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Organization | null>(null);
   const [viewing, setViewing] = useState<Organization | null>(null);
@@ -207,6 +259,8 @@ export default function OrganizationsPage() {
   const [linkedErrors, setLinkedErrors] = useState<OrganizationLinkErrors>({});
   const [linkedRefresh, setLinkedRefresh] = useState(0);
   const [form, setForm] = useState<OrgForm>(emptyForm);
+  /* The form as it was when the dialog opened; closing with changes asks first (UX-227). */
+  const formBaselineRef = useRef<string>(JSON.stringify(emptyForm));
   const [orgPage, setOrgPage] = useState(1);
   const [view, setView] = useState<"list" | "grid">("list");
   const linkedCountsReady = !linkedLoading && linkedForId === viewing?.id;
@@ -221,8 +275,11 @@ export default function OrganizationsPage() {
     try {
       const data = await getAllClients();
       setOrganizations((data || []).map(mapOrganization));
+      setLoadError(null);
     } catch (error: any) {
-      toast({ title: "Error", description: error?.response?.data?.message || "Failed to load organizations", variant: "destructive" });
+      const message = error?.response?.data?.message || "Failed to load organizations";
+      setLoadError(message);
+      toast({ title: "Error", description: message, variant: "destructive" });
     } finally {
       setLoading(false);
     }
@@ -343,6 +400,8 @@ export default function OrganizationsPage() {
   function openCreate() {
     setEditing(null);
     setForm(emptyForm);
+    formBaselineRef.current = JSON.stringify(emptyForm);
+    setFormErrors({});
     setModalOpen(true);
   }
 
@@ -361,7 +420,7 @@ export default function OrganizationsPage() {
 
   function openEdit(org: Organization) {
     setEditing(org);
-    setForm({
+    const nextForm: OrgForm = {
       clientName: org.clientName || "",
       clientLogo: String(org.clientLogo || ""),
       website: String(org.website || ""),
@@ -387,13 +446,39 @@ export default function OrganizationsPage() {
       tags: Array.isArray((org as any).tags) ? (org as any).tags.join(", ") : String((org as any).tags || ""),
       internalNotes: String((org as any).internalNotes || ""),
       preferredContactMethod: String((org as any).preferredContactMethod || ""),
-    });
+    };
+    setForm(nextForm);
+    formBaselineRef.current = JSON.stringify(nextForm);
+    setFormErrors({});
     setModalOpen(true);
   }
 
+  /* Escape, an outside click, the X and Cancel all come through here. */
+  async function requestCloseModal() {
+    if (saving) return;
+    if (JSON.stringify(form) !== formBaselineRef.current) {
+      const discard = await confirmDialog(
+        editing ? "Close without saving? Your changes to this organization will be lost." : "Close without saving? The details you entered for this organization will be lost.",
+        { title: "Discard unsaved changes?", confirmLabel: "Discard changes", cancelLabel: "Keep editing" },
+      );
+      if (!discard) return;
+    }
+    setModalOpen(false);
+  }
+
   async function saveOrganization() {
-    if (!form.clientName.trim() || !form.primaryEmail.trim() || !form.primaryPhone.trim()) {
-      toast({ title: "Missing details", description: "Organization name, email, and phone are required.", variant: "destructive" });
+    const errors: typeof formErrors = {};
+    if (!form.clientName.trim()) errors.clientName = "Organization name is required.";
+    if (!form.primaryEmail.trim()) errors.primaryEmail = "Primary email is required.";
+    else if (!isValidEmailAddress(form.primaryEmail)) errors.primaryEmail = "Enter a valid email address.";
+    // Same browser-side format check as leads and contacts, before the server's 422 (NEW-055).
+    const phoneError = getPhoneError(form.primaryPhone, "Primary phone", { required: true });
+    if (phoneError) errors.primaryPhone = phoneError;
+    const currencyCode = form.currency.trim().toUpperCase();
+    if (currencyCode && !isValidCurrencyCode(currencyCode)) errors.currency = "Use a 3-letter currency code, e.g. CAD or USD.";
+    setFormErrors(errors);
+    if (Object.keys(errors).length) {
+      toast({ title: "Missing details", description: "Fix the highlighted fields and try again.", variant: "destructive" });
       return;
     }
 
@@ -407,7 +492,8 @@ export default function OrganizationsPage() {
       status: form.status,
       lifecycleStage: form.lifecycleStage,
       assignedOwner: form.assignedOwner || null,
-      clientLogo: form.clientLogo.trim() || null,
+      // An uploaded logo ("/uploads/…" path) is managed on the organization page; leave it as is.
+      ...(form.clientLogo.trim().startsWith("/uploads/") ? {} : { clientLogo: form.clientLogo.trim() || null }),
       website: form.website.trim() || null,
       noOfEmployees: form.noOfEmployees,
       currency: form.currency.trim().toUpperCase() || "CAD",
@@ -465,7 +551,7 @@ export default function OrganizationsPage() {
   const orgLogo = (org: Organization, size: number) =>
     org.clientLogo ? (
       <span className="avatar" style={{ width: size, height: size, overflow: "hidden", borderRadius: 12 }}>
-        <img src={String(org.clientLogo)} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        <img src={resolveClientLogoUrl(String(org.clientLogo))} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
       </span>
     ) : (
       <TAvatar name={org.clientName} hue={hueOf(org.clientName)} size={size} />
@@ -569,6 +655,13 @@ export default function OrganizationsPage() {
 
           {loading ? (
             <TplLoading rows={5} />
+          ) : loadError && !organizations.length ? (
+            <Empty
+              icon="building"
+              title="Could not load organizations."
+              body={loadError}
+              action={<button type="button" className="btn outline sm" onClick={() => void loadOrganizations()}><TplIcon name="refresh" size={14} /> Retry</button>}
+            />
           ) : !filtered.length ? (
             <Empty icon="building" title="No organizations found." body={hasActiveFilters ? "Try clearing the filters." : "Create your first organization to start tracking accounts."} />
           ) : view === "grid" ? (
@@ -715,7 +808,7 @@ export default function OrganizationsPage() {
           ) : null}
         </Card>
 
-      <Dialog open={modalOpen && (editing ? canUpdate : canCreate)} onOpenChange={setModalOpen}>
+      <Dialog open={modalOpen && (editing ? canUpdate : canCreate)} onOpenChange={(open) => { if (open) setModalOpen(true); else void requestCloseModal(); }}>
         <DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl p-0 sm:max-w-[760px]">
           <DialogHeader className="p-5 pb-0">
             <DialogTitle>{editing ? "Edit Organization" : "New Organization"}</DialogTitle>
@@ -723,7 +816,7 @@ export default function OrganizationsPage() {
           </DialogHeader>
           <div className="px-5 py-4">
             <FormSection title="Company">
-              <Field label="Organization Name" required placeholder="e.g. Northwind Roofing" value={form.clientName} onChange={(value) => setForm((current) => ({ ...current, clientName: value }))} />
+              <Field label="Organization Name" error={formErrors.clientName} required placeholder="e.g. Northwind Roofing" value={form.clientName} onChange={(value) => setForm((current) => ({ ...current, clientName: value }))} />
               <Field label="Website" placeholder="northwind.com" value={form.website} onChange={(value) => setForm((current) => ({ ...current, website: value }))} />
               <div className="space-y-2">
                 <Label>Industry</Label>
@@ -743,8 +836,8 @@ export default function OrganizationsPage() {
               <Field label="Logo URL" placeholder="https://…/logo.png" value={form.clientLogo} onChange={(value) => setForm((current) => ({ ...current, clientLogo: value }))} />
             </FormSection>
             <FormSection title="Contact & address">
-              <Field label="Primary Email" type="email" required placeholder="hello@company.com" value={form.primaryEmail} onChange={(value) => setForm((current) => ({ ...current, primaryEmail: value }))} />
-              <Field label="Primary Phone" type="tel" required placeholder="(416) 555-0123" value={form.primaryPhone} onChange={(value) => setForm((current) => ({ ...current, primaryPhone: value }))} />
+              <Field label="Primary Email" error={formErrors.primaryEmail} type="email" required placeholder="hello@company.com" value={form.primaryEmail} onChange={(value) => setForm((current) => ({ ...current, primaryEmail: value }))} />
+              <Field label="Primary Phone" error={formErrors.primaryPhone} type="tel" required placeholder={PHONE_PLACEHOLDER} value={form.primaryPhone} onChange={(value) => setForm((current) => ({ ...current, primaryPhone: value }))} />
               <div className="space-y-2 md:col-span-2">
                 <Label>Preferred Contact</Label>
                 <Select value={form.preferredContactMethod || "none"} onValueChange={(value) => setForm({ ...form, preferredContactMethod: value === "none" ? "" : value })}>
@@ -828,7 +921,7 @@ export default function OrganizationsPage() {
               </div>
             </FormSection>
             <FormSection title="Billing">
-              <Field label="Currency" placeholder="CAD" value={form.currency} onChange={(value) => setForm((current) => ({ ...current, currency: value }))} />
+              <Field label="Currency" error={formErrors.currency} placeholder="CAD" value={form.currency} onChange={(value) => setForm((current) => ({ ...current, currency: value }))} />
               <Field label="Exchange Rate" type="number" placeholder="1" value={form.exchangeRate} onChange={(value) => setForm((current) => ({ ...current, exchangeRate: value }))} />
             </FormSection>
             <FormSection title="Notes" columns={1}>
@@ -839,7 +932,7 @@ export default function OrganizationsPage() {
             </FormSection>
           </div>
           <div className="pl-modal-foot flex justify-end gap-3 px-5 pb-5 pt-2">
-            <Button variant="outline" onClick={() => setModalOpen(false)} className="rounded-md">Cancel</Button>
+            <Button variant="outline" onClick={() => void requestCloseModal()} className="rounded-md">Cancel</Button>
             <Button onClick={saveOrganization} disabled={saving} className="rounded-xl bg-primary text-primary-foreground hover:bg-brand-active">
               {saving ? <Loader2 size={16} className="mr-2 animate-spin" /> : null}
               {editing ? "Update" : "Create"}
@@ -863,7 +956,7 @@ export default function OrganizationsPage() {
               <div className="flex items-start justify-between border-b border-border bg-brand-hover p-5">
                 <div className="flex items-center gap-4">
                   <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-md bg-primary/10 font-bold text-primary">
-                    {viewing.clientLogo ? <img src={String(viewing.clientLogo)} alt="" className="h-full w-full object-cover" /> : viewing.clientName.slice(0, 2).toUpperCase()}
+                    {viewing.clientLogo ? <img src={resolveClientLogoUrl(String(viewing.clientLogo))} alt="" className="h-full w-full object-cover" /> : viewing.clientName.slice(0, 2).toUpperCase()}
                   </div>
                   <div>
                     <DialogTitle className="text-xl font-bold text-foreground">{viewing.clientName}</DialogTitle>
@@ -941,12 +1034,22 @@ export default function OrganizationsPage() {
   );
 }
 
-function Field({ label, value, onChange, type = "text", required = false, placeholder }: { label: string; value: string; type?: string; required?: boolean; placeholder?: string; onChange: (value: string) => void }) {
+function Field({ label, value, onChange, type = "text", required = false, placeholder, error }: { label: string; value: string; type?: string; required?: boolean; placeholder?: string; error?: string; onChange: (value: string) => void }) {
   const id = `org-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>{label} {required ? <span className="text-destructive">*</span> : null}</Label>
-      <Input id={id} type={type} value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
+      <Input
+        id={id}
+        type={type}
+        value={value}
+        placeholder={placeholder}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-error` : undefined}
+        className={error ? "border-destructive focus-visible:ring-destructive" : undefined}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {error ? <p id={`${id}-error`} className="text-xs text-destructive">{error}</p> : null}
     </div>
   );
 }
@@ -968,12 +1071,12 @@ function LinkedTable({ loading, error, onRetry, resource, rows, columns, empty }
     <div className="overflow-x-auto rounded-xl border border-border">
       <table className="w-full min-w-[620px] text-sm">
         <thead className="bg-background text-left text-xs uppercase tracking-wide text-muted-foreground">
-          <tr>{columns.map((column) => <th key={column} className="px-4 py-3">{column.replace(/([A-Z])/g, " $1")}</th>)}{resource ? <th className="px-4 py-3">Action</th> : null}</tr>
+          <tr>{columns.map((column) => <th key={column} className="px-4 py-3">{humanizeColumn(column)}</th>)}{resource ? <th className="px-4 py-3">Action</th> : null}</tr>
         </thead>
         <tbody>
           {rows.map((row, index) => (
             <tr key={row.id || row.name || index} className="border-t border-border transition-colors hover:bg-brand-hover">
-              {columns.map((column) => <td key={column} className="px-4 py-3">{String(row[column] ?? "-")}</td>)}
+              {columns.map((column) => <td key={column} className="px-4 py-3">{formatLinkedCell(column, row[column], row)}</td>)}
               {resource ? <td className="px-4 py-3">{row.id && organizationRecordUrl(resource, String(row.id)) ? <Button asChild variant="outline" size="sm"><Link to={organizationRecordUrl(resource, String(row.id))!}>Open</Link></Button> : "-"}</td> : null}
             </tr>
           ))}

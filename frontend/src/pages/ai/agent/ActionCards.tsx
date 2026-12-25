@@ -28,11 +28,11 @@ export function ActionCards({ actions, busy, decided, closed = false, onDecide }
             <div className="agx-card-head">
               {!done ? (
                 <label className="agx-check">
-                  <input type="checkbox" checked={Boolean(picked[action.id])} onChange={(e) => setPicked((p) => ({ ...p, [action.id]: e.target.checked }))} disabled={busy} />
+                  <input type="checkbox" aria-label={`Include: ${action.preview.title}`} checked={Boolean(picked[action.id])} onChange={(e) => setPicked((p) => ({ ...p, [action.id]: e.target.checked }))} disabled={busy} />
                 </label>
               ) : null}
               <Icon name={action.kind === "send" ? "mail" : action.tool === "create_task" ? "check" : "edit"} size={15} stroke={2} />
-              <strong>{action.preview.title}</strong>
+              <strong title={action.preview.title}>{action.preview.title}</strong>
               {action.kind === "send" ? <Chip tone="amber" className="agx-chip">Sends email</Chip> : null}
               {done ? <Chip tone={state ? "green" : "muted"} className="agx-chip">{state ? "Approved" : state === false ? "Declined" : "Not done"}</Chip> : null}
             </div>

@@ -1,7 +1,8 @@
 
 // src/pages/ClientGroups.tsx
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import Papa from "papaparse";
 import {
   getGroups,
   createGroup as createGroupApi,
@@ -10,7 +11,7 @@ import {
   addGroupMembers,
   removeGroupMember,
 } from "@/features/groups";
-import { getClients } from "@/features/clients";
+import { getAllClients } from "@/features/clients";
 import TplIcon from "@/components/planora/tpl/Icon";
 import { AvatarStack, Card, CardHead, Chip, Empty, Menu, PageHead, SearchInput, Segmented, Select as TSelect } from "@/components/planora/tpl/ui";
 import { Donut } from "@/components/planora/tpl/Charts";
@@ -102,7 +103,6 @@ import {
   Gem,
   type LucideIcon,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
 
 // ============================================
 // TYPES
@@ -186,11 +186,14 @@ const groupColors = [
   { id: "yellow", color: "hsl(var(--warning))", name: "Yellow" },
   { id: "red", color: "hsl(var(--destructive))", name: "Red" },
   { id: "pink", color: "#EC4899", name: "Pink" },
-  { id: "teal", color: "hsl(var(--primary))", name: "Teal" },
-  { id: "orange", color: "hsl(var(--warning))", name: "Orange" },
-  { id: "indigo", color: "hsl(var(--primary))", name: "Indigo" },
+  { id: "teal", color: "#14B8A6", name: "Teal" },
+  { id: "orange", color: "#F97316", name: "Orange" },
+  { id: "indigo", color: "#6366F1", name: "Indigo" },
   { id: "gray", color: "hsl(var(--muted-foreground))", name: "Gray" },
 ];
+
+/** Light tint of a group colour. Works for hex and hsl(var(--x)) values alike. */
+const tint = (color: string, percent: number) => `color-mix(in srgb, ${color} ${percent}%, transparent)`;
 
 const groupTypes = [
   { id: "segment", name: "Segment", description: "Group by behavior or characteristics" },
@@ -426,14 +429,18 @@ const GroupCard = ({ index = 0, ...p }: GroupActionProps & { index?: number }) =
 const MobileGroupCard = ({
   group,
   onView,
+  onEdit,
+  onManageMembers,
   onDelete,
 }: {
   group: ClientGroup;
   onView: () => void;
+  onEdit: () => void;
+  onManageMembers: () => void;
   onDelete: () => void;
 }) => (
   <SwipeActionCard onView={onView} onDelete={onDelete}>
-    <GroupCard group={group} onClick={onView} onEdit={onView} onDelete={onDelete} onManageMembers={onView} />
+    <GroupCard group={group} onClick={onView} onEdit={onEdit} onDelete={onDelete} onManageMembers={onManageMembers} />
   </SwipeActionCard>
 );
 
@@ -510,8 +517,9 @@ const GroupFormDialog = ({
   isOpen: boolean;
   onClose: () => void;
   group: ClientGroup | null;
-  onSubmit: (data: Partial<ClientGroup>) => void;
+  onSubmit: (data: Partial<ClientGroup>) => Promise<boolean>;
 }) => {
+  const [saving, setSaving] = useState(false);
   const [formData, setFormData] = useState({
     name: "",
     description: "",
@@ -543,12 +551,18 @@ const GroupFormDialog = ({
     }
   }, [group, isOpen]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name.trim()) return;
+    if (!formData.name.trim() || saving) return;
 
-    onSubmit(formData);
-    onClose();
+    // Keep the dialog (and the typed values) open until the save succeeds.
+    setSaving(true);
+    try {
+      const ok = await onSubmit(formData);
+      if (ok) onClose();
+    } finally {
+      setSaving(false);
+    }
   };
 
   const SelectedIcon = groupIcons[formData.icon] || Users;
@@ -633,7 +647,7 @@ const GroupFormDialog = ({
                       : "hover:bg-brand-hover"
                   )}
                   style={{
-                    backgroundColor: formData.icon === key ? `${formData.color}15` : undefined,
+                    backgroundColor: formData.icon === key ? tint(formData.color, 8) : undefined,
                   }}
                 >
                   <Icon
@@ -660,6 +674,8 @@ const GroupFormDialog = ({
                   )}
                   style={{ backgroundColor: c.color }}
                   title={c.name}
+                  aria-label={`${c.name} colour`}
+                  aria-pressed={formData.color === c.color}
                 />
               ))}
             </div>
@@ -671,7 +687,7 @@ const GroupFormDialog = ({
             <div className="flex items-center gap-3">
               <div
                 className="w-12 h-12 rounded-md flex items-center justify-center"
-                style={{ backgroundColor: `${formData.color}15` }}
+                style={{ backgroundColor: tint(formData.color, 8) }}
               >
                 <SelectedIcon size={24} style={{ color: formData.color }} />
               </div>
@@ -681,7 +697,7 @@ const GroupFormDialog = ({
                 </p>
                 <span
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium capitalize"
-                  style={{ backgroundColor: `${formData.color}10`, color: formData.color }}
+                  style={{ backgroundColor: tint(formData.color, 6), color: formData.color }}
                 >
                   {getTypeInfo(formData.type).name}
                 </span>
@@ -694,12 +710,16 @@ const GroupFormDialog = ({
             <div className="flex items-center gap-3">
               <Zap size={18} className="text-warning" />
               <div>
-                <p className="font-medium text-foreground">Auto-update Members</p>
-                <p className="text-xs text-muted-foreground">Automatically add clients based on rules</p>
+                <p className="font-medium text-foreground" id="group-auto-update-label">Auto-update Members</p>
+                <p className="text-xs text-muted-foreground">
+                  Rule-based membership is not available yet. Add members with Manage Members.
+                </p>
               </div>
             </div>
             <Switch
               checked={formData.isAutomatic}
+              disabled
+              aria-labelledby="group-auto-update-label"
               onCheckedChange={(checked) => setFormData({ ...formData, isAutomatic: checked })}
               className="data-[state=checked]:bg-primary"
             />
@@ -711,7 +731,7 @@ const GroupFormDialog = ({
             </Button>
             <Button
               type="submit"
-              disabled={!formData.name.trim()}
+              disabled={!formData.name.trim() || saving}
               className="bg-primary hover:bg-brand-active text-primary-foreground rounded-md"
             >
               {group ? (
@@ -735,7 +755,7 @@ const GroupFormDialog = ({
 // MANAGE MEMBERS DIALOG
 // ============================================
 
-const ManageMembersDialog = ({
+export const ManageMembersDialog = ({
   isOpen,
   onClose,
   group,
@@ -746,7 +766,7 @@ const ManageMembersDialog = ({
   onClose: () => void;
   group: ClientGroup | null;
   allClients: Client[];
-  onUpdateMembers: (members: Client[]) => void;
+  onUpdateMembers: (members: Client[]) => void | Promise<void>;
 }) => {
   const { isMobile } = useIsMobile();
   const [selectedMembers, setSelectedMembers] = useState<Set<string>>(new Set());
@@ -783,7 +803,7 @@ const ManageMembersDialog = ({
 
   const handleSave = () => {
     const members = allClients.filter((c) => selectedMembers.has(c.id));
-    onUpdateMembers(members);
+    void onUpdateMembers(members);
     onClose();
   };
 
@@ -800,7 +820,7 @@ const ManageMembersDialog = ({
               <div className="flex items-center gap-3">
                 <div
                   className="w-12 h-12 rounded-md flex items-center justify-center"
-                  style={{ backgroundColor: `${group.color}20` }}
+                  style={{ backgroundColor: tint(group.color, 12) }}
                 >
                   <IconComponent size={24} style={{ color: group.color }} />
                 </div>
@@ -819,7 +839,7 @@ const ManageMembersDialog = ({
             <div className="flex items-center gap-3">
               <div
                 className="w-12 h-12 rounded-md flex items-center justify-center"
-                style={{ backgroundColor: `${group.color}20` }}
+                style={{ backgroundColor: tint(group.color, 12) }}
               >
                 <IconComponent size={24} style={{ color: group.color }} />
               </div>
@@ -867,6 +887,10 @@ const ManageMembersDialog = ({
                   <Checkbox
                     checked={isSelected}
                     onCheckedChange={() => toggleMember(client.id)}
+                    // The row also toggles on click; stop the checkbox's click reaching it, or the
+                    // two toggles cancel out and the box never changes (NEW-006).
+                    onClick={(event) => event.stopPropagation()}
+                    aria-label={`Select ${client.name}`}
                     className="data-[state=checked]:bg-primary data-[state=checked]:border-primary"
                   />
                   <Avatar className="h-10 w-10">
@@ -982,7 +1006,7 @@ const GroupDetailsDialog = ({
             <div className="flex items-start gap-4">
               <div
                 className="w-16 h-16 rounded-md flex items-center justify-center"
-                style={{ backgroundColor: `${group.color}20` }}
+                style={{ backgroundColor: tint(group.color, 12) }}
               >
                 <IconComponent size={32} style={{ color: group.color }} />
               </div>
@@ -1003,7 +1027,7 @@ const GroupDetailsDialog = ({
                 <p className="text-muted-foreground mb-2">{group.description}</p>
                 <span
                   className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-sm font-medium capitalize"
-                  style={{ backgroundColor: `${group.color}15`, color: group.color }}
+                  style={{ backgroundColor: tint(group.color, 8), color: group.color }}
                 >
                   <Tag size={14} />
                   {typeInfo.name}
@@ -1146,11 +1170,22 @@ const GroupDetailsDialog = ({
 
         <div className="border-t border-border p-6 pt-0">
           <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
-          <Button variant="outline" className="rounded-md gap-2">
+          <Button
+            variant="outline"
+            className="rounded-md gap-2"
+            onClick={() => emailGroup(group)}
+            disabled={!group.members.some((m) => m.email)}
+            title={group.members.some((m) => m.email) ? undefined : "No members with an email address"}
+          >
             <Mail size={16} />
             Email Group
           </Button>
-          <Button variant="outline" className="rounded-md gap-2">
+          <Button
+            variant="outline"
+            className="rounded-md gap-2"
+            onClick={() => exportGroupMembers(group)}
+            disabled={group.members.length === 0}
+          >
             <Download size={16} />
             Export
           </Button>
@@ -1192,7 +1227,6 @@ const GroupDetailsDialog = ({
 const ClientGroupsPage = () => {
   const { toast } = useToast();
   const { isMobile, isTablet } = useIsMobile();
-  const navigate = useNavigate();
 
   // State
   const [groups, setGroups] = useState<ClientGroup[]>([]);
@@ -1221,17 +1255,17 @@ const ClientGroupsPage = () => {
       setLoading(true);
       const [groupsData, clientsData] = await Promise.all([
         getGroups(),
-        getClients().catch(() => []),
+        getAllClients().catch(() => []),
       ]);
 
       const normClients: Client[] = (clientsData as any[]).map((c: any) => ({
         id: c.id,
-        name: c.name || c.contactName || '',
-        email: c.email || c.contactEmail || '',
-        phone: c.phone || c.contactPhone || '',
-        company: c.company || c.name || '',
+        name: c.clientName || c.name || c.contactName || '',
+        email: c.primaryEmail || c.email || c.contactEmail || '',
+        phone: c.primaryPhone || c.phone || c.contactPhone || '',
+        company: c.companyName || c.company || c.clientName || c.name || '',
         avatar: c.avatar,
-        status: c.status || 'active',
+        status: String(c.status || 'active').toLowerCase() as Client["status"],
         totalRevenue: Number(c.totalRevenue || c.revenue || 0),
         projectsCount: Number(c.projectsCount || c.projects?.length || 0),
         lastActivity: new Date(c.updatedAt || c.lastActivity || Date.now()),
@@ -1264,7 +1298,7 @@ const ClientGroupsPage = () => {
           icon: g.icon || 'users',
           type: g.type || 'custom',
           members,
-          memberCount: g.memberCount ?? members.length,
+          memberCount: g.memberCount ?? g.membersCount ?? members.length,
           totalRevenue,
           avgRevenue: members.length > 0 ? totalRevenue / members.length : 0,
           isDefault: g.isDefault || false,
@@ -1385,7 +1419,7 @@ const ClientGroupsPage = () => {
     setIsDeleteAlertOpen(true);
   };
 
-  const handleFormSubmit = async (data: Partial<ClientGroup>) => {
+  const handleFormSubmit = async (data: Partial<ClientGroup>): Promise<boolean> => {
     try {
       if (currentGroup) {
         // Update existing group via API
@@ -1438,36 +1472,65 @@ const ClientGroupsPage = () => {
           description: `"${data.name}" has been created successfully.`,
         });
       }
-    } catch (err) {
+      return true;
+    } catch (err: any) {
       console.error('Group save failed', err);
-      toast({ title: 'Error', description: 'Failed to save group', variant: 'destructive' });
+      toast({ title: 'Error', description: err?.response?.data?.message || 'Failed to save group', variant: 'destructive' });
+      return false;
     }
   };
 
-  const handleUpdateMembers = (members: Client[]) => {
+  const handleUpdateMembers = async (members: Client[]) => {
     if (!currentGroup) return;
+    const group = currentGroup;
+
+    // Persist only the diff between the saved membership and the new selection.
+    const previousIds = new Set((group.members || []).map((m) => m.id));
+    const nextIds = new Set(members.map((m) => m.id));
+    const toAdd = [...nextIds].filter((id) => !previousIds.has(id));
+    const toRemove = [...previousIds].filter((id) => !nextIds.has(id));
+
+    if (toAdd.length === 0 && toRemove.length === 0) {
+      toast({ title: "No Changes", description: `Members of "${group.name}" are unchanged.` });
+      return;
+    }
+
+    try {
+      if (toAdd.length > 0) await addGroupMembers(group.id, toAdd);
+      const removals = await Promise.allSettled(toRemove.map((id) => removeGroupMember(group.id, id)));
+      const failedRemovals = removals.filter((r) => r.status === "rejected").length;
+      if (failedRemovals > 0) {
+        throw new Error(`${failedRemovals} of ${toRemove.length} member removals failed`);
+      }
+    } catch (err) {
+      console.error("Group member update failed", err);
+      toast({
+        title: "Error",
+        description: `Failed to update members of "${group.name}". Reloading the saved membership.`,
+        variant: "destructive",
+      });
+      // Some calls may have succeeded; reload so the UI matches the server.
+      void fetchData();
+      return;
+    }
 
     const totalRevenue = members.reduce((acc, m) => acc + m.totalRevenue, 0);
     const avgRevenue = members.length > 0 ? totalRevenue / members.length : 0;
 
-    setGroups((prev) =>
-      prev.map((g) =>
-        g.id === currentGroup.id
-          ? {
-            ...g,
-            members,
-            memberCount: members.length,
-            totalRevenue,
-            avgRevenue,
-            updatedAt: new Date(),
-          }
-          : g
-      )
-    );
+    const applyMembers = (g: ClientGroup): ClientGroup => ({
+      ...g,
+      members,
+      memberCount: members.length,
+      totalRevenue,
+      avgRevenue,
+      updatedAt: new Date(),
+    });
+    setGroups((prev) => prev.map((g) => (g.id === group.id ? applyMembers(g) : g)));
+    setCurrentGroup((prev) => (prev && prev.id === group.id ? applyMembers(prev) : prev));
 
     toast({
       title: "Members Updated",
-      description: `${members.length} members in "${currentGroup.name}".`,
+      description: `${members.length} members in "${group.name}".`,
     });
   };
 
@@ -1501,6 +1564,56 @@ const ClientGroupsPage = () => {
     setSearchQuery("");
     setSelectedType("all");
     setSortBy("name");
+  };
+
+  // Import groups from a CSV with a "Name" column (optional "Type" and "Description"), e.g. a file from Export.
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const parsed = Papa.parse<Record<string, string>>(text, { header: true, skipEmptyLines: true, transformHeader: (h) => h.trim().toLowerCase() });
+      const existing = new Set(groups.map((g) => g.name.trim().toLowerCase()));
+      const rows = parsed.data
+        .map((r) => ({
+          name: (r.name || "").trim(),
+          description: (r.description || "").trim() || undefined,
+          type: groupTypes.find((t) => t.id === (r.type || "").trim().toLowerCase() || t.name.toLowerCase() === (r.type || "").trim().toLowerCase())?.id || "custom",
+        }))
+        .filter((r) => r.name);
+      if (rows.length === 0) {
+        toast({ title: "Nothing to import", description: 'The file needs a "Name" column with at least one group name.', variant: "destructive" });
+        return;
+      }
+      let created = 0;
+      let skipped = 0;
+      let failed = 0;
+      for (const row of rows) {
+        const key = row.name.toLowerCase();
+        if (existing.has(key)) { skipped += 1; continue; }
+        try {
+          await createGroupApi({ name: row.name, description: row.description, type: row.type, color: "hsl(var(--info))", icon: "users" });
+          existing.add(key);
+          created += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      toast({
+        title: failed ? "Import finished with errors" : "Groups imported",
+        description: `${created} created${skipped ? `, ${skipped} skipped (name already exists)` : ""}${failed ? `, ${failed} failed` : ""}.`,
+        variant: failed ? "destructive" : undefined,
+      });
+      if (created) await fetchData();
+    } catch {
+      toast({ title: "Import failed", description: "Could not read that file. Use a CSV with a Name column.", variant: "destructive" });
+    } finally {
+      setImporting(false);
+    }
   };
 
   const handleExportGroups = () =>
@@ -1554,9 +1667,10 @@ const ClientGroupsPage = () => {
           </>
         ) : (
           <>
-            <button type="button" className="btn outline" onClick={() => navigate("/data-import")}>
-              <TplIcon name="upload" size={16} /> Import
+            <button type="button" className="btn outline" onClick={() => importInputRef.current?.click()} disabled={importing} title="Import groups from a CSV with a Name column">
+              <TplIcon name="upload" size={16} /> {importing ? "Importing…" : "Import"}
             </button>
+            <input ref={importInputRef} type="file" accept=".csv,text/csv" hidden onChange={handleImportFile} aria-label="Import groups CSV" />
             <button type="button" className="btn outline" onClick={handleExportGroups} disabled={filteredGroups.length === 0}>
               <TplIcon name="download" size={16} /> Export
             </button>
@@ -1712,7 +1826,7 @@ const ClientGroupsPage = () => {
           ) : isMobile ? (
             <div className="lp-stack" style={{ gap: 12 }}>
               {filteredGroups.map((group) => (
-                <MobileGroupCard key={group.id} group={group} onView={() => handleViewGroup(group)} onDelete={() => handleDeleteGroup(group)} />
+                <MobileGroupCard key={group.id} group={group} onView={() => handleViewGroup(group)} onEdit={() => handleEditGroup(group)} onManageMembers={() => handleManageMembers(group)} onDelete={() => handleDeleteGroup(group)} />
               ))}
             </div>
           ) : viewMode === "grid" ? (

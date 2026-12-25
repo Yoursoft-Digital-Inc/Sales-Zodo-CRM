@@ -98,8 +98,8 @@ export const CRM_PAGE_META: CrmPageMeta[] = [
   { path: "/ai/sales-rep", section: "AI", title: "AI Sales Rep", description: "Let AI follow up your leads by email, read replies and hand the interested ones to you.", icon: Bot },
   { path: "/booking-pages", section: "AI", title: "Meeting Booking", description: "Your booking link, your hours, and every meeting booked by the AI or by your leads.", icon: CalendarCheck },
   { path: "/ai/email-generator", section: "AI", title: "AI Email Generator", description: "Generate tailored, on-brand sales emails in seconds.", icon: Zap },
-  { path: "/ai/lead-scoring", section: "AI", title: "AI Lead Scoring", description: "Rank leads by fit and intent so reps focus on the best opportunities.", icon: Award },
-  { path: "/ai/deal-insights", section: "AI", title: "AI Deal Insights", description: "Risk signals, next-best actions, and conversation intelligence per deal.", icon: PieChart },
+  { path: "/ai/lead-scoring", section: "AI", title: "Lead Scoring", description: "Rank leads with a points score for fit and activity so reps focus on the best opportunities.", icon: Award },
+  { path: "/ai/deal-insights", section: "AI", title: "Deal Insights", description: "Risk signals and suggested next steps for each deal, worked out from its stage, value and activity.", icon: PieChart },
 
   { path: "/users", section: "Team", title: "User Management", description: "Invite teammates, assign roles, and control workspace access.", icon: Users },
   { path: "/roles", section: "Team", title: "Team Roles", accent: "Roles", description: "Define permissions and access levels for every team function.", icon: Shield },
@@ -112,7 +112,7 @@ export const CRM_PAGE_META: CrmPageMeta[] = [
   { path: "/settings", section: "Settings", title: "Workspace Settings", accent: "Settings", description: "Manage workspace preferences, billing, email, security, and team operations.", icon: Settings },
   { path: "/integrations", section: "Settings", title: "Workspace Integrations", accent: "Integrations", description: "Connect email, calendar, telephony, payments, and other tools.", icon: Plug },
   { path: "/automation", section: "Settings", title: "Sales Automation", accent: "Automation", description: "Tenant-safe rules, reminder schedules, and automation run logs.", icon: Zap },
-  { path: "/data-import", section: "Settings", title: "Data Import", description: "Bring leads, contacts, and accounts into ZODO from CSV files.", icon: Import },
+  { path: "/data-import", section: "Settings", title: "Data Import", description: "Bring leads, contacts, and accounts into ZODO from CSV, Excel (XLSX), JSON, or PDF files.", icon: Import },
   { path: "/help", section: "Support", title: "Help Center", description: "Guides, answers, and support resources to master ZODO CRM.", icon: HelpCircle },
 ];
 

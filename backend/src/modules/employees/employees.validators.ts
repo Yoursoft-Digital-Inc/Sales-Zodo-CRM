@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import {
-    CANADIAN_PHONE_VALIDATION_MESSAGE,
+    PHONE_VALIDATION_MESSAGE,
     CANADIAN_POSTAL_CODE_VALIDATION_MESSAGE,
     EMAIL_VALIDATION_MESSAGE,
     PERSON_NAME_VALIDATION_MESSAGE,
-    isValidCanadianPhoneNumber,
+    isValidPhoneNumber,
     isValidCanadianPostalCode,
     isValidEmailAddress,
     isValidPersonName,
@@ -24,7 +24,7 @@ const employeeAddressSchema = z.object({
 const emergencyContactSchema = z.object({
     name: z.string().trim().max(100).refine(isValidPersonName, `Emergency contact name ${PERSON_NAME_VALIDATION_MESSAGE}`).optional().nullable(),
     relationship: z.string().max(100).optional().nullable(),
-    phone: z.string().trim().max(50).refine(isValidCanadianPhoneNumber, CANADIAN_PHONE_VALIDATION_MESSAGE).optional().nullable(),
+    phone: z.string().trim().max(50).refine(isValidPhoneNumber, PHONE_VALIDATION_MESSAGE).optional().nullable(),
 });
 
 export const createEmployeeSchema = z.object({
@@ -36,7 +36,7 @@ export const createEmployeeSchema = z.object({
         department: z.string().max(100).optional().nullable(),
         position: z.string().max(100).optional().nullable(),
         hireDate: z.string().datetime().optional().nullable(),
-        phone: z.string().trim().max(50).refine(isValidCanadianPhoneNumber, CANADIAN_PHONE_VALIDATION_MESSAGE).optional().nullable(),
+        phone: z.string().trim().max(50).refine(isValidPhoneNumber, PHONE_VALIDATION_MESSAGE).optional().nullable(),
         salary: z.coerce.number().min(0).optional().nullable(),
         employmentStatus: employmentStatusSchema.optional(),
         employmentType: employmentTypeSchema.optional(),
@@ -53,7 +53,7 @@ export const updateEmployeeSchema = z.object({
         lastName: z.string().trim().min(1).max(100).refine(isValidPersonName, `Last name ${PERSON_NAME_VALIDATION_MESSAGE}`).optional(),
         email: z.string().trim().refine(isValidEmailAddress, EMAIL_VALIDATION_MESSAGE).optional(),
         avatar: z.string().url().optional().nullable(),
-        phone: z.string().trim().max(50).refine(isValidCanadianPhoneNumber, CANADIAN_PHONE_VALIDATION_MESSAGE).optional().nullable(),
+        phone: z.string().trim().max(50).refine(isValidPhoneNumber, PHONE_VALIDATION_MESSAGE).optional().nullable(),
         employeeCode: z.string().max(50).optional(),
         employeeNumber: z.string().max(50).optional(),
         department: z.string().max(100).optional().nullable(),
@@ -74,7 +74,7 @@ export const updateMyEmployeeSchema = z.object({
         firstName: z.string().trim().min(1).max(100).refine(isValidPersonName, `First name ${PERSON_NAME_VALIDATION_MESSAGE}`).optional(),
         lastName: z.string().trim().min(1).max(100).refine(isValidPersonName, `Last name ${PERSON_NAME_VALIDATION_MESSAGE}`).optional(),
         avatar: z.string().url().optional().nullable(),
-        phone: z.string().trim().max(50).refine(isValidCanadianPhoneNumber, CANADIAN_PHONE_VALIDATION_MESSAGE).optional().nullable(),
+        phone: z.string().trim().max(50).refine(isValidPhoneNumber, PHONE_VALIDATION_MESSAGE).optional().nullable(),
         skills: z.array(z.string().max(100)).optional(),
         address: employeeAddressSchema.optional().nullable(),
         emergencyContact: emergencyContactSchema.optional().nullable(),
@@ -86,7 +86,7 @@ export const createPortalAccessSchema = z.object({
         email: z.string().trim().refine(isValidEmailAddress, EMAIL_VALIDATION_MESSAGE),
         firstName: z.string().trim().min(1).max(100).refine(isValidPersonName, `First name ${PERSON_NAME_VALIDATION_MESSAGE}`),
         lastName: z.string().trim().min(1).max(100).refine(isValidPersonName, `Last name ${PERSON_NAME_VALIDATION_MESSAGE}`),
-        phone: z.string().trim().max(50).refine(isValidCanadianPhoneNumber, CANADIAN_PHONE_VALIDATION_MESSAGE).optional().nullable(),
+        phone: z.string().trim().max(50).refine(isValidPhoneNumber, PHONE_VALIDATION_MESSAGE).optional().nullable(),
         position: z.string().max(100).optional().nullable(),
         department: z.string().max(100).optional().nullable(),
         hireDate: z.string().datetime().optional().nullable(),
@@ -118,9 +118,10 @@ export const employeeIdSchema = z.object({
 const departmentBodySchema = z.object({
     name: z.string().trim().min(2).max(100),
     code: z.string().trim().min(2).max(5).transform((value) => value.toUpperCase()),
-    description: z.string().trim().min(10).max(500),
+    // Description and budget are optional: a "Sales" department with no budget or a short description is valid.
+    description: z.string().trim().max(500).optional().default(''),
     headId: z.string().optional().nullable(),
-    budget: z.coerce.number().min(0),
+    budget: z.coerce.number().min(0).optional().default(0),
     color: z.string().trim().min(1).max(20),
     isActive: z.boolean().optional(),
 });

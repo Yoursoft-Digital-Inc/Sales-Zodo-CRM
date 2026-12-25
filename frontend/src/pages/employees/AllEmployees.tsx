@@ -42,6 +42,7 @@ import {
   normalizeWhitespace,
 } from '@contracts/contact';
 import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { loadFailureMessage } from '@/lib/load-error';
 
 interface FilterState {
   departments: string[];
@@ -184,7 +185,7 @@ const buildEmployeePayload = (data: EmployeeFormPayload, departmentName?: string
   firstName: normalizeWhitespace(data.firstName),
   lastName: normalizeWhitespace(data.lastName),
   email: normalizeEmailAddress(data.email),
-  phone: data.phone.trim(),
+  phone: data.phone.trim() || null,
   department: departmentName || null,
   position: data.position.trim(),
   hireDate: data.joinDate ? new Date(`${data.joinDate}T00:00:00.000Z`).toISOString() : null,
@@ -347,6 +348,9 @@ const AllEmployeesPage: React.FC = () => {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  // UX-058: say whether the connection or the server failed, not always "check your connection".
+  const [loadErrorText, setLoadErrorText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [sortBy, setSortBy] = useState('name-asc');
@@ -382,9 +386,12 @@ const AllEmployeesPage: React.FC = () => {
       const mappedEmployees = mapEmployeeData(employeeData as ApiEmployee[], mappedDepartments);
       setDepartments(mappedDepartments);
       setEmployees(mappedEmployees);
+      setLoadFailed(false);
       return { mappedDepartments, mappedEmployees };
     } catch (error) {
       console.error('Failed to fetch employees:', error);
+      setLoadFailed(true);
+      setLoadErrorText(loadFailureMessage(error, 'employees'));
       if (showErrorToast) {
         toast.error('Failed to load employees');
       }
@@ -610,7 +617,7 @@ const AllEmployeesPage: React.FC = () => {
 
     try {
       await api.delete(`/employees/${employeeToDelete.id}`);
-      toast.success(`${employeeToDelete.firstName} ${employeeToDelete.lastName} has been removed`);
+      toast.success(`${employeeToDelete.firstName} ${employeeToDelete.lastName} has been deactivated`);
       setEmployeeToDelete(null);
       setIsDeleteDialogOpen(false);
       if (selectedEmployee?.id === employeeToDelete.id) {
@@ -619,7 +626,7 @@ const AllEmployeesPage: React.FC = () => {
       }
       await refreshData();
     } catch (error) {
-      toast.error(getErrorMessage(error, 'Failed to delete employee'));
+      toast.error(getErrorMessage(error, 'Failed to deactivate employee'));
     }
   };
 
@@ -638,19 +645,27 @@ const AllEmployeesPage: React.FC = () => {
       return;
     }
 
-    try {
-      await Promise.all(idsToDelete.map((id) => api.delete(`/employees/${id}`)));
-      toast.success(`${idsToDelete.length} employee${idsToDelete.length !== 1 ? 's' : ''} have been removed`);
-      setSelectedIds([]);
-      setIsBulkDeleteDialogOpen(false);
-      if (selectedEmployee && idsToDelete.includes(selectedEmployee.id)) {
-        setIsDetailPanelOpen(false);
-        setSelectedEmployee(null);
-      }
-      await refreshData();
-    } catch (error) {
-      toast.error(getErrorMessage(error, 'Failed to delete employees'));
+    // allSettled, not all: one failure must not hide the deletes that already went through.
+    const results = await Promise.allSettled(idsToDelete.map((id) => api.delete(`/employees/${id}`)));
+    const deletedIds = idsToDelete.filter((_, index) => results[index].status === 'fulfilled');
+    const failedIds = idsToDelete.filter((_, index) => results[index].status === 'rejected');
+    const firstFailure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+
+    if (deletedIds.length) {
+      toast.success(`${deletedIds.length} employee${deletedIds.length !== 1 ? 's' : ''} deactivated`);
     }
+    if (failedIds.length) {
+      toast.error(`${failedIds.length} employee${failedIds.length !== 1 ? 's' : ''} could not be deactivated: ${getErrorMessage(firstFailure?.reason, 'Failed to deactivate employees')}`);
+    }
+
+    // Keep only the failed rows selected so they can be retried.
+    setSelectedIds(failedIds);
+    setIsBulkDeleteDialogOpen(false);
+    if (selectedEmployee && deletedIds.includes(selectedEmployee.id)) {
+      setIsDetailPanelOpen(false);
+      setSelectedEmployee(null);
+    }
+    await refreshData();
   };
 
   const handleAddEmployee = async (data: EmployeeFormPayload) => {
@@ -704,6 +719,10 @@ const AllEmployeesPage: React.FC = () => {
         if (!canManageUserStatus) {
           delete updatePayload.employmentStatus;
           delete updatePayload.isActive;
+        }
+        // An unchanged legacy phone (saved before validation existed) is left as it is instead of blocking the save.
+        if ((payload.phone || '') === (editingEmployee.phone || '').trim()) {
+          delete updatePayload.phone;
         }
 
         await api.put(`/employees/${editingEmployee.id}`, updatePayload);
@@ -915,7 +934,7 @@ const AllEmployeesPage: React.FC = () => {
             />
             <button
               type="button"
-              className="btn outline hide-sm"
+              className="btn outline"
               onClick={handleImportClick}
               disabled={isImporting}
               title="Import a CSV with First Name, Last Name, Email (optional: Phone, Position, Department, Hire Date, Employment Type, Status, Salary, Skills)"
@@ -972,7 +991,7 @@ const AllEmployeesPage: React.FC = () => {
           </button>
           {canDeleteEmployees ? (
             <button type="button" className="btn sm danger" onClick={handleBulkDelete}>
-              <Icon name="trash" size={15} /> Delete
+              <Icon name="archive" size={15} /> Deactivate
             </button>
           ) : null}
         </div>
@@ -992,7 +1011,7 @@ const AllEmployeesPage: React.FC = () => {
                   onLongPress={() => handleSelectOne(employee.id, !selectedIds.includes(employee.id))}
                   className={selectedIds.includes(employee.id) ? 'rounded-2xl ring-2 ring-primary/30' : undefined}
                   primaryLabel="View"
-                  secondaryLabel="Delete"
+                  secondaryLabel="Deactivate"
                 >
                   <EmployeeCard
                     employee={employee}
@@ -1028,6 +1047,27 @@ const AllEmployeesPage: React.FC = () => {
             sortDirection={tableSortDirection}
           />
         )
+      ) : !isLoading && loadFailed && employees.length === 0 ? (
+        <Card className="wtp-card-sm" d={300}>
+          <TplEmpty
+            icon="users"
+            title="Employees could not be loaded"
+            body={loadErrorText || "Please try again."}
+            action={(
+              <button
+                type="button"
+                className="btn outline"
+                onClick={async () => {
+                  setIsLoading(true);
+                  await refreshData();
+                  setIsLoading(false);
+                }}
+              >
+                <Icon name="refresh" size={16} /> Try again
+              </button>
+            )}
+          />
+        </Card>
       ) : !isLoading ? (
         <Card className="wtp-card-sm" d={300}>
           <TplEmpty
@@ -1120,13 +1160,13 @@ const AllEmployeesPage: React.FC = () => {
       <AlertDialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Are you sure?</AlertDialogTitle>
+            <AlertDialogTitle>Deactivate this employee?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete{' '}
               <span className="font-semibold text-foreground">
                 {employeeToDelete?.firstName} {employeeToDelete?.lastName}
-              </span>
-              's profile and all associated data. This action cannot be undone.
+              </span>{' '}
+              will be deactivated and marked Inactive. Nothing is deleted: their profile and history stay in
+              the employee list.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1135,7 +1175,7 @@ const AllEmployeesPage: React.FC = () => {
               onClick={confirmDeleteEmployee}
               className="bg-destructive hover:bg-destructive"
             >
-              Delete Employee
+              Deactivate Employee
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1144,13 +1184,13 @@ const AllEmployeesPage: React.FC = () => {
       <AlertDialog open={isBulkDeleteDialogOpen} onOpenChange={setIsBulkDeleteDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete {selectedIds.length} employees?</AlertDialogTitle>
+            <AlertDialogTitle>Deactivate {selectedIds.length} employee{selectedIds.length !== 1 ? 's' : ''}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete{' '}
               <span className="font-semibold text-foreground">
                 {selectedIds.length} employee{selectedIds.length !== 1 ? 's' : ''}
               </span>{' '}
-              and all their associated data. This action cannot be undone.
+              will be deactivated and marked Inactive. Nothing is deleted: their profiles and history stay in
+              the employee list.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1159,7 +1199,7 @@ const AllEmployeesPage: React.FC = () => {
               onClick={confirmBulkDelete}
               className="bg-destructive hover:bg-destructive"
             >
-              Delete {selectedIds.length} Employee{selectedIds.length !== 1 ? 's' : ''}
+              Deactivate {selectedIds.length} Employee{selectedIds.length !== 1 ? 's' : ''}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

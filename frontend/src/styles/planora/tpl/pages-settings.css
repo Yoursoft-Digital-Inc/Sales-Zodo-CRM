@@ -823,7 +823,7 @@
    ============================================================ */
 @media (max-width: 1050px) {
   .pl-tpl .st-groups {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 980px) {
@@ -845,13 +845,13 @@
 }
 @media (max-width: 860px) {
   .pl-tpl .st-profile {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .pl-tpl .st-two {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .pl-tpl .st-meters {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 560px) {
@@ -872,9 +872,86 @@
     margin-left: 52px;
   }
   .pl-tpl .st-plan-feat {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .pl-tpl .st-cc-num {
     font-size: 15px;
   }
+}
+
+/* /settings/team at 980-1180 px (UX-489): the side tab list and two cards side by side left each
+   card about 250 px, so pending invite rows ran past the card and the page scrolled sideways.
+   Stack the Seats and Pending invites cards there, keep every grid child shrinkable, and keep
+   Revoke at its own size so the email ellipsises instead. */
+.pl-tpl .st-layout > *,
+.pl-tpl .st-two > * {
+  min-width: 0;
+}
+.pl-tpl .st-invites .st-revoke {
+  flex: none;
+}
+@media (max-width: 1180px) {
+  .pl-tpl .st-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* The invites list is a grid with an implicit auto column, which grew to the full email width
+   (rows 493px in a ~300px card). One shrinkable column lets the email ellipsise. */
+.pl-tpl .st-invites {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pl-tpl .st-invites li {
+  min-width: 0;
+}
+
+/* Card heads with a status chip (Personal SMTP/IMAP): the nowrap chip poked ~10px past the
+   card. Let the head wrap so the chip drops under the title, and let the chip shrink. */
+.pl-tpl .st-card .card-head {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.pl-tpl .st-card .card-head > div {
+  min-width: 0;
+}
+.pl-tpl .st-card .card-head > .chip {
+  max-width: 100%;
+  white-space: normal;
+}
+
+/* NEW-017: a chosen plan waits for payment; say so on the plan card. */
+.pl-tpl .st-plan-pending {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.pl-tpl .st-plan-pending > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.pl-tpl .st-plan-pending > div {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.pl-tpl .st-plan-pending strong {
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+.pl-tpl .st-plan-pending span {
+  font-size: 12.5px;
+}
+/* NEW-070: on the violet plan card, darken behind the notice instead of lightening it, and
+   keep the text fully opaque white, so the 12.5px line stays above 4.5:1 in both themes. */
+.pl-tpl .st-plan.pro .st-plan-pending {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(17, 8, 52, 0.45); /* white text ≥ 5:1 even on the lightest accent stop of every theme */
 }

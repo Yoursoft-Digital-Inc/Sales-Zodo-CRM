@@ -12,6 +12,13 @@ export interface SendEmailPayload {
     leadId?: string;
     scheduledFor?: string | null;
     attachments?: File[];
+    /** Attachments already stored on another email in this mailbox, re-attached server-side (Forward). */
+    forwardAttachments?: ForwardAttachmentRef[];
+}
+
+export interface ForwardAttachmentRef {
+    messageId: string;
+    attachmentId: string;
 }
 
 export interface EmailResponse {
@@ -119,6 +126,16 @@ export async function getEmails(params?: Record<string, unknown>): Promise<Email
     const response = await api.get("/emails", { params });
     const raw = response.data;
     return raw?.data || raw || [];
+}
+
+/** One page of the email list, with whether the server has more after it. */
+export async function getEmailsPage(params: Record<string, unknown> & { page?: number; limit?: number }): Promise<{ data: EmailResponse[]; hasNextPage: boolean }> {
+    const response = await api.get("/emails", { params });
+    const raw = response.data;
+    const data: EmailResponse[] = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : [];
+    const meta = Array.isArray(raw) ? undefined : raw?.meta;
+    const hasNextPage = typeof meta?.hasNextPage === "boolean" ? meta.hasNextPage : data.length >= Number(params.limit || 20);
+    return { data, hasNextPage };
 }
 
 export type BulkEmailAction = "read" | "unread" | "star" | "unstar" | "important" | "unimportant" | "move" | "delete";
@@ -318,5 +335,29 @@ function buildEmailFormData(payload: SendEmailPayload): FormData {
         formData.append("attachments", file);
     }
 
+    if (payload.forwardAttachments?.length) {
+        formData.append("forwardAttachments", JSON.stringify(payload.forwardAttachments));
+    }
+
     return formData;
+}
+
+export interface MatchedContact {
+    id: string;
+    companyId: string | null;
+}
+
+/**
+ * The CRM contact whose email is exactly `email` (case-insensitive), or null.
+ * Used to start a deal from an email with its sender already filled in.
+ */
+export async function findContactByEmail(email: string): Promise<MatchedContact | null> {
+    const wanted = email.trim().toLowerCase();
+    if (!wanted) return null;
+    const response = await api.get("/contacts", { params: { search: wanted, page: 1, limit: 20 } });
+    const raw = response.data?.data ?? response.data;
+    const rows: any[] = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : [];
+    const match = rows.find((row) => String(row?.email || "").trim().toLowerCase() === wanted);
+    if (!match?.id) return null;
+    return { id: String(match.id), companyId: match.company?.id ? String(match.company.id) : match.companyId ? String(match.companyId) : null };
 }

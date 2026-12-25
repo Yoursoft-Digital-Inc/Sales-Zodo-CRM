@@ -68,3 +68,12 @@ export async function updateTimeEntry(id: string, input: TimeEntryMutationInput)
 export async function deleteTimeEntry(id: string): Promise<void> {
   await api.delete(`/crew/time/entries/${id}`);
 }
+
+/** Ids of the deals (jobs) the signed-in user is a member of: the only ones time can be logged to. */
+export async function getLoggableProjectIds(): Promise<string[]> {
+  // /crew/time/projects needs only the time-tracking module (/crew/jobs is roofing-only).
+  const response = await api.get("/crew/time/projects");
+  return extractApiArray<{ id?: string }>(response.data)
+    .map((job) => job?.id)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+}

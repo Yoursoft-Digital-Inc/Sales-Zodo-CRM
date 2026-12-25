@@ -188,11 +188,11 @@ export function Field({ label, hint, children, className }: any) {
   )
 }
 
-export function SearchInput({ value, onChange, placeholder = 'Search…', className, autoFocus }: any) {
+export function SearchInput({ value, onChange, placeholder = 'Search…', className, autoFocus, label }: any) {
   return (
     <label className={cx('search-input', className)}>
       <Icon name="search" size={17} />
-      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} autoFocus={autoFocus} />
+      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} autoFocus={autoFocus} aria-label={label || String(placeholder).replace(/[….]+$/, '') || 'Search'} />
       {value ? (
         <button type="button" onClick={() => onChange('')} aria-label="Clear search">
           <Icon name="close" size={14} stroke={2.2} />
@@ -258,6 +258,7 @@ export function Segmented({ items, value, onChange, size = 'md', className, icon
    ============================================================ */
 export function Popover({ open, onClose, anchor, align = 'end', className, children, width }: any) {
   const ref = useRef(null)
+  useLayer(open, onClose)
   useLayoutEffect(() => {
     if (!open) return undefined
     const place = () => {
@@ -294,12 +295,9 @@ export function Popover({ open, onClose, anchor, align = 'end', className, child
       if (ref.current?.contains(e.target) || anchor.current?.contains(e.target)) return
       onClose()
     }
-    const key = (e) => e.key === 'Escape' && onClose()
     document.addEventListener('pointerdown', down)
-    document.addEventListener('keydown', key)
     return () => {
       document.removeEventListener('pointerdown', down)
-      document.removeEventListener('keydown', key)
     }
   }, [open, onClose, anchor])
 
@@ -369,7 +367,8 @@ export function Menu({ items, icon = 'dotsH', label = 'More actions', align = 'e
 }
 
 /** Compact select built on Popover. options: [{ value, label, icon }] */
-export function Select({ value, options, onChange, icon, label, className, align = 'start', block = false }: any) {
+/** menuClassName styles the open list, e.g. a max height for long option lists. */
+export function Select({ value, options, onChange, icon, label, className, menuClassName, align = 'start', block = false }: any) {
   const [open, setOpen] = useState(false)
   const anchor = useRef(null)
   const close = useCallback(() => setOpen(false), [])
@@ -388,7 +387,7 @@ export function Select({ value, options, onChange, icon, label, className, align
         <span>{current?.label}</span>
         <Icon name="chevDown" size={15} stroke={2.2} className="select-chev" />
       </button>
-      <Popover open={open} onClose={close} anchor={anchor} align={align} className="select-pop">
+      <Popover open={open} onClose={close} anchor={anchor} align={align} className={cx('select-pop', menuClassName)}>
         {options.map((o) => (
           <MenuItem
             key={o.value}
@@ -429,27 +428,131 @@ function usePresence(open, exitMs = 280) {
   return open || present
 }
 
-function useEscape(open, onClose) {
+/* ============================================================
+   Layer stack — modals, drawers and popovers register while open,
+   so Escape closes only the top one (a modal over a drawer no
+   longer closes both), and only the top dialog traps focus.
+   ============================================================ */
+const layerStack: number[] = []
+let layerSeq = 0
+const isTopLayer = (id: number) => layerStack[layerStack.length - 1] === id
+
+function useLayer(open, onClose) {
+  const idRef = useRef(0)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
   useEffect(() => {
     if (!open) return undefined
-    const key = (e) => e.key === 'Escape' && onClose()
+    const id = ++layerSeq
+    idRef.current = id
+    layerStack.push(id)
+    const key = (e) => {
+      if (e.key !== 'Escape' || !isTopLayer(id)) return
+      e.stopPropagation()
+      closeRef.current?.()
+    }
     document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('keydown', key)
+      const at = layerStack.indexOf(id)
+      if (at >= 0) layerStack.splice(at, 1)
+    }
+  }, [open])
+  return idRef
+}
+
+const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),[contenteditable="true"]'
+
+/* Moves focus into the dialog when it opens, keeps Tab inside it while it is
+   the top layer, and gives focus back to whatever opened it when it closes. */
+function useFocusTrap(open, boxRef, layerRef) {
+  // Remember the opener in the render that opens the dialog: by the time effects run, an
+  // autoFocus field inside the dialog has already taken focus, and it is gone on close.
+  const [openerAtOpen] = useState(() => (typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null))
+  const openerRef = useRef<HTMLElement | null>(openerAtOpen)
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) openerRef.current = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+  }
+  useEffect(() => {
+    if (!open) return undefined
+    const box0 = boxRef.current as HTMLElement | null
+    const captured = openerRef.current
+    // Never return focus into the dialog itself (it is about to disappear).
+    const opener = captured && !box0?.contains(captured) && captured !== document.body ? captured : null
+    const raf = window.requestAnimationFrame(() => {
+      const box = boxRef.current as HTMLElement | null
+      if (!box || box.contains(document.activeElement)) return
+      const auto = box.querySelector('[autofocus],[data-autofocus]') as HTMLElement | null
+      const body = box.querySelector('.modal-body, .drawer-body') as HTMLElement | null
+      const first = (auto || body?.querySelector(FOCUSABLE) || box.querySelector(FOCUSABLE)) as HTMLElement | null
+      ;(first || box).focus({ preventScroll: true })
+    })
+    const onKey = (e) => {
+      if (e.key !== 'Tab' || !isTopLayer(layerRef.current)) return
+      const box = boxRef.current as HTMLElement | null
+      if (!box) return
+      const items = Array.from(box.querySelectorAll(FOCUSABLE)).filter((el: any) => el.offsetParent !== null || el === document.activeElement) as HTMLElement[]
+      if (!items.length) {
+        e.preventDefault()
+        box.focus()
+        return
+      }
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (!box.contains(document.activeElement)) {
+        e.preventDefault()
+        first.focus()
+      } else if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      document.removeEventListener('keydown', onKey)
+      if (opener && document.contains(opener) && typeof opener.focus === 'function') opener.focus({ preventScroll: true })
+    }
+  }, [open, boxRef, layerRef])
+}
+
+function useEscape(open, onClose) {
+  const layer = useLayer(open, onClose)
+  useEffect(() => {
+    if (!open) return undefined
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
-      document.removeEventListener('keydown', key)
       document.body.style.overflow = prev
     }
-  }, [open, onClose])
+  }, [open])
+  return layer
 }
 
-export function Modal({ open, onClose, title, sub, icon, width = 480, children, footer, className }: any) {
-  useEscape(open, onClose)
+/* A dialog with unsaved input asks before Escape, the backdrop or the X
+   throw it away. Pass `dirty` (and optionally `confirmMessage`). */
+function useGuardedClose(onClose, dirty, confirmMessage) {
+  return useCallback(() => {
+    if (dirty && typeof window !== 'undefined' && !window.confirm(confirmMessage || 'Discard your unsaved changes?')) return
+    onClose?.()
+  }, [onClose, dirty, confirmMessage])
+}
+
+export function Modal({ open, onClose, title, sub, icon, width = 480, children, footer, className, dirty = false, confirmMessage }: any) {
+  const close = useGuardedClose(onClose, dirty, confirmMessage)
+  const layer = useEscape(open, close)
+  const box = useRef(null)
+  useFocusTrap(open, box, layer)
   const present = usePresence(open)
   if (!present) return null
   return createPortal(
-    <div className={cx('veil', !open && 'out')} onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={cx('modal', className)} style={{ width }} role="dialog" aria-modal="true" aria-label={title}>
+    <div className={cx('veil', !open && 'out')} onPointerDown={(e) => e.target === e.currentTarget && close()}>
+      <div ref={box} tabIndex={-1} className={cx('modal', className)} style={{ width, maxWidth: 'calc(100vw - 24px)' }} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}>
         <header className="modal-head">
           {icon ? (
             <span className="modal-ic">
@@ -460,7 +563,7 @@ export function Modal({ open, onClose, title, sub, icon, width = 480, children, 
             <h3>{title}</h3>
             {sub ? <p>{sub}</p> : null}
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={close} aria-label="Close">
             <Icon name="close" size={18} />
           </button>
         </header>
@@ -472,16 +575,19 @@ export function Modal({ open, onClose, title, sub, icon, width = 480, children, 
   )
 }
 
-export function Drawer({ open, onClose, title, children, footer, width = 460, head }: any) {
-  useEscape(open, onClose)
+export function Drawer({ open, onClose, title, children, footer, width = 460, head, dirty = false, confirmMessage }: any) {
+  const close = useGuardedClose(onClose, dirty, confirmMessage)
+  const layer = useEscape(open, close)
+  const box = useRef(null)
+  useFocusTrap(open, box, layer)
   const present = usePresence(open)
   if (!present) return null
   return createPortal(
-    <div className={cx('veil drawer-veil', !open && 'out')} onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside className="drawer" style={{ width }} role="dialog" aria-modal="true" aria-label={title}>
+    <div className={cx('veil drawer-veil', !open && 'out')} onPointerDown={(e) => e.target === e.currentTarget && close()}>
+      <aside ref={box} tabIndex={-1} className="drawer" style={{ width, maxWidth: '100vw' }} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}>
         <header className="drawer-head">
           {head ?? <h3>{title}</h3>}
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={close} aria-label="Close">
             <Icon name="close" size={18} />
           </button>
         </header>

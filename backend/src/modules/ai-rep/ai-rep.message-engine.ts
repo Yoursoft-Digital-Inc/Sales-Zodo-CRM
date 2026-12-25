@@ -6,15 +6,18 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 
-import { bookingStep } from './booking/booking.engine';
-import { guardSettings } from './ai-rep.engine';
+import { bookingActive, bookingStep, readOffered } from './booking/booking.engine';
+import { callFactsFor, callsOpen, guardSettings, planCall } from './ai-rep.engine';
+import { localLabel, prepareCall, requestedCall, SOON_MS } from './ai-rep.call-request';
+import { fillLeadDetails, learnFromReply } from './ai-rep.lead-details';
+import { decideReply } from './ai-rep.reply-brain';
 import { assertLease } from './ai-rep.lease';
 import { Enrollment, handOver, createOwnerTask, leadName, save, stopEnrollment } from './ai-rep.actions';
 import { logEvent } from './ai-rep.events';
 import { addWorkingDays, resolveTimeZone } from './ai-rep.guard';
 import { chooseMessageChannel } from './ai-rep.message-channel';
 import { MessageGuardSettings } from './ai-rep.message-guard';
-import { classifyMessage, ConversationLine } from './ai-rep.message-replies';
+import { classifyMessage, cleanAnswer, ConversationLine } from './ai-rep.message-replies';
 import { fillVariables, messageFacts, renderSms, renderTemplate } from './ai-rep.message-text';
 import { nextPlanAction } from './ai-rep.plan';
 import { getSettings } from './ai-rep.settings';
@@ -63,6 +66,10 @@ export interface MessageLead {
   phone: string | null;
   mobileNo: string | null;
   country: string | null;
+  city?: string | null;
+  state?: string | null;
+  zipCode?: string | null;
+  propertyAddress?: string | null;
   smsConsent?: boolean | null;
   whatsappConsent?: boolean | null;
 }
@@ -120,7 +127,7 @@ async function skipStep(enrollment: Enrollment, lead: MessageLead, steps: AiRepP
   return { outcome: 'skipped', detail: reason };
 }
 
-async function lastCallUnanswered(enrollment: Enrollment): Promise<boolean> {
+export async function lastCallUnanswered(enrollment: Enrollment): Promise<boolean> {
   const call = await prisma.aiRepCall.findFirst({
     where: { tenantId: enrollment.tenantId, enrollmentId: enrollment.id, resultHandledAt: { not: null }, startedAt: { gte: enrollment.startedAt } },
     orderBy: { startedAt: 'desc' },
@@ -345,6 +352,9 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
   const ids = rows.map((r) => r.id);
   const markHandled = () => prisma.aiRepMessage.updateMany({ where: { id: { in: ids }, tenantId: enrollment.tenantId, handledAt: null }, data: { handledAt: now } });
   const label = channel === 'SMS' ? 'SMS' : 'WhatsApp';
+  await fillLeadDetails(enrollment, lead, true);
+  const planned = await requestedCall(enrollment);
+  let keepCallAt = planned?.at ?? null;
   const timeZone = await resolveTimeZone(enrollment.tenantId, lead);
   const guardCfg = messageGuardSettings(settings);
   const lastInboundAt = newest.createdAt;
@@ -353,6 +363,67 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
     await clearDue(enrollment);
     await save(enrollment, { lastInboundAt, ...data });
   };
+
+  // Think first, as a salesperson would: what does the lead want and what is the best next move? Opt-outs and away messages
+  // keep their fixed rules, and a reply to offered times is first read as a choice (below).
+  const choosing = readOffered(enrollment.offeredSlots, now).length > 0;
+  if (enrollment.status === 'ACTIVE' && !choosing && result.category !== 'unsubscribe' && result.category !== 'out_of_office') {
+    const decision = await decideReply({
+      enrollment,
+      lead,
+      knowledge,
+      reply: rows.map((r) => r.body).join('\n'),
+      replyIds: [],
+      category: result.category,
+      channel,
+      messages: (await history(enrollment.tenantId, lead.id, channel, first.createdAt)).map((h) => `${h.direction === 'INBOUND' ? 'Lead' : 'Us'}: ${h.text}`),
+      canCall: callsOpen(enrollment, settings),
+      calls: callFactsFor(lead, planned, now),
+      meetingsAutomatic: settings.bookingEnabled && Boolean(await bookingActive(enrollment.tenantId, enrollment.ownerUserId)),
+      now,
+    });
+    if (decision) {
+      await assertLease(enrollment);
+      const thinking = decision.thinking || summary;
+      const learned = await learnFromReply(enrollment, lead, { phone: decision.leadPhone, timeZone: decision.leadTimeZone }, rows.map((r) => r.body).join('\n'));
+      let reply = decision.message;
+      if (decision.move === 'follow_up_later') {
+        const next = new Date(now.getTime() + decision.followUpDays * 24 * HOUR);
+        await finish({ nextActionAt: next });
+        await logEvent(enrollment, 'RESCHEDULED', `AI Sales Rep will contact ${leadName(lead)} again on ${next.toISOString().slice(0, 10)}: ${thinking}`, { channel, metadata: { nextActionAt: next.toISOString(), thinking, cancelsCall: true } });
+        return { outcome: 'reply', detail: 'follow_up_later' };
+      }
+      if (decision.move === 'call' && result.category !== 'not_interested') {
+        const request = await prepareCall({ enrollment, lead, settings, otherNumber: learned.otherNumber, callAt: decision.callAt, now });
+        if (request.kind === 'person') {
+          await finish();
+          await handOver(enrollment, lead, `${request.reason}: ${thinking}`, { outcome: 'INTERESTED', lastInboundAt, channel });
+          await createOwnerTask(enrollment, lead, thinking);
+          return { outcome: 'reply', detail: 'handover' };
+        }
+        if (request.kind === 'call') {
+          await finish();
+          const later = request.at.getTime() - now.getTime() > SOON_MS;
+          await planCall(enrollment, lead, settings, thinking, request.at, later ? localLabel(request.at, request.timeZone) : '', {});
+          return { outcome: 'reply', detail: 'call_next' };
+        }
+        reply = reply ?? request.question; // a number or a place is missing: ask for it
+      }
+      if (keepCallAt && decision.cancelCall) {
+        keepCallAt = null;
+        await logEvent(enrollment, 'RESCHEDULED', `${leadName(lead)} no longer wants the planned call: ${thinking}`, { channel: 'CALL', metadata: { cancelsCall: true } });
+      }
+      // The message goes through the question path below: its limits, hours and "sent once" rules apply.
+      const text = cleanAnswer(reply, channel, knowledge);
+      const wantsMeeting = decision.move === 'offer_meeting';
+      if (result.category !== 'not_interested' && text && (decision.move === 'reply' || decision.move === 'call' || (wantsMeeting && !settings.bookingEnabled))) {
+        if (wantsMeeting || result.category === 'interested' || result.category === 'meeting_request') {
+          await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
+        }
+        Object.assign(result, { category: 'question', answer: text, confident: true, summary: thinking });
+      } else if (wantsMeeting && result.category !== 'not_interested') result.category = 'meeting_request';
+    }
+  }
 
   if (result.category === 'interested' || result.category === 'meeting_request' || result.category === 'other') {
     if (result.category !== 'other') await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
@@ -415,6 +486,11 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
     }
 
     case 'out_of_office': {
+      if (planned) {
+        // An automatic away message does not undo a call the lead asked for.
+        await finish();
+        return { outcome: 'reply', detail: 'out_of_office' };
+      }
       const next = addWorkingDays(now, OUT_OF_OFFICE_WORKING_DAYS, guardCfg, timeZone);
       await finish({ nextActionAt: next });
       await logEvent(enrollment, 'RESCHEDULED', `${leadName(lead)} is away; the plan moved to ${next.toISOString().slice(0, 10)}`, { channel, metadata: { nextActionAt: next.toISOString() } });
@@ -444,9 +520,9 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
         if (wentOut(sent)) {
           const earliest = addWorkingDays(now, AUTO_REPLY_PAUSE_WORKING_DAYS, guardCfg, timeZone);
           const nextAt = enrollment.nextActionAt && enrollment.nextActionAt.getTime() > earliest.getTime() ? enrollment.nextActionAt : earliest;
-          await finish({ lastActionAt: now, nextActionAt: nextAt });
+          await finish({ lastActionAt: now, nextActionAt: keepCallAt ?? nextAt });
           if (sent.status !== 'duplicate') {
-            await logEvent(enrollment, 'AUTO_REPLIED', `AI Sales Rep answered ${leadName(lead)}'s ${label} question`, { channel, metadata: { question: summary, messageId: sent.message.id } });
+            await logEvent(enrollment, 'AUTO_REPLIED', `AI Sales Rep answered ${leadName(lead)} on ${label}: ${result.summary || summary}`, { channel, metadata: { question: summary, messageId: sent.message.id } });
           }
           return { outcome: 'reply', detail: 'auto_replied' };
         }

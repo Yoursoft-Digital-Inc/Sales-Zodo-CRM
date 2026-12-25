@@ -1,8 +1,9 @@
 // src/pages/Leads/Pipeline.tsx
+import { pickTagColor } from "./tag-color";
 
 import AddressAutocompleteInput from "@/components/address/AddressAutocompleteInput";
 import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
-import { getLeads, getLeadById, createLead, updateLead, assignLead, deleteLead, updateLeadStatus, convertLead } from "@/features/leads";
+import { getLeadById, createLead, updateLead, assignLead, deleteLead, updateLeadStatus, convertLead } from "@/features/leads";
 import type { LeadStatus } from "@/types/lead-contracts";
 import { createCalendarEvent } from "@/features/calendar";
 import { saveLeadDetailNavigationState } from "@/features/leads/lead-detail-navigation";
@@ -22,6 +23,16 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   Drawer,
   DrawerContent,
@@ -102,6 +113,15 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { loadAllPages } from "@/features/clients/services/clients-service";
+
+/** Most leads the board loads; above this the header says the board is partial. */
+const PIPELINE_LEAD_CAP = 5000;
+
+/** yyyy-mm-dd in the user's local time zone (toISOString() is UTC and can be a day off). */
+const toLocalDateInputValue = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
 
 // ============================================
 // TYPES
@@ -371,12 +391,6 @@ const getRequestedAssigneeId = (
   return normalized === "unassigned" ? null : normalized;
 };
 
-const pickTagColor = (tagName: string): string => {
-  const palette = ["hsl(var(--primary))", "hsl(var(--primary))", "hsl(var(--warning))", "hsl(var(--destructive))", "hsl(var(--info))", "hsl(var(--primary))"];
-  const hash = [...tagName].reduce((total, char) => total + char.charCodeAt(0), 0);
-  return palette[hash % palette.length];
-};
-
 const parseTagNames = (input: string[] | string | undefined): string[] => {
   if (Array.isArray(input)) {
     return [...new Set(input.map((tag) => tag.trim()).filter(Boolean))];
@@ -609,6 +623,52 @@ const LeadDetailPanel = ({
 }) => {
   const tempInfo = getTemperatureInfo(lead.temperature);
   const name = `${lead.firstName || ""} ${lead.lastName || ""}`.trim() || lead.email || "Lead";
+  const panelRef = useRef<HTMLElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  /* Dialog behaviour: focus moves into the panel, Escape closes it, Tab stays inside,
+     and focus returns to where it was when the panel closes. */
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    closeButtonRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      const panel = panelRef.current;
+      if (!panel || event.defaultPrevented) return;
+      // Leave keys alone while another dialog (e.g. the email composer) has focus.
+      const active = document.activeElement;
+      if (active && active !== document.body && !panel.contains(active)) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(
+        panel.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+      );
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      } else if (!panel.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      if (previouslyFocused && document.contains(previouslyFocused)) previouslyFocused.focus();
+    };
+  }, []);
+
   const rows: Array<[string, React.ReactNode]> = [
     ["Email", lead.email ? <a className="lp-link" href={`mailto:${lead.email}`}>{lead.email}</a> : "—"],
     ["Phone", lead.phone ? <a className="lp-link" href={`tel:${lead.phone}`}>{lead.phone}</a> : "—"],
@@ -622,6 +682,9 @@ const LeadDetailPanel = ({
 
   return (
     <motion.aside
+      ref={panelRef}
+      role="dialog"
+      aria-modal="true"
       initial={{ x: "100%" }}
       animate={{ x: 0 }}
       exit={{ x: "100%" }}
@@ -632,7 +695,7 @@ const LeadDetailPanel = ({
       <div className="card" style={{ height: "100%", borderRadius: 0, display: "flex", flexDirection: "column", padding: 0 }}>
         <div style={{ padding: "22px 24px 0", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800 }}>Lead details</h3>
-          <button type="button" className="icon-btn sm" onClick={onClose} aria-label="Close lead details">
+          <button ref={closeButtonRef} type="button" className="icon-btn sm" onClick={onClose} aria-label="Close lead details">
             <TplIcon name="close" size={18} />
           </button>
         </div>
@@ -697,8 +760,12 @@ const Pipeline = () => {
   const [filterSource, setFilterSource] = useState("all");
   const [activeStageFilter, setActiveStageFilter] = useState("all");
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
+  // Lead waiting for delete confirmation (card menu and mobile swipe both route here).
+  const [leadPendingDelete, setLeadPendingDelete] = useState<Lead | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  // True when the tenant has more leads than the board loads (PIPELINE_LEAD_CAP).
+  const [pipelineCapped, setPipelineCapped] = useState(false);
   const [isAddLeadDialogOpen, setIsAddLeadDialogOpen] = useState(false);
   const [pendingAddStageId, setPendingAddStageId] = useState<string | null>(null);
   const [leadDialogMode, setLeadDialogMode] = useState<"create" | "edit">("create");
@@ -737,7 +804,9 @@ const Pipeline = () => {
         setLoading(true);
       }
 
-      const apiLeads = await getLeads();
+      // Every lead, page by page (the API returns at most 100 per request), up to the cap.
+      const { items: apiLeads, capped } = await loadAllPages<any>("/leads", { cap: PIPELINE_LEAD_CAP });
+      setPipelineCapped(capped);
       const stages = buildEmptyPipeline();
       const leads: Lead[] = Array.isArray(apiLeads) ? apiLeads.map(mapApiLeadToPipeline) : [];
 
@@ -924,8 +993,15 @@ const Pipeline = () => {
     }
   };
 
-  const handleLeadDelete = async (lead: Lead) => {
+  const handleLeadDelete = (lead: Lead) => {
     if (!canPerformAction("leads", "delete")) return;
+    setLeadPendingDelete(lead);
+  };
+
+  const confirmLeadDelete = async () => {
+    const lead = leadPendingDelete;
+    setLeadPendingDelete(null);
+    if (!lead || !canPerformAction("leads", "delete")) return;
     try {
       await deleteLead(lead.id);
       setPipeline((prev) => prev.map((stage) => ({ ...stage, leads: stage.leads.filter((l) => l.id !== lead.id) })));
@@ -1218,7 +1294,7 @@ const Pipeline = () => {
       }
       setMeetingType("online");
       setMeetingTitle(`Meeting with ${movedLead.firstName} ${movedLead.lastName}`);
-      setMeetingDate(tomorrow.toISOString().split("T")[0]);
+      setMeetingDate(toLocalDateInputValue(tomorrow));
       setMeetingTime("10:00");
       setMeetingDuration("30");
       setMeetingLocation("");
@@ -1425,7 +1501,7 @@ const Pipeline = () => {
         <PageHead
           eyebrow="Leads"
           title="Sales pipeline"
-          sub={`${totalLeads.toLocaleString("en-US")} leads across ${displayedPipeline.length} stages · ${formatCurrency(totalValue)} in play`}
+          sub={`${pipelineCapped ? `First ${totalLeads.toLocaleString("en-US")}` : totalLeads.toLocaleString("en-US")} leads across ${displayedPipeline.length} stages · ${formatCurrency(totalValue)} in play${pipelineCapped ? " · more leads exist; use All leads to see them" : ""}`}
         >
           <Link to="/leads" className="btn outline">
             <TplIcon name="list" size={16} /> All leads
@@ -1774,7 +1850,7 @@ const Pipeline = () => {
 
       {/* Schedule Meeting Dialog (Qualified Prompt) */}
       <Dialog open={meetingDialogOpen} onOpenChange={(open) => { if (!open) handleMeetingCancel(); }}>
-        <DialogContent className="sm:max-w-[520px] rounded-xl p-0 overflow-hidden">
+        <DialogContent className="sm:max-w-[520px] rounded-xl p-0 max-h-[92dvh] overflow-y-auto">
           <div className="bg-gradient-to-r from-primary to-info p-6 text-primary-foreground">
             <DialogHeader>
               <DialogTitle className="text-xl font-bold text-primary-foreground flex items-center gap-2">
@@ -1880,7 +1956,7 @@ const Pipeline = () => {
                 <Label htmlFor="pipeMeetingLink" className="text-sm font-medium text-muted-foreground">Meeting Link</Label>
                 <div className="relative mt-1.5">
                   <Video size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-primary" />
-                  <Input id="pipeMeetingLink" value={meetingLink} onChange={(e) => setMeetingLink(e.target.value)} placeholder="https://meet.google.com/... (auto if empty)" className="pl-9 rounded-lg" />
+                  <Input id="pipeMeetingLink" value={meetingLink} onChange={(e) => setMeetingLink(e.target.value)} placeholder="Paste your meeting link (optional)" className="pl-9 rounded-lg" />
                 </div>
               </div>
             ) : (
@@ -1921,6 +1997,28 @@ const Pipeline = () => {
           </form>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={!!leadPendingDelete} onOpenChange={(open) => { if (!open) setLeadPendingDelete(null); }}>
+        <AlertDialogContent className="rounded-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Lead</AlertDialogTitle>
+            <AlertDialogDescription>
+              {leadPendingDelete
+                ? `Are you sure you want to delete ${`${leadPendingDelete.firstName ?? ""} ${leadPendingDelete.lastName ?? ""}`.trim() || "this lead"}? This action cannot be undone.`
+                : "Are you sure you want to delete this lead? This action cannot be undone."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="rounded-md">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => void confirmLeadDelete()}
+              className="bg-destructive hover:bg-destructive rounded-md"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Custom Scrollbar Styles */}
       <style>{`

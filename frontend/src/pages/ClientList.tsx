@@ -7,6 +7,7 @@ import { Avatar as TAvatar, Card, CardHead, Checkbox as TCheckbox, Chip, Empty, 
 import { Donut } from "@/components/planora/tpl/Charts";
 import { hueOf } from "@/components/planora/tpl/format";
 import { KpiRow, TONE_COLOR, TplError, TplLoading, TplNotice, TplPage, TplPager } from "./Leads/tpl-kit";
+import { downloadCsv, toCsv, saveFile } from "@/components/planora/tpl/files";
 // import { Sidebar } from "@/components/Sidebar"; // Removed: global sidebar in App.tsx
 import { AiInsightBadge, getClientInsights } from "@/components/ai/AiInsightBadge";
 import { Button } from "@/components/ui/button";
@@ -107,7 +108,8 @@ import {
   MoreVertical,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { getClients, deleteClient } from "@/services/clientService";
+import { deleteClient } from "@/services/clientService";
+import { loadAllClients, resolveClientLogoUrl } from "@/features/clients/services/clients-service";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useCanPerformAction } from "@/hooks/usePermissionAccess";
 import {
@@ -308,7 +310,7 @@ const mapClientFromApi = (client: any): Client => ({
   tags: normalizeClientTags(client.tags),
   leadSource: client.leadSource || "",
   clientCategory: client.clientCategory || "",
-  profileImage: client.clientLogo || client.profileImage || "",
+  profileImage: resolveClientLogoUrl(client.clientLogo || client.profileImage),
 });
 
 // ============================================
@@ -316,6 +318,57 @@ const mapClientFromApi = (client: any): Client => ({
 // ============================================
 
 const CLIENT_STATUS_TONE: Record<string, string> = { Active: "green", Pending: "amber", Inactive: "muted" };
+// Favourites have no server field yet, so they are kept per user in this browser.
+const FAVORITES_KEY_PREFIX = "clientFavorites:";
+const favoritesStorageKey = () => {
+  try {
+    const raw = localStorage.getItem("user");
+    const parsed = raw ? JSON.parse(raw) : null;
+    return `${FAVORITES_KEY_PREFIX}${parsed?.id ?? parsed?.email ?? "anon"}`;
+  } catch {
+    return `${FAVORITES_KEY_PREFIX}anon`;
+  }
+};
+const readFavoriteIds = (): Set<string> => {
+  try {
+    const raw = localStorage.getItem(favoritesStorageKey());
+    const ids = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(ids) ? ids.map(String) : []);
+  } catch {
+    return new Set();
+  }
+};
+const writeFavoriteIds = (ids: Set<string>) => {
+  try {
+    localStorage.setItem(favoritesStorageKey(), JSON.stringify([...ids]));
+  } catch {
+    /* storage full or blocked: favourites stay for this session only */
+  }
+};
+
+const CLIENT_LOAD_CAP = 5000; // clients-service pages through 100 per request (backend max)
+
+const EXPORT_COLUMNS: { label: string; get: (c: Client) => unknown }[] = [
+  { label: "ID", get: (c) => c.id },
+  { label: "Account", get: (c) => c.clientName },
+  { label: "Company", get: (c) => c.companyName || "" },
+  { label: "Type", get: (c) => c.clientType },
+  { label: "Primary contact", get: (c) => c.primaryContactName },
+  { label: "Email", get: (c) => c.primaryEmail },
+  { label: "Phone", get: (c) => c.phone },
+  { label: "City", get: (c) => c.city },
+  { label: "State", get: (c) => c.state || "" },
+  { label: "Status", get: (c) => c.status },
+  { label: "Owner", get: (c) => c.assignedOwner || "" },
+  { label: "Category", get: (c) => c.clientCategory || "" },
+  { label: "Lead source", get: (c) => c.leadSource || "" },
+  { label: "Total revenue", get: (c) => c.totalRevenue ?? 0 },
+  { label: "Outstanding balance", get: (c) => c.outstandingBalance ?? 0 },
+  { label: "Last interaction", get: (c) => (c.lastInteractionDate || "").slice(0, 10) },
+  { label: "Created", get: (c) => (c.createdAt || "").slice(0, 10) },
+  { label: "Tags", get: (c) => c.tags || "" },
+];
+
 const CATEGORY_TONE: Record<string, string> = { VIP: "amber", New: "accent", Regular: "muted" };
 
 const ClientAvatar = ({ client, size }: { client: Client; size: number }) =>
@@ -650,6 +703,8 @@ const ClientListPage = () => {
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false);
   const [isHeroCollapsed, setIsHeroCollapsed] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // True when the account list hit CLIENT_LOAD_CAP and more records exist on the server.
+  const [loadCapped, setLoadCapped] = useState(false);
   const [isOffline, setIsOffline] = useState(
     typeof window !== "undefined" ? !window.navigator.onLine : false
   );
@@ -713,14 +768,17 @@ const ClientListPage = () => {
   const fetchClients = async () => {
     setIsLoading(true);
     try {
-      const clientsData = await getClients() as any[];
+      // Search, filters and paging run client-side, so load every page (API max is 100/page).
+      const { items: clientsData, capped } = await loadAllClients({ cap: CLIENT_LOAD_CAP });
+      setLoadCapped(capped);
 
+      const favoriteIds = readFavoriteIds();
       const enrichedData = clientsData.map((client: any) => {
         const mappedClient = mapClientFromApi(client);
         return {
           ...mappedClient,
           totalRevenue: mappedClient.totalRevenue || 0,
-          isFavorite: false,
+          isFavorite: favoriteIds.has(String(mappedClient.id)),
         };
       });
       setClients(enrichedData);
@@ -775,22 +833,28 @@ const ClientListPage = () => {
 
     setIsDeleting(true);
     try {
-      await Promise.all(
-        selectedClients.map((id) => deleteClient(id))
-      );
+      const ids = [...selectedClients];
+      const results = await Promise.allSettled(ids.map((id) => deleteClient(id)));
+      const deletedIds = ids.filter((_, i) => results[i].status === "fulfilled");
+      const failed = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
 
-      setClients((prev) => prev.filter((c) => !selectedClients.includes(c.id)));
-      setSelectedClients([]);
-      toast({
-        title: "Deleted",
-        description: `${selectedClients.length} accounts have been deleted.`,
-      });
-    } catch (error: any) {
-      toast({
-        title: "Error",
-        description: error.response?.data?.message || "Failed to delete some clients",
-        variant: "destructive",
-      });
+      // Remove what the server actually deleted; keep only the failed ones selected for a retry.
+      setClients((prev) => prev.filter((c) => !deletedIds.includes(c.id)));
+      setSelectedClients(ids.filter((id) => !deletedIds.includes(id)));
+
+      if (failed.length === 0) {
+        toast({
+          title: "Deleted",
+          description: `${deletedIds.length} accounts have been deleted.`,
+        });
+      } else {
+        const reason = (failed[0].reason as any)?.response?.data?.message;
+        toast({
+          title: deletedIds.length ? "Some accounts were not deleted" : "Error",
+          description: `${deletedIds.length} deleted, ${failed.length} failed${reason ? `: ${reason}` : "."} The failed accounts are still selected.`,
+          variant: "destructive",
+        });
+      }
     } finally {
       setIsDeleting(false);
       setBulkDeleteDialogOpen(false);
@@ -929,19 +993,53 @@ const ClientListPage = () => {
   };
 
   const handleToggleFavorite = (id: Client["id"]) => {
+    const ids = readFavoriteIds();
+    const key = String(id);
+    if (ids.has(key)) ids.delete(key);
+    else ids.add(key);
+    writeFavoriteIds(ids);
     setClients((prev) =>
       prev.map((c) =>
-        c.id === id ? { ...c, isFavorite: !c.isFavorite } : c
+        c.id === id ? { ...c, isFavorite: ids.has(key) } : c
       )
     );
   };
 
-  const handleExport = (format: "csv" | "excel" | "pdf") => {
-    toast({
-      title: "Exporting...",
-      description: `Exporting ${filteredClients.length} accounts to ${format.toUpperCase()}`,
-    });
-    // Implement actual export logic here
+  const handleExport = async (format: "csv" | "excel" | "pdf") => {
+    const rows = filteredClients;
+    if (rows.length === 0) {
+      toast({ title: "Nothing to export", description: "No accounts match the current filters." });
+      return;
+    }
+    const name = `accounts-${new Date().toISOString().slice(0, 10)}`;
+    try {
+      if (format === "pdf") {
+        const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
+        const doc = new jsPDF({ orientation: "landscape" });
+        doc.setFontSize(14);
+        doc.text(`Accounts (${rows.length})`, 14, 14);
+        autoTable(doc, {
+          startY: 20,
+          head: [EXPORT_COLUMNS.map((c) => c.label)],
+          body: rows.map((r) => EXPORT_COLUMNS.map((c) => String(c.get(r) ?? ""))),
+          styles: { fontSize: 7 },
+          headStyles: { fillColor: [40, 40, 40] },
+        });
+        doc.save(`${name}.pdf`);
+      } else if (format === "excel") {
+        // No spreadsheet library in the app: Excel opens this UTF-8 (BOM) CSV directly.
+        saveFile(`${name}-excel.csv`, toCsv(rows, EXPORT_COLUMNS), "text/csv");
+      } else {
+        downloadCsv(name, rows, EXPORT_COLUMNS);
+      }
+      toast({
+        title: "Accounts exported",
+        description: `${rows.length} account${rows.length === 1 ? "" : "s"} saved as ${format === "pdf" ? "PDF" : "CSV"}`,
+      });
+    } catch (error) {
+      console.error("Account export failed", error);
+      toast({ title: "Export failed", description: "Could not create the export file.", variant: "destructive" });
+    }
   };
 
   const clearFilters = () => {
@@ -989,9 +1087,9 @@ const ClientListPage = () => {
             size={18}
             label="Export accounts"
             items={[
-              { label: "Export as CSV", icon: "file", run: () => handleExport("csv") },
-              { label: "Export as Excel", icon: "layers", run: () => handleExport("excel") },
-              { label: "Export as PDF", icon: "download", run: () => handleExport("pdf") },
+              { label: "Export as CSV", icon: "file", run: () => void handleExport("csv") },
+              { label: "Export for Excel (CSV)", icon: "layers", run: () => void handleExport("excel") },
+              { label: "Export as PDF", icon: "download", run: () => void handleExport("pdf") },
             ]}
           />
           <button type="button" className="btn outline" onClick={() => navigate("/data-import")}>
@@ -1005,6 +1103,11 @@ const ClientListPage = () => {
         </PageHead>
 
         {isOffline && clients.length > 0 ? <TplNotice>You&apos;re offline. Showing the latest loaded client data.</TplNotice> : null}
+        {loadCapped ? (
+          <TplNotice>
+            Showing the first {clients.length.toLocaleString()} accounts. Search, filters, totals and exports only cover these.
+          </TplNotice>
+        ) : null}
 
         <KpiRow
           cards={[
@@ -1597,11 +1700,11 @@ const ClientListPage = () => {
                       {quickViewClient.primaryContactName || "-"}
                     </p>
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0">
                     <p className="text-xs text-muted-foreground uppercase tracking-wider">
                       Email
                     </p>
-                    <p className="font-medium text-foreground">
+                    <p className="font-medium text-foreground min-w-0 break-all">
                       {quickViewClient.primaryEmail}
                     </p>
                   </div>
@@ -1638,8 +1741,8 @@ const ClientListPage = () => {
                     className={cn(
                       "p-4 rounded-md",
                       (quickViewClient.outstandingBalance || 0) > 0
-                        ? "bg-destructive"
-                        : "bg-success"
+                        ? "bg-destructive/10"
+                        : "bg-success/10"
                     )}
                   >
                     <p
@@ -1696,17 +1799,19 @@ const ClientListPage = () => {
                     <Eye size={16} className="mr-2" />
                     View Full Profile
                   </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setQuickViewClient(null);
-                      navigate(`/client-list/${quickViewClient.id}/edit`);
-                    }}
-                    className="flex-1 rounded-md border-border"
-                  >
-                    <Pencil size={16} className="mr-2" />
-                    Edit Client
-                  </Button>
+                  {canUpdateClients && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setQuickViewClient(null);
+                        navigate(`/client-list/${quickViewClient.id}/edit`);
+                      }}
+                      className="flex-1 rounded-md border-border"
+                    >
+                      <Pencil size={16} className="mr-2" />
+                      Edit Client
+                    </Button>
+                  )}
                 </div>
               </div>
             </>

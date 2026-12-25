@@ -20,12 +20,14 @@ import {
   type ViewMode,
   type WeeklyData,
 } from "@/components/time-tracking";
-import { formatCurrency, formatDuration, formatHoursMinutes, localDateKey } from "@/components/time-tracking/utils";
+import { formatCurrency, formatDuration, formatHoursMinutes, localDateKey, setTimeTrackingCurrency } from "@/components/time-tracking/utils";
+import { getGeneralSettings } from "@/features/settings/services/settings-service";
 import {
   clockIn,
   clockOut,
   createTimeEntry,
   deleteTimeEntry,
+  getLoggableProjectIds,
   getTimeEntries,
   updateTimeEntry,
   type ApiTimeEntry,
@@ -41,6 +43,44 @@ const UNASSIGNED_PROJECT_ID = "unassigned";
 function errorMessage(error: unknown, fallback: string) {
   const candidate = error as { response?: { data?: { message?: string } }; message?: string };
   return candidate.response?.data?.message || candidate.message || fallback;
+}
+
+/* Pause state lives only in the browser (the API stores start/end, not pauses), so persist it per
+   active entry; otherwise a reload while paused, or pausing then reloading, would count paused time as worked. */
+const PAUSE_STORAGE_PREFIX = "zodo:time-tracking:pause:";
+type StoredPause = { pausedTime: number; pauseStartedAt: number | null };
+
+function readStoredPause(entryId: string): StoredPause | null {
+  try {
+    const raw = window.localStorage.getItem(PAUSE_STORAGE_PREFIX + entryId);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredPause>;
+    return {
+      pausedTime: Math.max(0, Number(parsed.pausedTime) || 0),
+      pauseStartedAt: typeof parsed.pauseStartedAt === "number" ? parsed.pauseStartedAt : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredPause(entryId: string | null, pause: StoredPause) {
+  if (!entryId) return;
+  try {
+    window.localStorage.setItem(PAUSE_STORAGE_PREFIX + entryId, JSON.stringify(pause));
+  } catch {
+    /* storage unavailable: pause still works for this page session */
+  }
+}
+
+function clearStoredPauses() {
+  try {
+    Object.keys(window.localStorage)
+      .filter((key) => key.startsWith(PAUSE_STORAGE_PREFIX))
+      .forEach((key) => window.localStorage.removeItem(key));
+  } catch {
+    /* ignore */
+  }
 }
 
 function mapEntry(entry: ApiTimeEntry): TimeEntry {
@@ -137,8 +177,12 @@ export default function TimeTrackingPage() {
   const { toast } = useToast();
   const [timerState, setTimerState] = useState<TimerState>(defaultTimerState);
   const [pauseStartedAt, setPauseStartedAt] = useState<number | null>(null);
+  const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
   const [apiEntries, setApiEntries] = useState<ApiTimeEntry[]>([]);
   const [projectRecords, setProjectRecords] = useState<ProjectEntity[]>([]);
+  // Deals the user is a member of. Empty until loaded, and if the lookup fails, so the pickers
+  // never offer a deal the save would reject; General work and deals already in use stay.
+  const [loggableProjectIds, setLoggableProjectIds] = useState<Set<string>>(new Set());
   const [taskRecords, setTaskRecords] = useState<TaskEntity[]>([]);
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TimeEntry | null>(null);
@@ -148,6 +192,7 @@ export default function TimeTrackingPage() {
   const [isMutating, setIsMutating] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [lookupWarning, setLookupWarning] = useState("");
+  const [, setCurrency] = useState("USD");
   const canCreateEntry = canPerformAction("time-tracking", "create");
   const canUpdateEntry = canPerformAction("time-tracking", "update");
   const canDeleteEntry = canPerformAction("time-tracking", "delete");
@@ -162,30 +207,40 @@ export default function TimeTrackingPage() {
     const lookupPromise = Promise.allSettled([
       canViewProjects ? getProjects({ limit: 200 }) : Promise.resolve([] as ProjectEntity[]),
       canViewTasks ? getTasks({ limit: 200 }) : Promise.resolve([] as TaskEntity[]),
+      canViewProjects ? getLoggableProjectIds() : Promise.resolve([] as string[]),
     ]);
 
     try {
-      const entries = await getTimeEntries("month");
+      // "month" starts on the 1st, but the Sunday-based week can begin in the previous month,
+      // so load the week too and merge, or This Week / Billable undercount early in a month.
+      const [monthEntries, weekEntries] = await Promise.all([getTimeEntries("month"), getTimeEntries("week")]);
+      const byId = new Map<string, ApiTimeEntry>();
+      [...monthEntries, ...weekEntries].forEach((entry) => byId.set(entry.id, entry));
+      const entries = [...byId.values()].sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
       setApiEntries(entries);
       const active = entries.find((entry) => entry.status === "CLOCKED_IN");
+      const storedPause = active ? readStoredPause(active.id) : null;
+      if (!active) clearStoredPauses();
+      setActiveEntryId(active?.id ?? null);
       setTimerState(active ? {
         isRunning: true,
-        isPaused: false,
+        isPaused: Boolean(storedPause?.pauseStartedAt),
         startTime: new Date(active.startTime),
-        pausedTime: 0,
+        pausedTime: storedPause?.pausedTime ?? 0,
         projectId: active.projectId,
         taskId: active.taskId,
         description: active.description || "",
         isBillable: active.billable,
       } : defaultTimerState);
-      setPauseStartedAt(null);
+      setPauseStartedAt(storedPause?.pauseStartedAt ?? null);
     } catch (error) {
       setLoadError(errorMessage(error, "Time tracking data could not be loaded."));
     } finally {
       setIsLoading(false);
     }
 
-    const [projectsResult, tasksResult] = await lookupPromise;
+    const [projectsResult, tasksResult, loggableResult] = await lookupPromise;
+    setLoggableProjectIds(loggableResult.status === "fulfilled" ? new Set(loggableResult.value) : new Set());
     setProjectRecords(projectsResult.status === "fulfilled" ? projectsResult.value : []);
     setTaskRecords(tasksResult.status === "fulfilled" ? tasksResult.value : []);
 
@@ -193,12 +248,28 @@ export default function TimeTrackingPage() {
       canViewProjects && projectsResult.status === "rejected" ? "deal" : null,
       canViewTasks && tasksResult.status === "rejected" ? "task" : null,
     ].filter(Boolean);
+    const membershipUnknown = canViewProjects && loggableResult.status === "rejected";
     if (unavailableLookups.length) {
       setLookupWarning(`Time entries loaded, but ${unavailableLookups.join(" and ")} names are unavailable with your current access.`);
+    } else if (membershipUnknown) {
+      setLookupWarning("Your deals could not be checked, so only General work can be picked for new time. Reload to try again.");
     }
   }, [canViewProjects, canViewTasks]);
 
   useEffect(() => { void loadData(); }, [loadData]);
+
+  /* Money shows in the workspace currency (Settings → General); USD if it cannot be read. */
+  useEffect(() => {
+    let cancelled = false;
+    getGeneralSettings()
+      .then((general) => {
+        if (cancelled) return;
+        setTimeTrackingCurrency(general?.currency);
+        setCurrency(general?.currency || "USD");
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
 
   /* The top bar's "Add Time Entry" action. */
   useEffect(() => {
@@ -241,6 +312,16 @@ export default function TimeTrackingPage() {
     }];
   }, [completedEntries, projectRecords]);
 
+  /* The timer and Add Entry only offer deals the user can log time to (members only, else the
+     save fails with "Job not found or access denied"), plus General work and the deal an
+     entry or running timer already uses. */
+  const pickableProjects = useMemo<Project[]>(() => {
+    const keep = new Set<string>([UNASSIGNED_PROJECT_ID, ...loggableProjectIds]);
+    if (timerState.projectId) keep.add(timerState.projectId);
+    if (editingEntry?.projectId) keep.add(editingEntry.projectId);
+    return projects.filter((project) => keep.has(project.id));
+  }, [projects, loggableProjectIds, timerState.projectId, editingEntry?.projectId]);
+
   const tasks = useMemo<Task[]>(() => taskRecords
     .map((task) => ({
       id: String(task.id),
@@ -268,6 +349,9 @@ export default function TimeTrackingPage() {
         hourlyRate: undefined,
       });
       setApiEntries((entries) => [active, ...entries.filter((entry) => entry.id !== active.id)]);
+      setActiveEntryId(active.id);
+      setPauseStartedAt(null);
+      writeStoredPause(active.id, { pausedTime: 0, pauseStartedAt: null });
       setTimerState((state) => ({ ...state, isRunning: true, isPaused: false, startTime: new Date(active.startTime), pausedTime: 0 }));
       toast({ title: "Timer started", description: "Your time is now being recorded." });
     } catch (error) {
@@ -284,6 +368,8 @@ export default function TimeTrackingPage() {
         ? Math.max(0, Math.floor((Date.now() - pauseStartedAt) / 1000))
         : 0;
       await clockOut(timerState.pausedTime + activePauseSeconds);
+      clearStoredPauses();
+      setActiveEntryId(null);
       setTimerState(defaultTimerState);
       setPauseStartedAt(null);
       await loadData();
@@ -296,20 +382,24 @@ export default function TimeTrackingPage() {
   };
 
   const handlePauseTimer = () => {
-    setPauseStartedAt(Date.now());
+    const startedAt = Date.now();
+    setPauseStartedAt(startedAt);
     setTimerState((state) => ({ ...state, isPaused: true }));
+    writeStoredPause(activeEntryId, { pausedTime: timerState.pausedTime, pauseStartedAt: startedAt });
   };
 
   const handleResumeTimer = () => {
     const addedPauseSeconds = pauseStartedAt
       ? Math.max(0, Math.floor((Date.now() - pauseStartedAt) / 1000))
       : 0;
+    const pausedTime = timerState.pausedTime + addedPauseSeconds;
     setTimerState((state) => ({
       ...state,
       isPaused: false,
-      pausedTime: state.pausedTime + addedPauseSeconds,
+      pausedTime,
     }));
     setPauseStartedAt(null);
+    writeStoredPause(activeEntryId, { pausedTime, pauseStartedAt: null });
   };
 
   const toMutationInput = (entry: Partial<TimeEntry>) => ({
@@ -322,12 +412,13 @@ export default function TimeTrackingPage() {
     hourlyRate: entry.isBillable === false ? undefined : entry.hourlyRate,
   });
 
-  const handleSaveEntry = async (entry: Partial<TimeEntry>) => {
+  /* `target` is the entry being edited; pass null to always create (e.g. Duplicate). */
+  const saveEntry = async (entry: Partial<TimeEntry>, target: TimeEntry | null) => {
     setIsMutating(true);
     try {
-      if (editingEntry) await updateTimeEntry(editingEntry.id, toMutationInput(entry));
+      if (target) await updateTimeEntry(target.id, toMutationInput(entry));
       else await createTimeEntry(toMutationInput(entry));
-      const wasEditing = Boolean(editingEntry);
+      const wasEditing = Boolean(target);
       setEditingEntry(null);
       await loadData();
       toast({ title: wasEditing ? "Entry updated" : "Entry added", description: "Your timesheet has been updated." });
@@ -337,6 +428,13 @@ export default function TimeTrackingPage() {
     } finally {
       setIsMutating(false);
     }
+  };
+
+  const handleSaveEntry = (entry: Partial<TimeEntry>) => saveEntry(entry, editingEntry);
+
+  const handleDialogOpenChange = (open: boolean) => {
+    setShowAddDialog(open);
+    if (!open) setEditingEntry(null);
   };
 
   const handleDeleteEntry = async (entryId: string) => {
@@ -353,10 +451,18 @@ export default function TimeTrackingPage() {
   const handleDuplicateEntry = async (entry: TimeEntry) => {
     const startTime = new Date();
     const endTime = new Date(startTime.getTime() + entry.duration * 1000);
-    await handleSaveEntry({ ...entry, id: undefined, startTime, endTime, createdAt: undefined, updatedAt: undefined });
+    try {
+      await saveEntry({ ...entry, id: undefined, startTime, endTime, createdAt: undefined, updatedAt: undefined }, null);
+    } catch {
+      /* saveEntry already showed the error toast */
+    }
   };
 
   const handleContinueEntry = (entry: TimeEntry) => {
+    if (timerState.isRunning) {
+      toast({ title: "A timer is already running", description: "Stop the current timer before continuing another entry.", variant: "destructive" });
+      return;
+    }
     setTimerState({ ...defaultTimerState, projectId: entry.projectId, taskId: entry.taskId || null, description: entry.description, isBillable: entry.isBillable });
   };
 
@@ -420,13 +526,13 @@ export default function TimeTrackingPage() {
             { id: "earnings", label: "Earnings", value: formatCurrency(earnings), icon: "trend", tone: "var(--amber)", note: "from billable time" },
           ]} />
           <div className="fw-legacy fw-stack">
-            {(timerState.isRunning ? canUpdateEntry : canCreateEntry && canUpdateEntry) ? <TplCard className={isMutating ? "pointer-events-none opacity-70" : ""}><ActiveTimer timerState={timerState} projects={projects} tasks={tasks} onStart={() => void handleStartTimer()} onPause={handlePauseTimer} onResume={handleResumeTimer} onStop={() => void handleStopTimer()} onUpdateTimer={(updates) => setTimerState((state) => ({ ...state, ...updates }))} /></TplCard> : <div className="fw-notice blue"><Icon name="lock" size={18} />You have view-only access to time tracking. Ask an administrator for create and update access to use the timer.</div>}
+            {(timerState.isRunning ? canUpdateEntry : canCreateEntry && canUpdateEntry) ? <TplCard className={isMutating ? "pointer-events-none opacity-70" : ""}><ActiveTimer timerState={timerState} projects={pickableProjects} tasks={tasks} onStart={() => void handleStartTimer()} onPause={handlePauseTimer} onResume={handleResumeTimer} onStop={() => void handleStopTimer()} onUpdateTimer={(updates) => setTimerState((state) => ({ ...state, ...updates }))} pauseStartedAt={pauseStartedAt} /></TplCard> : <div className="fw-notice blue"><Icon name="lock" size={18} />You have view-only access to time tracking. Ask an administrator for create and update access to use the timer.</div>}
             {viewMode === "weekly" ? <div className="fw-split even"><WeeklyOverview data={weeklyData} />{breakdown}</div> : viewMode === "calendar" ? <TimeEntriesCalendar entries={completedEntries} canEdit={canUpdateEntry} onEdit={(entry) => { setEditingEntry(entry); setShowAddDialog(true); }} /> : <div className="fw-split lead"><div className="fw-stack"><WeeklyOverview data={weeklyData} />{breakdown}</div><div className="fw-stack">{filteredProject && <div className="fw-notice blue"><Icon name="filter" size={18} /><span className="grow">Showing time entries for {filteredProject.name}</span><button type="button" className="btn outline sm" onClick={() => setProjectFilter(null)}>Show all</button></div>}{table}</div></div>}
           </div>
         </>}
       </TplPage>
 
-      <AddTimeEntryDialog open={showAddDialog} onOpenChange={setShowAddDialog} projects={projects} tasks={tasks} editingEntry={editingEntry} onSave={handleSaveEntry} />
+      <AddTimeEntryDialog open={showAddDialog} onOpenChange={handleDialogOpenChange} projects={pickableProjects} tasks={tasks} editingEntry={editingEntry} onSave={handleSaveEntry} />
     </>
   );
 }
