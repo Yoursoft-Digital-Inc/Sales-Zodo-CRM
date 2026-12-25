@@ -7,6 +7,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi, beforeAll, afterAll } from "vitest";
 
+// The fixture times are fixed UTC instants and the screens show them in the browser's zone: pin that zone so a day or a
+// date in an assertion does not depend on where the tests run (east of about UTC+9 the slots roll to the next day).
+vi.hoisted(() => { process.env.TZ = "UTC"; });
 const booking = vi.hoisted(() => ({ availability: vi.fn(), saveAvailability: vi.fn(), regenerateLink: vi.fn(), meetings: vi.fn(), cancel: vi.fn(), slotsFor: vi.fn(), reschedule: vi.fn() }));
 const pub = vi.hoisted(() => ({ page: vi.fn(), slots: vi.fn(), book: vi.fn(), meeting: vi.fn(), meetingSlots: vi.fn(), move: vi.fn(), cancel: vi.fn(), icsUrl: vi.fn((t: string) => `/api/v1/public/booking/manage/${t}/ics`) }));
 const aiRep = vi.hoisted(() => ({ updateSettings: vi.fn() }));

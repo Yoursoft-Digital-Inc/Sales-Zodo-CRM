@@ -53,12 +53,31 @@ function looksLikeLink(piece: string): boolean {
   return false;
 }
 
+const isIpv4 = (word: string): boolean => {
+  const n = word.split('.');
+  return n.length === 4 && n.every((x) => /^\d{1,3}$/.test(x) && Number(x) <= 255);
+};
+/**
+ * A word before a path is a host when it ends in a name-like label (two or more characters, starting with a letter:
+ * "evil.example", "пример.рф") or is a whole IPv4 address. Numbers with a unit or version letter ("2.5k", "v2.0",
+ * "3.5GB", "1.5hrs") and abbreviations ("U.S.", "e.g.") end in a label that starts with a digit or is one letter: kept.
+ */
 const hostBeforePath = (word: string): boolean => {
   if (!HOST_SHAPE.test(word)) return false;
-  if (!/^[\d.]+$/.test(word)) return true;
-  const n = word.split('.');
-  return n.length === 4 && n.every((x) => x.length > 0 && x.length <= 3 && Number(x) <= 255);
+  if (isIpv4(word)) return true;
+  const last = word.slice(word.lastIndexOf('.') + 1);
+  return last.length >= 2 && /^\p{L}/u.test(last);
 };
+// A bracketed IPv6 host ("[::1]", "[2001:db8::1]:8080"), with its scheme word if any ("http:[::1]", "http:/[::1]") and
+// anything joined to it. Bounded prefix and brackets: linear. Only a real IPv6 shape goes (see isIpv6), so "[10:30:00]" stays.
+const IPV6_HOST = /(?:(?<![\p{L}\p{N}])[a-z][a-z0-9+-]{1,9}:[/\\]*)?\[([0-9a-f:.]{2,45})(?:%[\p{L}\p{N}%._~-]{1,40})?\](?::\d{1,5})?\S*/giu;
+const isIpv6 = (inside: string): boolean => {
+  const colons = inside.split(':').length - 1;
+  if (inside.includes('::')) return colons <= 7;
+  return colons === (inside.includes('.') ? 6 : 7); // the last two groups may be written as an IPv4 address
+};
+// A whole IPv4 address with a port ("1.2.3.4:8080/x") and anything joined to it.
+const IPV4_PORT = /(?<![\p{L}\p{N}.])(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}(?![\p{N}])\S*/gu;
 
 /**
  * Removes web and mail addresses from text a guest typed, wherever they sit: after any punctuation, behind zero-width
@@ -72,7 +91,13 @@ export function stripLinks(value: string): string {
     .replace(/[\u3002\uFF61\uFF0E]/g, '.')
     .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
     // "scheme://" and everything joined to it goes, whatever the host looks like (a name, an IPv4, a bracketed IPv6). Bounded prefix: linear.
-    .replace(/[a-z][a-z0-9+-]{0,9}:[/\\]{2,}\S*/gi, ' ');
+    .replace(/[a-z][a-z0-9+-]{0,9}:[/\\]{2,}\S*/gi, ' ')
+    // Bracketed IPv6 hosts, with or without a scheme ("http:/[::1]/x", "http:[::1]/x", "[::1]/x").
+    .replace(IPV6_HOST, (m, inside: string) => (isIpv6(inside) ? ' ' : m))
+    // "http:/host" (one slash): browsers read it as two for these schemes, whatever the host is ("http:/intranet/x",
+    // "http:/1.2.3.4/x"). Only these: "Budget:/month" is ordinary text.
+    .replace(/(?<![\p{L}\p{N}])(?:h(?:tt|xx)ps?|wss?|ftps?|file):[/\\]\S+/giu, ' ')
+    .replace(IPV4_PORT, (m, ip: string) => (isIpv4(ip) ? ' ' : m));
   const parts = text.split(WORD_PARTS); // word, separator, word, separator, ...
   const drop = new Array<boolean>(parts.length).fill(false);
   for (let i = 0; i < parts.length; i += 2) if (looksLikeLink(parts[i])) drop[i] = true;
