@@ -192,7 +192,16 @@ d('end to end: the AI books a meeting while others book the same time (P4 A6)', 
     const free = (await http('GET', `/${b.token}/slots`)).body.data.slots.map((s: any) => s.startsAt);
     expect(free).toContain(adaMeeting.startsAt.toISOString());
     expect(await prisma.aiRepEvent.count({ where: { tenantId: b.owner.tenantId, type: 'MEETING_CANCELLED' } })).toBe(1);
-    expect(await sweepMeetings(new Date(start - 0.5 * 3600_000), { tenantId: b.owner.tenantId })).toBe(0); // nothing for a cancelled meeting (Bo and others are not yet due)
+    // Nothing for the cancelled meeting. Another guest's meeting may be due now (when Ada won the race, the next free time
+    // right after hers went to the quick guest), so two sweeps at once send each due reminder once, and a third sends nothing.
+    const sentBefore = sentEmails.length;
+    posts.length = 0;
+    const late = new Date(start - 0.5 * 3600_000);
+    await Promise.all([sweepMeetings(late, { tenantId: b.owner.tenantId }), sweepMeetings(late, { tenantId: b.owner.tenantId })]);
+    const lateMessages = [...posts.map(bodyOf), ...sentEmails.slice(sentBefore).map((e) => `${e.toAddresses[0].email} ${e.subject} ${e.bodyText}`)];
+    expect(lateMessages.filter((t) => t.includes(adaMeeting.manageToken))).toEqual([]);
+    expect(new Set(lateMessages).size).toBe(lateMessages.length);
+    expect(await sweepMeetings(late, { tenantId: b.owner.tenantId })).toBe(0);
   });
 
   it('two leads of one owner pick the same offered time at the same moment: one books it, the other is offered new times', async () => {

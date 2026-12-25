@@ -5,6 +5,9 @@ export const readForStop = async () => ({ result: { category: 'other', summary: 
 export const recordRead = async () => null;
 export const blockAfterStop = async () => undefined;
 export const holdUnread = async () => ({ ok: true as const });
-export const nextReadAt = async () => null;
+export const readState = async () => ({ nextTryAt: null, decided: false });
+export const markTold = async () => undefined;
+export const decideUnreadable = async () => undefined;
+export const notRead = () => false;
 export const readChecks = async () => [];
 export const modelUnavailable = () => false;

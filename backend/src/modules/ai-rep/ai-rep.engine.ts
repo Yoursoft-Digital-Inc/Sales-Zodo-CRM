@@ -5,7 +5,7 @@
 
 import { bookingActive, bookingStep, readOffered, stripQuoted } from './booking/booking.engine';
 import { fillEmptyBodies } from './ai-rep.email-text';
-import { blockAfterStop, holdUnread, modelUnavailable, nextReadAt, readChecks, readForStop, recordRead, stopGate, type GateInput } from './ai-rep.stop-gate';
+import { blockAfterStop, holdUnread, markTold, modelUnavailable, notRead, readChecks, readForStop, readState, recordRead, stopGate, type GateInput } from './ai-rep.stop-gate';
 import { gapCandidate } from './ai-rep.gaps';
 import { CallFacts, decideReply } from './ai-rep.reply-brain';
 import { decideStep } from './ai-rep.step-brain';
@@ -470,6 +470,7 @@ async function readAfterEnd(
     const sent = await sentContext(enrollment);
     // Each one is read by itself: a request to stop must not be hidden by a later message.
     const stoppers = new Map<string, FoundReply>();
+    const failed: string[] = [];
     let shown = { reply: replies[replies.length - 1], result: null as ReplyClassification | null };
     for (const reply of replies) {
       const from = reply.fromAddress.trim().toLowerCase();
@@ -481,6 +482,7 @@ async function readAfterEnd(
         // The run is over, so a failed read sets no pause: the next contact of this lead reads it at once.
         await recordRead(tenantId, lead.id, reply, result, new Date(0));
       }
+      if (notRead(result)) failed.push(reply.id);
       if (result.category === 'unsubscribe') {
         stoppers.set(from, reply);
         shown = { reply, result };
@@ -497,6 +499,7 @@ async function readAfterEnd(
     const other = reply.matchedBy === 'THREAD';
     const who = other ? `${reply.fromAddress || 'another address'}, linked by the email thread` : reply.fromAddress;
     const stopped = stoppers.size ? ' Asked to stop: no more email will be sent.' : '';
+    const unreadable = failed.length ? ' The AI could not read it: check whether it asks to stop.' : '';
     await logEvent(enrollment, 'REPLY_RECEIVED', `${leadName(lead)} replied: ${result?.summary || 'A message arrived'} (from ${who}, after the AI had finished).${stopped}`, {
       channel: 'EMAIL',
       emailId: reply.id,
@@ -511,8 +514,9 @@ async function readAfterEnd(
     await notifyOwner(
       enrollment,
       threadIds.length ? `Someone else also wrote about ${leadName(lead)}` : `${leadName(lead)} also wrote`,
-      `An email arrived that the AI does not answer: it has finished with this lead. Please read it.${stopped}`,
+      `An email arrived that the AI does not answer: it has finished with this lead. Please read it.${stopped}${unreadable}`,
     );
+    if (failed.length) await markTold(tenantId, failed);
   } catch (error) {
     // The run has ended and must stay as it is, so this is not recorded as a failure of the enrollment.
     logger.warn('[AI Rep] could not read the emails left after the run ended', { enrollmentId: enrollment.id, error: (error as Error).message });
@@ -540,20 +544,22 @@ async function stopAmongUnread(
   const read = new Map<string, ReplyClassification>();
   let stop = false;
   let retryAt: Date | null = null;
+  const holding: string[] = [];
   for (const reply of others) {
     const before = known.find((row) => row.emailId === reply.id);
     if (before && before.verdict !== 'UNREADABLE') {
       stop = stop || before.verdict === 'STOP';
       continue;
     }
+    const decided = Boolean(before?.decidedAt);
     if (before?.nextTryAt && before.nextTryAt.getTime() > now.getTime()) {
-      retryAt = before.nextTryAt;
+      if (!decided) { retryAt = before.nextTryAt; holding.push(reply.id); }
       continue;
     }
     const done = await readForStop(input, reply);
     read.set(reply.id, done.result);
     if (done.result.category === 'unsubscribe') stop = true;
-    else if (done.retryAt) retryAt = done.retryAt;
+    else if (done.retryAt && !decided) { retryAt = done.retryAt; holding.push(reply.id); }
     if (modelUnavailable(done.result)) break;
   }
   if (!stop && !retryAt) return null;
@@ -565,7 +571,7 @@ async function stopAmongUnread(
     await readAfterEnd(enrollment, lead, settings, async () => unread, read);
     return { outcome: 'reply', detail: 'unsubscribe' };
   }
-  await holdUnread(input, retryAt as Date);
+  await holdUnread(input, retryAt as Date, holding);
   return waitForReading(enrollment, retryAt as Date);
 }
 
@@ -587,8 +593,8 @@ async function handleReplies(
   await fillEmptyBodies(enrollment.tenantId, replies);
   const input = gateInput(enrollment, lead, settings, now);
   // The model was down the last time this email was tried: not before its time, so an outage costs little.
-  const due = await nextReadAt(enrollment.tenantId, newest.id);
-  if (due && due.getTime() > now.getTime()) return waitForReading(enrollment, due);
+  const before = await readState(enrollment.tenantId, newest.id);
+  if (!before.decided && before.nextTryAt && before.nextTryAt.getTime() > now.getTime()) return waitForReading(enrollment, before.nextTryAt);
   const gaps = settings.knowledgeGapsEnabled === true;
   const result: ReplyClassification = await classifyReply(enrollment.tenantId, {
     reply: replyText(deciding),
@@ -596,11 +602,18 @@ async function handleReplies(
     knowledge,
     ...(gaps ? { gaps } : {}),
   });
+  // A person decided to go on without this email: it still cannot be read, so it is passed over.
+  if (before.decided && notRead(result)) {
+    await recordRead(enrollment.tenantId, lead.id, newest, result, now);
+    await assertLease(enrollment);
+    await save(enrollment, { lastInboundAt });
+    return { outcome: 'reply', detail: 'passed_unread' };
+  }
   // An outage holds the email and tries again; it does not hand every lead to a person.
   if (modelUnavailable(result)) {
     const retryAt = (await recordRead(enrollment.tenantId, lead.id, newest, result, now)) ?? new Date(now.getTime() + 5 * 60_000);
     await assertLease(enrollment);
-    await holdUnread(input, retryAt);
+    await holdUnread(input, retryAt, [newest.id]);
     return waitForReading(enrollment, retryAt);
   }
   if (result.category === 'unsubscribe') await blockAfterStop(enrollment.tenantId, lead.email, newest.matchedBy === 'THREAD' ? newest.fromAddress : '');
@@ -792,6 +805,8 @@ async function handleReplies(
     default: {
       const reason = result.category === 'wrong_person' ? `says they are the wrong person: ${summary}` : `replied: ${summary}`;
       await handOver(enrollment, lead, reason, { lastInboundAt, gapQuestion: result.category === 'wrong_person' ? null : missing });
+      // The hand-over tells the owner about an email the AI could not read.
+      if (notRead(result)) await markTold(enrollment.tenantId, [newest.id]);
       return { outcome: 'reply', detail: result.category };
     }
   }

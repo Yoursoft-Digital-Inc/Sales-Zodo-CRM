@@ -334,6 +334,72 @@ d('AI Rep P4: a request to stop is noticed before the next contact', () => {
     expect(await w.blocked()).toEqual([]);
   });
 
+  const pauseAndResume = async (w: World) => {
+    await aiRepService.pause(w.o.tenantId, w.row.id, w.actor);
+    await aiRepService.resume(w.o.tenantId, w.row.id, w.actor);
+    await prisma.aiRepEnrollment.update({ where: { id: w.row.id }, data: { nextActionAt: DUE } });
+  };
+  const check = (w: World) => prisma.aiRepMailCheck.findFirst({ where: { tenantId: w.o.tenantId } });
+
+  it('an email that can never be read holds until a person, having been told, resumes; who decided is recorded', async () => {
+    const w = await world();
+    await w.receive('one');
+    modelDown = true;
+    expect((await w.run()).outcome).toBe('retry_later');
+    expect((await check(w)).toldAt).not.toBeNull();
+    await pauseAndResume(w);
+    expect(await check(w)).toMatchObject({ decidedByUserId: w.o.userId, verdict: 'UNREADABLE' });
+    const events = await prisma.aiRepEvent.findMany({ where: { tenantId: w.o.tenantId, type: 'SKIPPED' } });
+    expect(events.map((e: any) => e.metadata.decidedByUserId).filter(Boolean)).toEqual([w.o.userId]);
+    expect((await w.run(after(1))).detail).toBe('passed_unread');
+    await w.run(after(2));
+    expect(outbox).toEqual([w.lead.email]);
+  });
+
+  it("the decision is for that email only, and a stop read in it later still counts", async () => {
+    const w = await world();
+    await w.receive('STOPNOW');
+    modelDown = true;
+    await w.run();
+    await pauseAndResume(w);
+    await w.run(after(1));
+    modelDown = false;
+    await prisma.aiRepEnrollment.update({ where: { id: w.row.id }, data: { nextActionAt: after(400) } });
+    await w.run(after(401));
+    await stoppedWithNothingSent(w);
+  });
+
+  it('resuming before the owner was told decides nothing; an email read as a stop is never decided away', async () => {
+    const w = await world();
+    const mail = await w.receive('one');
+    await prisma.aiRepMailCheck.create({ data: { tenantId: w.o.tenantId, leadId: w.lead.id, emailId: mail.id, verdict: 'UNREADABLE' } });
+    await pauseAndResume(w);
+    expect((await check(w)).decidedAt).toBeNull();
+    await prisma.aiRepMailCheck.updateMany({ where: { tenantId: w.o.tenantId }, data: { verdict: 'STOP', toldAt: NOW } });
+    await prisma.emailSuppression.create({ data: { tenantId: w.o.tenantId, email: w.lead.email, reason: 'UNSUBSCRIBED' } });
+    await pauseAndResume(w);
+    expect((await check(w)).decidedAt).toBeNull();
+    await w.run(after(1));
+    expect(outbox).toEqual([]);
+  });
+
+  it('the records go with the email, the lead and the business', async () => {
+    const w = await world();
+    const rows = () => prisma.aiRepMailCheck.count({ where: { tenantId: w.o.tenantId } });
+    const add = (emailId: string, leadId: string | null) => prisma.aiRepMailCheck.create({ data: { tenantId: w.o.tenantId, leadId, emailId, verdict: 'CLEAR' } });
+    const second = await w.addLead();
+    const a = await w.receive('a');
+    const b = await w.receive('b', second.lead.email);
+    await add(a.id, w.lead.id);
+    await add(b.id, second.lead.id);
+    await prisma.email.delete({ where: { id: a.id } });
+    expect(await rows()).toBe(1);
+    await prisma.lead.delete({ where: { id: second.lead.id } });
+    expect(await rows()).toBe(0);
+    const keys = await prisma.$queryRaw`SELECT conrelid::regclass::text AS "table", confdeltype FROM pg_constraint WHERE contype = 'f' AND conrelid IN ('"AiRepMailCheck"'::regclass, '"AiRepKnowledgeGap"'::regclass)`;
+    expect((keys as any[]).map((k) => k.confdeltype)).toEqual(['c', 'c', 'c', 'c']);
+  });
+
   it('do not contact stops a lead as before, without the model', async () => {
     const w = await world();
     await prisma.lead.update({ where: { id: w.lead.id }, data: { doNotContact: true } });

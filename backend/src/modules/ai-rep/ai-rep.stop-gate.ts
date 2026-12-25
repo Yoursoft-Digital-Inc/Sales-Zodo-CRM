@@ -63,15 +63,37 @@ export interface MailToRead {
 const literal = (value: string) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-export { modelUnavailable };
+export { modelUnavailable, notRead };
 
 /** The verdicts already kept for these emails. */
 export const readChecks = (tenantId: string, emailIds: string[]) => prisma.aiRepMailCheck.findMany({ where: { tenantId, emailId: { in: emailIds } } });
 
-/** When an email that could not be read is tried again. */
-export async function nextReadAt(tenantId: string, emailId: string): Promise<Date | null> {
-  const row = await prisma.aiRepMailCheck.findFirst({ where: { tenantId, emailId, verdict: 'UNREADABLE' }, select: { nextTryAt: true } });
-  return row?.nextTryAt ?? null;
+/** For an email that could not be read: when it is tried again, and whether a person decided it no longer holds contact. */
+export async function readState(tenantId: string, emailId: string): Promise<{ nextTryAt: Date | null; decided: boolean }> {
+  const row = await prisma.aiRepMailCheck.findFirst({ where: { tenantId, emailId, verdict: 'UNREADABLE' }, select: { nextTryAt: true, decidedAt: true } });
+  return { nextTryAt: row?.nextTryAt ?? null, decided: Boolean(row?.decidedAt) };
+}
+
+/** The owner was told that these emails could not be read. */
+export async function markTold(tenantId: string, emailIds: string[]): Promise<void> {
+  await prisma.aiRepMailCheck.updateMany({ where: { tenantId, emailId: { in: emailIds }, verdict: 'UNREADABLE', toldAt: null }, data: { toldAt: new Date() } });
+}
+
+/**
+ * A person resumed the run or added the lead again. For each email the owner was told could not be read, that is their
+ * decision to go on without it. It is still read when the model can, and a stop read in it always counts.
+ */
+export async function decideUnreadable(enrollment: Enrollment, userId: string): Promise<void> {
+  const { tenantId, leadId } = enrollment;
+  const where = { tenantId, leadId, verdict: 'UNREADABLE', toldAt: { not: null }, decidedAt: null };
+  const rows = await prisma.aiRepMailCheck.findMany({ where, select: { emailId: true } });
+  if (!rows.length) return;
+  const emailIds = rows.map((r) => r.emailId);
+  await prisma.aiRepMailCheck.updateMany({ where: { ...where, emailId: { in: emailIds } }, data: { decidedByUserId: userId, decidedAt: new Date() } });
+  await logEvent(enrollment, 'SKIPPED', `A person decided the AI goes on although ${rows.length === 1 ? 'an email' : `${rows.length} emails`} from this lead could not be read`, {
+    channel: 'EMAIL',
+    metadata: { decidedByUserId: userId, unreadEmailIds: emailIds, stopCheck: true },
+  });
 }
 
 /** Keeps the verdict of an email the classifier was asked about, wherever it was asked. A stop must be blocked first. */
@@ -82,12 +104,18 @@ export async function recordRead(tenantId: string, leadId: string, email: { id: 
   if (verdict === 'UNREADABLE' && before && before.verdict !== 'UNREADABLE') return null;
   const attempts = (before?.attempts ?? 0) + 1;
   const nextTryAt = verdict === 'UNREADABLE' ? new Date(now.getTime() + RETRY_MINUTES[Math.min(attempts, RETRY_MINUTES.length) - 1] * MINUTE) : null;
-  const data = { leadId, fromAddress: (email.fromAddress || '').slice(0, 320), verdict, attempts, nextTryAt };
-  await prisma.aiRepMailCheck.upsert({
-    where: { tenantId_emailId: { tenantId, emailId: email.id } },
-    create: { tenantId, emailId: email.id, ...data },
-    update: data,
-  });
+  // A meeting guest who is not a lead has no lead to keep it under.
+  const data = { leadId: leadId.startsWith('meeting:') ? null : leadId, fromAddress: (email.fromAddress || '').slice(0, 320), verdict, attempts, nextTryAt };
+  try {
+    await prisma.aiRepMailCheck.upsert({
+      where: { tenantId_emailId: { tenantId, emailId: email.id } },
+      create: { tenantId, emailId: email.id, ...data },
+      update: data,
+    });
+  } catch (error) {
+    // The email or the lead has just been deleted: there is nothing to keep.
+    if ((error as { code?: string }).code !== 'P2003') throw error;
+  }
   return nextTryAt;
 }
 
@@ -164,7 +192,8 @@ async function tellOwnerHeld(input: GateInput): Promise<void> {
       title: HELD_TITLE,
       message:
         'The AI could not read an email to see whether it asks to stop, so it sends nothing to that lead and tries again by itself. ' +
-        'The lead\'s timeline shows it. If it stays, read the email yourself, then delete it or mark the lead do not contact.',
+        'The lead\'s timeline shows it. If it stays, read the email yourself. Then pause and resume the lead, or add it again, ' +
+        'and the AI goes on without that email. If it asks to stop, mark the lead do not contact.',
       type: 'WARNING',
       actionUrl: `/leads/${enrollment.leadId}`,
       actionLabel: 'Open lead',
@@ -174,11 +203,12 @@ async function tellOwnerHeld(input: GateInput): Promise<void> {
 }
 
 /** Records on the lead that a contact is held because an email could not be read, and tells the owner. */
-export async function holdUnread(input: GateInput, retryAt: Date): Promise<StopGate> {
+export async function holdUnread(input: GateInput, retryAt: Date, emailIds: string[] = []): Promise<StopGate> {
   const reason = 'Contact is held: an email from this lead could not be checked for a request to stop yet';
   try {
     await note(input, reason);
     await tellOwnerHeld(input);
+    if (input.enrollment) await markTold(input.tenantId, emailIds);
   } catch (error) {
     logger.warn('[AI Rep] could not record a held contact', { leadId: input.lead.id, error: (error as Error).message });
   }
@@ -216,14 +246,20 @@ async function judge(input: GateInput): Promise<StopGate> {
   }
 
   const waiting: Date[] = [];
+  const holding: string[] = [];
   let reads = 0;
   let left = 0;
   let down = false;
   for (const email of unread) {
     const due = checked.get(email.id)?.nextTryAt;
-    if (due && due.getTime() > now.getTime()) { waiting.push(due); continue; }
+    // A person decided this one no longer holds contact. It is still read when its time comes, for a stop.
+    const decided = Boolean(checked.get(email.id)?.decidedAt);
+    if (due && due.getTime() > now.getTime()) {
+      if (!decided) { waiting.push(due); holding.push(email.id); }
+      continue;
+    }
     // While the model is down one try per pass is enough.
-    if (down || reads >= STOP_READS_PER_PASS) { left++; continue; }
+    if (down || reads >= STOP_READS_PER_PASS) { if (!decided) left++; continue; }
     reads++;
     const { result, retryAt } = await readForStop(input, email);
     if (result.category === 'unsubscribe') {
@@ -237,11 +273,11 @@ async function judge(input: GateInput): Promise<StopGate> {
       return stopped;
     }
     if (notRead(result)) {
-      if (retryAt) waiting.push(retryAt);
+      if (retryAt && !decided) { waiting.push(retryAt); holding.push(email.id); }
       down = modelUnavailable(result);
     }
   }
-  if (waiting.length) return holdUnread(input, new Date(Math.min(...waiting.map((d) => d.getTime()))));
+  if (waiting.length) return holdUnread(input, new Date(Math.min(...waiting.map((d) => d.getTime()))), holding);
   if (left) return { ok: false, retryAt: new Date(now.getTime() + MINUTE), reason: 'Contact waits: earlier emails from this lead are still being checked' };
   return { ok: true };
 }

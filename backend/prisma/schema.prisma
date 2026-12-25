@@ -824,6 +824,8 @@ model Tenant {
   cashFlowProjections               CashFlowProjection[]
   transferMatches                   TransferMatch[]
 
+  aiRepMailChecks AiRepMailCheck[]
+  aiRepKnowledgeGaps AiRepKnowledgeGap[]
   @@index([status])
   @@index([slug])
 }
@@ -1496,6 +1498,7 @@ model Lead {
   proposals         Proposal[]
   formSubmissions   FormBuilderSubmission[]
 
+  aiRepMailChecks AiRepMailCheck[]
   @@unique([tenantId, leadNumber])
   @@unique([id, tenantId])
   @@index([tenantId])
@@ -5086,6 +5089,7 @@ model Email {
   labels      EmailLabelAssignment[]
   attachments EmailAttachment[]
 
+  aiRepMailChecks AiRepMailCheck[]
   @@unique([tenantId, mailAccountId, messageId])
   @@index([tenantId])
   @@index([tenantId, mailboxOwnerUserId])
@@ -7519,6 +7523,8 @@ model AiRepKnowledgeGap {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@unique([tenantId, key], map: "ai_rep_knowledge_gap_tenant_key")
   @@index([tenantId, status, lastAskedAt], map: "ai_rep_knowledge_gap_status_idx")
 }
@@ -7546,15 +7552,24 @@ model AiRepMailCheck {
   id          String    @id @default(uuid())
   tenantId    String
   emailId     String
-  leadId      String
+  leadId      String? // null for a meeting guest who is not a lead
   fromAddress String    @default("")
   verdict     String // STOP | CLEAR | UNREADABLE (read again after nextTryAt)
   attempts    Int       @default(0)
   nextTryAt   DateTime?
+  toldAt      DateTime? // the owner was told this email could not be read
+  decidedByUserId String? // who then resumed the run or added the lead again: it no longer holds contact
+  decidedAt   DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  email  Email  @relation(fields: [emailId], references: [id], onDelete: Cascade)
+  lead   Lead?  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
   @@unique([tenantId, emailId], map: "ai_rep_mail_check_email_key")
+  @@index([emailId], map: "ai_rep_mail_check_email_fk_idx")
+  @@index([leadId], map: "ai_rep_mail_check_lead_idx")
 }
 
 /// How a tenant reaches the AI agent platform (phone calls). The key and the

@@ -22,7 +22,7 @@ import { AiRepStatus, CLOSED_LEAD_STATUSES } from './ai-rep.types';
 import { sendAsOwner } from './ai-rep.writer';
 import { isReengagedRun, reengageBlockedNow } from './ai-rep.reengage';
 import { stopEnrollment } from './ai-rep.actions';
-import { stopGate } from './ai-rep.stop-gate';
+import { decideUnreadable, stopGate } from './ai-rep.stop-gate';
 import { rearmMessageWakeups } from './ai-rep.wakeups';
 
 const DAY = 24 * 60 * 60_000;
@@ -250,6 +250,8 @@ async function enroll(tenantId: string, leadIds: string[], options: EnrollOption
     await logEvent(enrollment, 'ENROLLED', summary, {
       metadata: { reenrolled: Boolean(current), enrolledByUserId: options.userId, ...(reengage ? { reengaged: true } : {}) },
     });
+    // A person adding the lead again (not the AI's own re-engagement) decides about emails it could not read.
+    if (current && options.userId && !options.system) await decideUnreadable(enrollment, options.userId);
     results.push({ leadId, enrolled: true, enrollmentId: enrollment.id });
   }
   return results;
@@ -413,6 +415,7 @@ async function resume(tenantId: string, id: string, actor: ServiceActor) {
   await logEvent(enrollment, 'RESUMED', `AI Sales Rep resumed for this lead${newOwner ? ' and now works for its new owner' : ''}`, {
     metadata: { byUserId: actor.userId, ...(newOwner ? { ownerChanged: true } : {}) },
   });
+  if (actor.userId) await decideUnreadable(enrollment, actor.userId);
   await rearmMessageWakeups(tenantId, enrollment.id); // an unanswered WhatsApp or SMS question is answered now
   return enrollment;
 }
