@@ -244,14 +244,24 @@ async function note(input: GateInput, summary: string): Promise<void> {
   if (!seen) await prisma.leadActivity.create({ data: { leadId: lead.id, type: 'NOTE', title: summary, metadata: { source: 'ai-rep' } } });
 }
 
-/** One notice a day to the owner, however many leads are held (a model outage holds them all). */
-async function tellOwnerHeld(input: GateInput): Promise<void> {
+/**
+ * At most one of these notices for an owner a day, and one for a lead about the same emails, so every held lead is named in
+ * its turn. Returns the emails a notice naming this lead covers: only those count as told.
+ */
+async function tellOwnerHeld(input: GateInput, emailIds: string[]): Promise<string[]> {
   const { tenantId, enrollment } = input;
-  if (!enrollment) return;
+  if (!enrollment) return [];
   const userId = enrollment.ownerUserId;
-  await withTenantLock(tenantId, 'stop-notice', async () => {
-    const seen = await prisma.notification.findFirst({ where: { tenantId, userId, title: HELD_TITLE, createdAt: { gte: new Date(Date.now() - DAY) } }, select: { id: true } });
-    if (seen) return;
+  const actionUrl = `/leads/${enrollment.leadId}`;
+  return withTenantLock(tenantId, 'stop-notice', async () => {
+    // A notice already naming this lead covers the emails that were there when it was made.
+    const named = await prisma.notification.findFirst({ where: { tenantId, userId, title: HELD_TITLE, actionUrl }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+    const covered = named && emailIds.length
+      ? (await prisma.aiRepMailCheck.findMany({ where: { tenantId, emailId: { in: emailIds }, createdAt: { lte: named.createdAt } }, select: { emailId: true } })).map((r) => r.emailId)
+      : [];
+    if (named && covered.length === emailIds.length) return covered;
+    const today = await prisma.notification.findFirst({ where: { tenantId, userId, title: HELD_TITLE, createdAt: { gte: new Date(Date.now() - DAY) } }, select: { id: true } });
+    if (today) return covered;
     await notificationsService.create({
       userId,
       tenantId,
@@ -261,10 +271,11 @@ async function tellOwnerHeld(input: GateInput): Promise<void> {
         'The lead\'s timeline shows it. If it stays, read the email yourself (also in the trash). Then pause and resume the lead, or add it again, ' +
         'and the AI goes on without that email. If it asks to stop, mark the lead do not contact.',
       type: 'WARNING',
-      actionUrl: `/leads/${enrollment.leadId}`,
+      actionUrl,
       actionLabel: 'Open lead',
       metadata: { source: 'ai-rep', enrollmentId: enrollment.id },
     });
+    return emailIds;
   });
 }
 
@@ -273,8 +284,8 @@ export async function holdUnread(input: GateInput, retryAt: Date, emailIds: stri
   const reason = 'Contact is held: an email from this lead could not be checked for a request to stop yet';
   try {
     await note(input, reason);
-    await tellOwnerHeld(input);
-    if (input.enrollment) await markTold(input.tenantId, emailIds);
+    const told = await tellOwnerHeld(input, emailIds);
+    if (told.length) await markTold(input.tenantId, told);
   } catch (error) {
     logger.warn('[AI Rep] could not record a held contact', { leadId: input.lead.id, error: (error as Error).message });
   }
@@ -365,14 +376,13 @@ async function judge(input: GateInput): Promise<StopGate> {
   let down = false;
   for (const email of unread) {
     const due = checked.get(email.id)?.nextTryAt;
-    // A person decided this one no longer holds contact. It is still read when its time comes, for a stop.
+    // A person decided this one may no longer hold contact. It is still tried once more right before every contact, for a
+    // stop, and the decision counts only if that fails.
     const decided = Boolean(checked.get(email.id)?.decidedAt);
-    if (due && due.getTime() > now.getTime()) {
-      if (!decided) { waiting.push(due); holding.push(email.id); }
-      continue;
-    }
+    if (!decided && due && due.getTime() > now.getTime()) { waiting.push(due); holding.push(email.id); continue; }
     // While the model is down one try per pass is enough.
-    if (down || reads >= STOP_READS_PER_PASS || !takeRead(tenantId, now)) { if (!decided) left++; continue; }
+    if (down) { if (!decided) left++; continue; }
+    if (reads >= STOP_READS_PER_PASS || !takeRead(tenantId, now)) { left++; continue; }
     reads++;
     const { result, retryAt } = await readForStop(input, email);
     if (result.category === 'unsubscribe') {

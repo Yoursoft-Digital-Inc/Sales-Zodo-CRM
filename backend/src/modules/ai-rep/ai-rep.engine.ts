@@ -556,12 +556,15 @@ async function stopAmongUnread(
       continue;
     }
     const decided = Boolean(before?.decidedAt);
-    if (before?.verdict === 'TOO_LONG') {
-      if (!decided) { retryAt = before.nextTryAt ?? now; holding.push(reply.id); }
+    // A decided one is tried once more before the answer goes out, whatever its retry time.
+    if (!decided && before?.verdict === 'TOO_LONG') {
+      retryAt = before.nextTryAt ?? now;
+      holding.push(reply.id);
       continue;
     }
-    if (before?.nextTryAt && before.nextTryAt.getTime() > now.getTime()) {
-      if (!decided) { retryAt = before.nextTryAt; holding.push(reply.id); }
+    if (!decided && before?.nextTryAt && before.nextTryAt.getTime() > now.getTime()) {
+      retryAt = before.nextTryAt;
+      holding.push(reply.id);
       continue;
     }
     if (!takeRead(tenantId, now)) { later = true; continue; }

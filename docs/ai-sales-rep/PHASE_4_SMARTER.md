@@ -333,6 +333,10 @@ Code `ai-rep.stop-gate.ts`, tests `ai-rep-p4-stops.db.test.ts`, table `AiRepMail
   resumes the run or adds the lead again. A message the model provider refuses (400, 413, 422) goes to a person; only an
   outage is retried. An owner hears once per lead when a reply has waited over an hour in an outage.
 - At most 30 earlier emails of a business are read in one worker minute; the other leads wait their turn.
+- An email a person decided about is still read once more right before every contact; the decision counts when that fails.
+- Only a notice naming a lead counts as telling the owner about it (at most one a day per owner, one per lead for the same
+  emails). Three different emails refused in a row with a 400 are treated as a wrong setting, so as an outage.
+- A quoted line that could be a request to stop is taken out only together with a neighbouring line of ours.
 - Each email is read by the model once. The verdict (stop, clear, unreadable) is kept, and the reply handling writes the same
   record, so it is not read again. A reply already classified before this release is taken as read.
 - A stop puts the address (and the other sender) on the do-not-email list; the run stops as `OPTED_OUT`. If a person takes the

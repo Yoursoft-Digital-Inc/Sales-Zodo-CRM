@@ -25,6 +25,7 @@ jest.mock('../../src/modules/ai-agent/agent-llm', () => ({
           if (name === 'ai_rep_reply') {
             const reply = user.split('<reply>')[1].split('</reply>')[0].split('--- Earlier')[0];
             reads.push(reply);
+            if (reply.includes('REFUSED')) throw Object.assign(new Error('refused'), { status: 400 });
             if (slow) await slow;
             if (modelDown) throw new Error('model down');
             const category = reply.includes('STOPNOW') ? 'unsubscribe' : reply.includes('AWAY') ? 'out_of_office' : 'question';
@@ -456,6 +457,19 @@ d('AI Rep P4: a request to stop is noticed before the next contact', () => {
     for (let i = 0; i < 4; i++) await w.run(after(i * 200));
     const waiting = await prisma.notification.findMany({ where: { tenantId: w.o.tenantId, title: 'A reply has been waiting over an hour' } });
     expect(waiting).toHaveLength(1);
+  });
+
+  it('three different emails refused in a row are a wrong setting: the third is held and retried, not handed over', async () => {
+    const w = await world();
+    const more = [await w.addLead(), await w.addLead()];
+    const statuses: string[] = [];
+    for (const [i, who] of [w, ...more].entries()) {
+      await w.receive(`REFUSED number ${i}`, who.lead.email);
+      await processEnrollment(who.row.id, DUE);
+      statuses.push((await prisma.aiRepEnrollment.findUnique({ where: { id: who.row.id } })).status);
+    }
+    expect(statuses).toEqual(['WAITING_HUMAN', 'WAITING_HUMAN', 'ACTIVE']);
+    expect(outbox).toEqual([]);
   });
 
   it('do not contact stops a lead as before, without the model', async () => {
