@@ -125,7 +125,7 @@ export function LeadAiCard({ leadId, leadName, hasEmail, timezone, doNotContact,
         <>
           {enrollment ? (
             <dl className="lp-kv">
-              <div><dt>Status</dt><dd><Chip tone={statusTone(enrollment.status)}>{statusLabel(enrollment.status)}</Chip></dd></div>
+              <div><dt>Status</dt><dd><Chip tone={statusTone(enrollment.status)}>{statusLabel(enrollment.status)}</Chip>{enrollment.reengaged ? <> <Chip tone="accent">Re-engaged</Chip></> : null}</dd></div>
               <div><dt>Step</dt><dd>{stepLabel(enrollment.step, enrollment.emailSteps)}</dd></div>
               {enrollment.product ? <div><dt>Product</dt><dd>{enrollment.product}</dd></div> : null}
               {enrollment.status === "ACTIVE" && enrollment.nextActionAt ? <div><dt>Next action</dt><dd>{nextActionName(enrollment.nextActionType)} · {whenText(enrollment.nextActionAt)}</dd></div> : null}

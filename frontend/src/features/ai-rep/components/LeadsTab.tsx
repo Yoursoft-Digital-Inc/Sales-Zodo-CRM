@@ -117,7 +117,7 @@ export function LeadsTab() {
                         {row.lead ? <Link to={`/leads/${encodeURIComponent(row.lead.id)}`} className="wtp-strong">{row.lead.name}</Link> : <span className="wtp-muted">Lead removed</span>}
                       </td>
                       <td>{row.lead?.companyName || ""}</td>
-                      <td><Chip tone={statusTone(row.status)} dot>{statusLabel(row.status)}</Chip></td>
+                      <td><Chip tone={statusTone(row.status)} dot>{statusLabel(row.status)}</Chip>{row.reengaged ? <> <Chip tone="accent">Re-engaged</Chip></> : null}</td>
                       <td>{stepLabel(row.step, row.emailSteps)}</td>
                       <td>{nextActionText(row)}</td>
                       <td>{outcomeLabel(row.outcome)}</td>

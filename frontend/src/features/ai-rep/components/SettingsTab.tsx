@@ -59,7 +59,11 @@ export function SettingsTab() {
   const parsedGaps = parseGaps(gaps);
   const gapsOk = gapsValid(parsedGaps, draft.emailSteps);
   const windowOk = draft.quietStart < draft.quietEnd;
-  const canSave = !readOnly && gapsOk && windowOk && draft.sendDays.length > 0 && !save.isPending;
+  // Re-engagement (D5): the number of days is saved with the other numbers.
+  const days = draft.reengageAfterDays ?? 60;
+  const daysOk = !draft.reengageEnabled || (Number.isInteger(days) && days >= 30 && days <= 365);
+  const planStartsElsewhere = Boolean(draft.plan?.length && draft.plan[0].channel !== "EMAIL");
+  const canSave = !readOnly && gapsOk && windowOk && daysOk && draft.sendDays.length > 0 && !save.isPending;
 
   const onSteps = (n: number) => {
     const steps = Math.min(6, Math.max(1, n || 1));
@@ -69,12 +73,14 @@ export function SettingsTab() {
     setGaps(next.join(", "));
   };
 
-  // Match replies by thread (D3) has its own switch, saved at once, so a plain save never carries it.
-  const toggleThreadMatch = (on: boolean) => {
+  // These have their own switches, saved at once, so a plain save never carries them.
+  const toggleAtOnce = (key: "threadMatchEnabled" | "reengageEnabled" | "knowledgeGapsEnabled", on: boolean) => {
     if (readOnly) return;
-    set("threadMatchEnabled", on);
-    save.mutate({ threadMatchEnabled: on }, { onError: () => setDraft((d) => (d ? { ...d, threadMatchEnabled: settings?.threadMatchEnabled === true } : d)) });
+    set(key, on);
+    save.mutate({ [key]: on }, { onError: () => setDraft((d) => (d ? { ...d, [key]: settings?.[key] === true } : d)) });
   };
+  const toggleThreadMatch = (on: boolean) => toggleAtOnce("threadMatchEnabled", on);
+
 
   const toggleEnabled = (on: boolean) => {
     if (readOnly) return;
@@ -94,6 +100,7 @@ export function SettingsTab() {
       maxPerLeadPerDay: draft.maxPerLeadPerDay,
       maxPerTenantPerDay: draft.maxPerTenantPerDay,
       allowPersonalEmails: draft.allowPersonalEmails,
+      ...(draft.reengageEnabled && draft.reengageAfterDays !== settings?.reengageAfterDays ? { reengageAfterDays: draft.reengageAfterDays } : {}),
     });
   };
 
@@ -205,6 +212,39 @@ export function SettingsTab() {
               </small>
             </div>
             <Toggle on={draft.threadMatchEnabled === true} onChange={toggleThreadMatch} disabled={readOnly || save.isPending} label="Match replies by thread" />
+          </div>
+          <div className="ai-rep-switch">
+            <div>
+              <strong>Write again to quiet leads</strong>
+              <small>
+                {draft.reengageEnabled
+                  ? `On. A lead who never responded gets one more try with a new opening, ${days} days after the last contact. Once per lead, at most 20 a day.`
+                  : "Off. A lead who never responded stays finished until you add them again."}
+                {" "}A lead whose emails said you would not write again is never written to by itself. That includes leads who finished before this was switched on.
+              </small>
+            </div>
+            <Toggle on={draft.reengageEnabled === true} onChange={(on: boolean) => toggleAtOnce("reengageEnabled", on)} disabled={readOnly || save.isPending} label="Write again to quiet leads" />
+          </div>
+          {draft.reengageEnabled && planStartsElsewhere ? (
+            <TplAlert tone="amber">Your plan starts with a call or a message, so no lead is started again by itself: the new opening is written for an email. Start the plan with an email to use this.</TplAlert>
+          ) : null}
+          {draft.reengageEnabled ? (
+            <div className="ai-rep-grid">
+              <Field label="Days to wait before writing again" hint={daysOk ? "30 to 365, counted from the last email, message or call" : "Enter a whole number from 30 to 365"}>
+                <input type="number" min={30} max={365} value={days || ""} aria-invalid={!daysOk} onChange={(e) => set("reengageAfterDays", Number(e.target.value))} />
+              </Field>
+            </div>
+          ) : null}
+          <div className="ai-rep-switch">
+            <div>
+              <strong>Collect unanswered questions</strong>
+              <small>
+                {draft.knowledgeGapsEnabled
+                  ? "On. When the AI cannot answer an email, SMS or WhatsApp question from your business knowledge and passes the lead to you, the question is listed on the Knowledge tab. Calls are not covered."
+                  : "Off. Questions the AI cannot answer are passed to you and not listed."}
+              </small>
+            </div>
+            <Toggle on={draft.knowledgeGapsEnabled === true} onChange={(on: boolean) => toggleAtOnce("knowledgeGapsEnabled", on)} disabled={readOnly || save.isPending} label="Collect unanswered questions" />
           </div>
         </fieldset>
         {!readOnly ? (
