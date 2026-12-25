@@ -34,32 +34,53 @@ const WORD_NAMES = new Set(
     .split(' '),
 );
 
+/** Hyphen, the Unicode dashes and the minus sign. */
+const DASHES = '\\-\\u2010-\\u2015\\u2212';
 /** Dates and year ranges have as many digits as a phone number but are part of the question. */
-const DATES = /(?<![\d+][-.]?)(?:(?:19|20)\d\d([-.])\d{1,2}\1\d{1,2}|\d{1,2}([-.])\d{1,2}\2(?:19|20)\d\d|(?:19|20)\d\d\s?-\s?(?:19|20)\d\d)(?![-.]?\d)/g;
+const DATES = new RegExp(
+  `(?<![\\d+][${DASHES}./]?)(?:(?:19|20)\\d\\d([${DASHES}./])\\d{1,2}\\1\\d{1,2}|\\d{1,2}([${DASHES}./])\\d{1,2}\\2(?:19|20)\\d\\d|(?:19|20)\\d\\d\\s?[${DASHES}]\\s?(?:19|20)\\d\\d)(?![${DASHES}./]?\\d)`,
+  'g',
+);
+/** Seven digits or more, however they are separated. */
+const NUMBERS = new RegExp(`\\+?\\d(?:[\\s().${DASHES}/_]*\\d){6,}`, 'g');
+/** A count as people write one: digits alone, or in groups of three. */
+const COUNT = /^(?:\d+|\d{1,3}(?: \d{3})+|\d{1,3}(?:\.\d{3})+)$/;
+const UNIT =
+  /^\s*(?:records?|rows?|contacts?|users?|leads?|emails?|messages?|sms|calls?|minutes?|customers?|clients?|employees?|people|products?|items?|orders?|invoices?|transactions?|documents?|files?|pages?|visitors?|requests?|units?|dollars?|rupees?|euros?|pounds?|usd|cad|inr|eur|gbp|[gmkt]b)(?![\p{L}\p{N}])/iu;
+const MONEY_BEFORE = /(?:[$\u20ac\u00a3\u20b9]|(?<![\p{L}])(?:rs\.?|usd|cad|inr))\s*$/iu;
 
-/** Takes out what looks like a phone number; dates and round quantities ("1000000 records") stay. */
+/** Takes out whatever could be a phone number. Only a date, or a count with its unit or currency, stays. */
 function dropPhones(text: string): string {
   const dates: string[] = [];
-  return text
-    .replace(DATES, (date) => `\ue000${String.fromCharCode(0xe100 + dates.push(date) - 1)}`)
-    .replace(/\+?\d(?:[\s().-]*\d){6,}/g, (found) => (/^(?:[1-9]\d{0,5}000|[1-9]\d{0,2}(?: \d{3})* 000)$/.test(found) && found.replace(/\D/g, '').length <= 9 ? found : ' '))
+  const held = text.replace(DATES, (date) => `\ue000${String.fromCharCode(0xe100 + dates.push(date) - 1)}`);
+  return held
+    .replace(NUMBERS, (found: string, at: number) =>
+      COUNT.test(found) && (UNIT.test(held.slice(at + found.length)) || MONEY_BEFORE.test(held.slice(0, at))) ? found : ' ',
+    )
     .replace(/\ue000(.)/g, (_mark, index: string) => dates[index.charCodeAt(0) - 0xe100] ?? '');
 }
+
+/** A name as a pattern: any apostrophe matches any apostrophe, any dash any dash. */
+const APOSTROPHES = /['\u2018\u2019\u02bc\u00b4`\uff07]/g;
+const namePattern = (name: string) =>
+  escape(name)
+    .replace(APOSTROPHES, "['\\u2018\\u2019\\u02bc\\u00b4`\\uff07]")
+    .replace(/[-\u2010-\u2015\u2212]/g, '[\\-\\u2010-\\u2015\\u2212]');
 
 /** The lead's own name and company, out of the question. */
 function dropNames(text: string, lead: { firstName?: string | null; lastName?: string | null; companyName?: string | null }): string {
   const [first, last, company] = [lead.firstName, lead.lastName, lead.companyName].map((n) => (n || '').trim());
   const word = (pattern: string, flags = 'giu') => new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])(['\u2019]s)?`, flags);
   let out = text;
-  if (first && last) out = out.replace(word(`${escape(first)}\\s+${escape(last)}|${escape(last)},\\s*${escape(first)}`), ' ');
+  if (first && last) out = out.replace(word(`${namePattern(first)}\\s+${namePattern(last)}|${namePattern(last)},\\s*${namePattern(first)}`), ' ');
   for (const name of [company, first, last]) {
     if (name.length < 2) continue;
     if (!WORD_NAMES.has(name.toLowerCase())) {
-      out = out.replace(word(escape(name)), ' ');
+      out = out.replace(word(namePattern(name)), ' ');
       continue;
     }
     // "Mr Price", "I am Will", "this is May": a name. "What is the price?", "Will it work?": not.
-    const written = escape(name[0].toUpperCase() + name.slice(1).toLowerCase());
+    const written = namePattern(name[0].toUpperCase() + name.slice(1).toLowerCase());
     out = out.replace(new RegExp(`(\\b(?:[Mm]rs?|[Mm]s|[Dd]r)\\.?\\s+|\\b(?:[Ii] am|[Ii][\u2019']m|[Mm]y name is|[Tt]his is)\\s+)${written}(?![\\p{L}\\p{N}])`, 'gu'), '$1');
   }
   return out;
@@ -89,35 +110,34 @@ export function gapCandidate(
   return text;
 }
 
-/** Only words with no meaning of their own. "US" and "IT" written in capitals are kept (see gapKey). */
-const FILLER = new Set(
-  ('a an the is are am was were be been do does did doing can could will would shall should may might you your yours we our us i my me it its ' +
-    'this that these those there any some of for to in on at by with and or so please kindly what whats which how about have has had get gets tell know')
-    .split(' '),
-);
-const PRICE_WORDS = new Set(['price', 'prices', 'priced', 'pricing', 'cost', 'costs', 'costing', 'fee', 'fees', 'rate', 'rates', 'charge', 'charges']);
+const GREETING = /^(?:(?:hi|hello|hey|dear sir|dear madam|good (?:morning|afternoon|evening|day)|bonjour|namaste)(?: there| team| all)?\s*[,!.:;-]+\s*)+/;
+/** The plain ways of asking what one thing costs. */
+const PRICE_FORMS = [/^what does (.+) cost$/, /^how much does (.+) cost$/, /^how much is (.+)$/, /^what is the price of (.+)$/];
+/** Marks the key of a price question: nothing a person types begins with it. */
+const PRICE_KEY = '\u0001price ';
 
 /**
- * The question reduced to its words: the same question in other words order or with other filler gives the same key.
- * Only the same key joins two questions.
+ * Only the same key joins two questions: the same words in the same order, whatever their case, spacing, greeting, accents
+ * or end punctuation. The one exception is the plain price forms. An extra row is fine; a hidden question is not.
  */
 export function gapKey(question: string): string {
   const plain = question
-    .replace(/(?<![\p{L}\p{N}])U\.?S\.?(?:A\.?)?(?![\p{L}\p{N}])/gu, ' usa ')
-    .replace(/(?<![\p{L}\p{N}])IT(?![\p{L}\p{N}'\u2019])/gu, ' infotech ')
     .normalize('NFKD')
     // Accents come off Latin letters only: in other scripts the marks are vowels and tones.
     .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
     .normalize('NFC')
     .toLowerCase()
-    .replace(/['\u2019]/g, '')
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(/\s+/g, ' ')
     .trim()
-    // "How much" asks for a price ("how much is Premium", "how much does it cost"), not for a quantity ("how much storage").
-    .replace(/\bhow much (do|does|will|would) (.*?)\b(cost|charge|be)\b/g, 'price $2')
-    .replace(/\bhow much(?= (is|are|for)\b(?! (included|there|left|allowed|available))|$)/g, 'price');
-  const words = plain.split(' ').filter((w) => w && !FILLER.has(w)).map((w) => (PRICE_WORDS.has(w) ? 'price' : w));
-  return words.length ? [...new Set(words)].sort().join(' ') : plain;
+    .replace(GREETING, '')
+    .replace(/^[\u00bf\u00a1 ]+/, '')
+    .replace(/[ ?.!,;:\u2026\u3002\uff1f\uff01\u061f\u0964]+$/, '');
+  for (const form of PRICE_FORMS) {
+    const asked = form.exec(plain);
+    if (asked) return PRICE_KEY + asked[1];
+  }
+  return plain;
 }
 
 /** Keeps one asked question and returns its id (null when it could not be kept: the hand-over goes on). */

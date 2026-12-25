@@ -372,15 +372,16 @@ counts when that read fails, and a stop read in it always counts.
   waiting for approval, the answer limit, sending hours, a mailbox or send failure, a model failure and a wrong person are never
   gaps. The code also drops questions about discounts, contracts, complaints, legal matters or asking for a person, and anything
   touching a never-say topic.
-- Stored text is plain: tags, links, email addresses, phone numbers and the lead's own name and company are removed, at most 300
-  characters. It is never put into a prompt. Other people's names are left to the model to keep out.
-- Grouping uses no model call. Only questions with the same key join: lower case, no punctuation, accents removed from Latin
-  letters only (other scripts keep their marks), words with no meaning of their own removed, the words price, cost, fee, rate,
-  charge and "how much is / does it cost" made one word, sorted. "US" and "IT" in capitals are kept, and "how much storage" is
-  not a price question. There is no similarity threshold: when unsure, the questions stay separate.
+- Stored text is plain: tags, links, email addresses and the lead's own name and company are removed (whichever apostrophe or
+  dash is used), at most 300 characters. Anything of seven digits or more that could be a phone number is removed; only a date,
+  or a count followed by its unit ("1000000 records") or written after a currency sign, stays. It is never put into a prompt.
+  Other people's names are left to the model to keep out.
+- Grouping uses no model call. Two questions join only when they are the same words in the same order, ignoring capitals,
+  extra spaces, a greeting at the start, accents on Latin letters and punctuation at the end. One exception: "what does X cost",
+  "how much is X", "how much does X cost" and "what is the price of X" are one question for the same X. So the same question
+  worded differently usually makes a second row.
 - A lead's name that is also an everyday word (Price, Will, May) is removed only where it is clearly a name (first and last
-  name together, after Mr, Ms or Dr, after "I am", "my name is" or "this is"). Dates, year ranges and round quantities are not
-  treated as phone numbers.
+  name together, after Mr, Ms or Dr, after "I am", "my name is" or "this is").
 - Table `AiRepKnowledgeGap`; each time asked is a
   `HANDOVER` event with `metadata.gapId`, and every count comes from those events of the business.
 - Answering adds the FAQ and closes the question in one transaction with the settings row locked; the same FAQ question again
