@@ -44,7 +44,7 @@ async function render(node: JSX.Element) {
   await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter>{node}</MemoryRouter></QueryClientProvider>));
   await flush();
 }
-const toggle = () => host.querySelector('[role="switch"][aria-label="Match replies by thread"]') as HTMLButtonElement;
+const toggle = () => host.querySelector('[role="switch"][aria-label="Recognise replies from other addresses"]') as HTMLButtonElement;
 const card = () => host.querySelector('[data-testid="results-thread-match"]')?.textContent ?? "";
 
 beforeEach(() => {

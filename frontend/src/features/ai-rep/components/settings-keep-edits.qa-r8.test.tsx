@@ -62,12 +62,20 @@ describe("QA R8: unsaved typing", () => {
     await type(inputWith("100"), "250");
     await type(inputWith("0, 3, 7, 12"), "0, 2, 5, 9");
     await click(button("Sat"));
-    for (const label of ["Match replies by thread", "Switch AI Sales Rep on or off", "Pause everything"]) await click(sw(label));
-    expect(sw("Match replies by thread").getAttribute("aria-checked")).toBe("true");
+    for (const label of ["Recognise replies from other addresses", "Switch AI Sales Rep on or off", "Pause everything"]) await click(sw(label));
+    expect(sw("Recognise replies from other addresses").getAttribute("aria-checked")).toBe("true");
     expect(sw("Pause everything").getAttribute("aria-checked")).toBe("true");
     expect(inputWith("250")).toBeDefined();
     expect(inputWith("0, 2, 5, 9")).toBeDefined();
     expect(button("Sat").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("survives the two lead switches, which are stored at once and stay stored after Save", async () => {
+    await type(inputWith("100"), "250");
+    for (const label of ["Assign new leads automatically", "Allow personal email addresses"]) await click(sw(label));
+    expect(inputWith("250")).toBeDefined();
+    await click(button("Save settings"));
+    expect(server).toMatchObject({ autoAssignNewLeads: true, allowPersonalEmails: true, maxPerTenantPerDay: 250 });
   });
 
   it("a failed main switch reverts only itself", async () => {

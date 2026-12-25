@@ -106,7 +106,7 @@ describe("QA R9: days to wait", () => {
     await render(<SettingsTab />);
     for (const value of ["30", "365"]) {
       await type(days()!, value);
-      await click(sw("Match replies by thread"));
+      await click(sw("Recognise replies from other addresses"));
       expect(days()!.value).toBe(value);
       await click(button("Save settings"));
       expect(server.reengageAfterDays).toBe(Number(value));

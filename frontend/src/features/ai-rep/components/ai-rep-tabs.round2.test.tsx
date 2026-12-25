@@ -256,8 +256,13 @@ describe("SettingsTab (round 2)", () => {
     await vi.waitFor(() => expect(text()).toContain("How it works"));
     const sw = () => document.body.querySelector('[aria-label="Pause everything"]') as HTMLButtonElement;
     await click(sw());
-    await vi.waitFor(() => expect(sw().disabled).toBe(true));
+    // The switch is not disabled while saving (that would drop keyboard focus): it is marked busy and ignores presses.
+    await vi.waitFor(() => expect(sw().closest('[aria-busy="true"]')).not.toBeNull());
+    expect(sw().disabled).toBe(false);
+    sw().focus();
     await click(sw());
+    await click(sw());
+    expect(document.activeElement).toBe(sw());
     expect(api.pauseAll).toHaveBeenCalledTimes(1);
     expect(api.resumeAll).not.toHaveBeenCalled();
     await act(async () => resolve(settingsFixture({ paused: true })));
