@@ -94,7 +94,7 @@ describe('findNewReplies by thread', () => {
     ]);
 
     // The AI emails of this lead's enrollment (an earlier run too), in this tenant.
-    expect(eventFindMany.mock.calls[0][0].where).toMatchObject({ tenantId: 't1', enrollmentId: 'enr-1', type: { in: ['EMAIL_SENT', 'AUTO_REPLIED'] } });
+    expect(eventFindMany.mock.calls[0][0].where).toMatchObject({ tenantId: 't1', enrollmentId: 'enr-1', type: { in: ['EMAIL_SENT', 'AUTO_REPLIED', 'MEETING_OFFERED', 'MEETING_BOOKED', 'MEETING_RESCHEDULED', 'MEETING_CANCELLED', 'MEETING_REMINDER'] } });
     expect(eventFindMany.mock.calls[0][0].where).not.toHaveProperty('createdAt');
     expect(emailFindMany.mock.calls[1][0].where).toMatchObject({ tenantId: 't1', id: { in: ['sent-1', 'sent-2'] } });
     // The thread query: tenant, received, not deleted, both header forms of each id.
