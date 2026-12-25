@@ -35,6 +35,11 @@ jest.mock('../../src/modules/ai-agent/agent-llm', () => ({
   openai: () => ({ chat: { completions: { create: jest.fn(async (args: any) => { modelCalls.push(args); return { usage: null, choices: [{ message: { content: JSON.stringify({ choice: modelChoice }) } }] }; }) } } }),
 }));
 
+// The fixtures use fixed December 2026 dates: hold the clock (Date only; every timer stays real) at the fixtures' day, so
+// the routes and the engine, which read the real clock, do not depend on the day the tests run.
+jest.useFakeTimers({ now: new Date('2026-12-09T15:00:00Z'), advanceTimers: true, doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+afterAll(() => { jest.useRealTimers(); });
+
 const d = dbEnabled() ? describe : describe.skip;
 const MIN = 60_000;
 const HOUR = 60 * MIN;
