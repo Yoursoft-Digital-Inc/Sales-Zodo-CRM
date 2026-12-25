@@ -108,6 +108,7 @@ async function offer(ctx: StepContext, availability: NonNullable<Awaited<ReturnT
   });
   await logEvent(enrollment, 'MEETING_OFFERED', `AI Sales Rep offered ${picks.length} meeting time${picks.length === 1 ? '' : 's'} to ${leadName(lead)}`, {
     channel: ctx.channel,
+    emailId: sent.emailId,
     metadata: { slots: picks.map((p) => p.startsAt.toISOString()), attempt: enrollment.bookingAttempts + 1 },
   });
   return { handled: true, detail: 'meeting_offered' };

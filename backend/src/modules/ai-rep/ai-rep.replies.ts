@@ -125,7 +125,8 @@ async function sentThreadIds(enrollment: ReplyEnrollment): Promise<{ ids: string
     where: {
       tenantId: enrollment.tenantId,
       enrollmentId: enrollment.id,
-      type: { in: ['EMAIL_SENT', 'AUTO_REPLIED'] },
+      // Every email the AI sends the lead, meeting times and meeting notices included.
+      type: { in: ['EMAIL_SENT', 'AUTO_REPLIED', 'MEETING_OFFERED', 'MEETING_BOOKED', 'MEETING_RESCHEDULED', 'MEETING_CANCELLED', 'MEETING_REMINDER'] },
       emailId: { not: null },
     },
     select: { emailId: true },
@@ -217,11 +218,15 @@ export async function findNewReplies(enrollment: ReplyEnrollment, lead: ReplyLea
     }
   }
 
-  return [...found.values()]
-    .filter((r) => r.at.getTime() > since.getTime())
+  // The limit is per kind: other people's messages never push the lead's own reply out of the list.
+  const newestOfKind = (kind: ReplyMatch) =>
+    [...found.values()]
+      .filter((r) => r.matchedBy === kind && r.at.getTime() > since.getTime())
+      .sort((a, b) => a.at.getTime() - b.at.getTime())
+      .slice(-MAX_FOUND);
+  return [...newestOfKind('ADDRESS'), ...newestOfKind('THREAD')]
     // At the same moment the lead's own reply counts as the newer one.
-    .sort((a, b) => a.at.getTime() - b.at.getTime() || Number(a.matchedBy === 'ADDRESS') - Number(b.matchedBy === 'ADDRESS'))
-    .slice(-MAX_FOUND);
+    .sort((a, b) => a.at.getTime() - b.at.getTime() || Number(a.matchedBy === 'ADDRESS') - Number(b.matchedBy === 'ADDRESS'));
 }
 
 const CLASSIFY_SCHEMA = {

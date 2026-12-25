@@ -373,6 +373,15 @@ export class WriteEmailService {
         return null;
     }
 
+    /** The rep's login and connected mailbox addresses, lower case. */
+    private async ownAddresses(tenantId: string, userId: string): Promise<Set<string>> {
+        const [user, accounts] = await Promise.all([
+            prisma.user.findUnique({ where: { id: userId }, select: { email: true } }),
+            prisma.mailAccount.findMany({ where: { tenantId, ownerUserId: userId }, select: { address: true } }),
+        ]).catch(() => [null, [] as { address: string }[]] as const);
+        return new Set([user?.email, ...accounts.map((a) => a.address)].filter((a): a is string => Boolean(a)).map((a) => a.toLowerCase()));
+    }
+
     /** The rep's own recent emails with this recipient (their mailbox only). */
     private async history(tenantId: string, userId: string | undefined, recipient: { email: string; where: Record<string, string | undefined> } | null, to?: string): Promise<string[]> {
         if (!userId) return [];
@@ -388,12 +397,18 @@ export class WriteEmailService {
             where: { tenantId, deletedAt: null, mailboxOwnerUserId: userId, status: { not: 'DRAFT' as any }, folder: { notIn: ['DRAFTS', 'TRASH', 'SPAM'] as any }, OR: match },
             orderBy: { createdAt: 'desc' },
             take: 6,
-            select: { fromAddress: true, subject: true, bodyText: true, sentAt: true, receivedAt: true, createdAt: true, folder: true },
+            select: { fromAddress: true, subject: true, bodyText: true, sentAt: true, receivedAt: true, createdAt: true, folder: true, status: true },
         }).catch(() => []);
+        // Mail linked to the record can come from a third person (a colleague in the thread): that is not the rep's.
+        const fromElsewhere = (row: { status: unknown; fromAddress: string }) =>
+            Boolean(address) && String(row.status) === 'RECEIVED' && row.fromAddress.toLowerCase() !== address;
+        const own = rows.some(fromElsewhere) ? await this.ownAddresses(tenantId, userId) : new Set<string>();
         return rows.map((row) => {
+            const third = String(row.folder) !== 'SENT' && fromElsewhere(row) && !own.has(row.fromAddress.toLowerCase());
             const sent = String(row.folder) === 'SENT' || (address && row.fromAddress.toLowerCase() !== address);
             const when = (row.sentAt || row.receivedAt || row.createdAt).toDateString();
-            return `${sent ? 'Sent by the rep' : 'Received from them'} on ${when}\nSubject: ${text(row.subject, 200)}\n${text(row.bodyText, 600)}`;
+            const who = third ? 'Received from someone else, not this person,' : sent ? 'Sent by the rep' : 'Received from them';
+            return `${who} on ${when}\nSubject: ${text(row.subject, 200)}\n${text(row.bodyText, 600)}`;
         });
     }
 }
