@@ -29,7 +29,7 @@ export interface GuestLead {
   whatsappConsent?: boolean | null;
 }
 
-export type Sent = { status: 'sent' } | { status: 'not_now'; retryAt: Date } | { status: 'blocked'; reason: string } | { status: 'failed'; reason: string };
+export type Sent = { status: 'sent'; emailId?: string } | { status: 'not_now'; retryAt: Date } | { status: 'blocked'; reason: string } | { status: 'failed'; reason: string };
 
 export interface SendParams {
   tenantId: string;
@@ -66,13 +66,13 @@ async function sendEmailTo(p: SendParams): Promise<Sent> {
   try {
     const body = buildOutreachBody(p.tenantId, to, p.text.body);
     const name = [p.lead?.firstName, p.lead?.lastName].filter(Boolean).join(' ') || undefined;
-    await emailsService.sendEmail(
+    const sent = await emailsService.sendEmail(
       p.tenantId,
       p.ownerUserId,
       { toAddresses: [{ email: to, name }], subject: p.text.subject, bodyText: body.bodyText, bodyHtml: body.bodyHtml, ...(p.lead ? { leadId: p.lead.id } : {}) },
       { employeeId: p.ownerEmployeeId ?? undefined, userId: p.ownerUserId },
     );
-    return { status: 'sent' };
+    return { status: 'sent', emailId: sent?.id };
   } catch (error) {
     logger.warn('[AI Rep] meeting email failed', { error: (error as Error).message });
     return { status: 'failed', reason: 'The email could not be sent' };

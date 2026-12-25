@@ -401,6 +401,66 @@ function replyText(replies: FoundReply[]): string {
   return text.slice(0, MAX_CONTEXT_REPLY_CHARS);
 }
 
+/**
+ * D3: emails still unread when the run has just ended: the ones held back behind the lead's own reply, or waiting while a
+ * text message was handled. A finished run is never checked again, so they are read now: linked to the lead, logged, the
+ * owner told, and a request to stop blocks further email. Nothing is sent and the run keeps its status and outcome.
+ */
+async function readAfterEnd(enrollment: Enrollment, lead: EngineLead, settings: Settings, unread: () => Promise<FoundReply[]>): Promise<void> {
+  const tenantId = enrollment.tenantId;
+  try {
+    const row = await prisma.aiRepEnrollment.findFirst({ where: { id: enrollment.id, tenantId }, select: { status: true } });
+    if (row?.status !== 'COMPLETED' && row?.status !== 'STOPPED') return;
+    const replies = await unread();
+    if (!replies.length) return;
+    await fillEmptyBodies(tenantId, replies);
+    const knowledge = settings.knowledge as AiRepKnowledge;
+    const sent = await sentContext(enrollment);
+    // Each one is read by itself: a request to stop must not be hidden by a later message.
+    const stoppers = new Map<string, FoundReply>();
+    let shown = { reply: replies[replies.length - 1], result: null as ReplyClassification | null };
+    for (const reply of replies) {
+      const from = reply.fromAddress.trim().toLowerCase();
+      if (stoppers.has(from)) continue;
+      const result = await classifyReply(tenantId, { reply: replyText([reply]), sent, knowledge });
+      if (result.category === 'unsubscribe') {
+        stoppers.set(from, reply);
+        shown = { reply, result };
+      } else if (reply === shown.reply) shown.result = result;
+    }
+    // The stop is recorded first: it matters more than the history.
+    if (stoppers.size) {
+      if (lead.email) await outreachService.suppress(tenantId, lead.email, 'UNSUBSCRIBED', 'ai-rep');
+      for (const reply of stoppers.values()) await outreachService.suppress(tenantId, reply.fromAddress, 'UNSUBSCRIBED', 'ai-rep');
+    }
+    const threadIds = replies.filter((r) => r.matchedBy === 'THREAD').map((r) => r.id);
+    if (threadIds.length) await prisma.email.updateMany({ where: { tenantId, id: { in: threadIds }, leadId: null }, data: { leadId: lead.id } });
+    const { reply, result } = shown;
+    const other = reply.matchedBy === 'THREAD';
+    const who = other ? `${reply.fromAddress || 'another address'}, linked by the email thread` : reply.fromAddress;
+    const stopped = stoppers.size ? ' Asked to stop: no more email will be sent.' : '';
+    await logEvent(enrollment, 'REPLY_RECEIVED', `${leadName(lead)} replied: ${result?.summary || 'A message arrived'} (from ${who}, after the AI had finished).${stopped}`, {
+      channel: 'EMAIL',
+      emailId: reply.id,
+      metadata: {
+        category: result?.category ?? 'other',
+        confident: result?.confident ?? false,
+        afterEnd: true,
+        ...(threadIds.length ? { linkedByThread: threadIds.length } : {}),
+        ...(other ? { matchedBy: 'THREAD', fromAddress: reply.fromAddress.slice(0, 320) } : {}),
+      },
+    });
+    await notifyOwner(
+      enrollment,
+      threadIds.length ? `Someone else also wrote about ${leadName(lead)}` : `${leadName(lead)} also wrote`,
+      `An email arrived that the AI does not answer: it has finished with this lead. Please read it.${stopped}`,
+    );
+  } catch (error) {
+    // The run has ended and must stay as it is, so this is not recorded as a failure of the enrollment.
+    logger.warn('[AI Rep] could not read the emails left after the run ended', { enrollmentId: enrollment.id, error: (error as Error).message });
+  }
+}
+
 async function handleReplies(
   enrollment: Enrollment,
   lead: EngineLead,
@@ -708,12 +768,20 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   // without messaging never read message rows. A lead's refusal in free words is handled here, before anything is sent.
   if (messagingOn(settings) || enrollment.messageDueAt) {
     const inbound = await handleInboundMessages(enrollment, lead, settings, now);
-    if (inbound) return { outcome: inbound.outcome as EngineOutcome, detail: inbound.detail };
+    if (inbound) {
+      await readAfterEnd(enrollment, lead, settings, () => findNewReplies(enrollment, lead, { byThread: settings.threadMatchEnabled === true }));
+      return { outcome: inbound.outcome as EngineOutcome, detail: inbound.detail };
+    }
   }
 
   // 3. Replies. Never send a scheduled step in the same run as a reply.
   const replies = await findNewReplies(enrollment, lead, { byThread: settings.threadMatchEnabled === true });
-  if (replies.length) return handleReplies(enrollment, lead, settings, nextReplyBatch(replies), now);
+  if (replies.length) {
+    const batch = nextReplyBatch(replies);
+    const handled = await handleReplies(enrollment, lead, settings, batch, now);
+    await readAfterEnd(enrollment, lead, settings, async () => replies.slice(batch.length));
+    return handled;
+  }
 
   // 4. Status gate.
   if (enrollment.status !== 'ACTIVE') {
@@ -875,7 +943,14 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     : [];
   // Phase 4 D2: the first email may use one of the owner's two intro versions (null when the intro test is off).
   const intro = enrollment.step === 0 ? await introForFirstEmail(enrollment) : null;
-  const introFields = intro ? { introVariant: intro.variant, introTestId: intro.testId } : {};
+  // Stored before anything can fail, so every retry (the model, the mailbox, "not now") uses the same version. It counts as
+  // a send in the report only once the email has gone.
+  if (intro) {
+    await assertLease(enrollment);
+    const assigned = { introVariant: intro.variant, introTestId: intro.testId };
+    await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId }, data: assigned });
+    Object.assign(enrollment, assigned);
+  }
   const written = await writeStepEmail(enrollment, lead, { knowledge, emailSteps: Math.max(totalEmails, enrollment.step + 1), calls, introApproach: intro?.text, ...(focus ? { focus } : {}) });
   if (chosenProduct) {
     await assertLease(enrollment);
@@ -891,7 +966,6 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       productReason: enrollment.productReason,
       status: 'PENDING_APPROVAL',
       pendingDraft: { subject: written.subject, bodyText: written.bodyText, bodyHtml: written.bodyHtml, kind: 'STEP' },
-      ...introFields,
     });
     await logEvent(enrollment, 'DRAFT_READY', `AI Sales Rep wrote the first email to ${leadName(lead)}: waiting for approval`, {
       channel: 'EMAIL',
@@ -923,7 +997,6 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     nextActionAt: after ? after.at : nextStepTime(settings, stepNumber, now),
     ...(after ? { planStep: position + 1, nextActionType: after.channel } : {}),
     pendingDraft: Prisma.DbNull,
-    ...introFields,
   });
   await logEvent(enrollment, 'EMAIL_SENT', `AI Sales Rep sent email ${stepNumber} of ${Math.max(totalEmails, stepNumber)} to ${leadName(lead)}: ${written.subject}`, {
     channel: 'EMAIL',

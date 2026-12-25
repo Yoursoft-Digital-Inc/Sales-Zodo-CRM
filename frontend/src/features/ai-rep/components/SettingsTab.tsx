@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Card, CardHead, Field, Segmented, Toggle } from "@/components/planora/tpl/ui";
 import { TplAlert, TplLoading } from "@/pages/workspace-tpl/parts";
@@ -15,17 +15,29 @@ import { IntroTestSettings } from "./IntroTestSettings";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The newly saved settings, keeping what was typed but not saved: a field edited here that did not change on the server. */
+function keepEdits(draft: AiRepSettings, before: AiRepSettings, next: AiRepSettings): AiRepSettings {
+  const kept = (Object.keys(next) as (keyof AiRepSettings)[]).filter((key) => !same(draft[key], before[key]) && same(next[key], before[key]));
+  return { ...next, ...Object.fromEntries(kept.map((key) => [key, draft[key]])) };
+}
+
 export function SettingsTab() {
   const query = useAiRepSettings();
   const { isOwnerOrAdmin } = usePermissionSnapshot();
   const settings = query.data?.settings;
   const [draft, setDraft] = useState<AiRepSettings | null>(null);
   const [gaps, setGaps] = useState("");
+  // The settings are read again after every switch, so a new read must not throw away unsaved typing.
+  const shown = useRef<AiRepSettings | null>(null);
   useEffect(() => {
-    if (settings) {
-      setDraft(settings);
-      setGaps(settings.stepGapDays.join(", "));
-    }
+    if (!settings) return;
+    const before = shown.current;
+    shown.current = settings;
+    setDraft((current) => (current && before ? keepEdits(current, before, settings) : settings));
+    const text = settings.stepGapDays.join(", ");
+    setGaps((current) => (before && current !== before.stepGapDays.join(", ") && same(before.stepGapDays, settings.stepGapDays) ? current : text));
   }, [settings]);
 
   const save = useAiRepAction((patch: Partial<AiRepSettings>) => aiRepApi.updateSettings(patch), "Settings saved");
@@ -67,7 +79,7 @@ export function SettingsTab() {
   const toggleEnabled = (on: boolean) => {
     if (readOnly) return;
     set("enabled", on);
-    save.mutate({ enabled: on }, { onError: () => settings && setDraft(settings) });
+    save.mutate({ enabled: on }, { onError: () => setDraft((d) => (d ? { ...d, enabled: settings?.enabled === true } : d)) });
   };
 
   const onSave = () => {

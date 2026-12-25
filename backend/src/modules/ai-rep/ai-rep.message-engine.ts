@@ -357,11 +357,12 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
   let keepCallAt = planned?.at ?? null;
   const timeZone = await resolveTimeZone(enrollment.tenantId, lead);
   const guardCfg = messageGuardSettings(settings);
-  const lastInboundAt = newest.createdAt;
+  // A text message never moves lastInboundAt: that is how far the lead's emails have been read, and an older unread one
+  // (a "stop", say) would be skipped.
   const finish = async (data: Prisma.AiRepEnrollmentUpdateManyMutationInput = {}) => {
     await markHandled();
     await clearDue(enrollment);
-    await save(enrollment, { lastInboundAt, ...data });
+    await save(enrollment, data);
   };
 
   // Think first, as a salesperson would: what does the lead want and what is the best next move? Opt-outs and away messages
@@ -397,7 +398,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
         const request = await prepareCall({ enrollment, lead, settings, otherNumber: learned.otherNumber, callAt: decision.callAt, now });
         if (request.kind === 'person') {
           await finish();
-          await handOver(enrollment, lead, `${request.reason}: ${thinking}`, { outcome: 'INTERESTED', lastInboundAt, channel });
+          await handOver(enrollment, lead, `${request.reason}: ${thinking}`, { outcome: 'INTERESTED', channel });
           await createOwnerTask(enrollment, lead, thinking);
           return { outcome: 'reply', detail: 'handover' };
         }
@@ -455,7 +456,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
         await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { doNotContact: true } });
         await markHandled();
         await clearDue(enrollment);
-        await save(enrollment, { lastInboundAt });
+        await save(enrollment, {});
         await stopEnrollment(enrollment, 'The lead asked not to be contacted again', 'OPTED_OUT', now);
         return { outcome: 'reply', detail: 'stop_all' };
       }
@@ -469,7 +470,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       await markHandled();
       await clearDue(enrollment);
       const reason = result.category === 'meeting_request' ? `wants a meeting: ${summary}` : `is interested: ${summary}`;
-      await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', lastInboundAt, channel });
+      await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', channel });
       await createOwnerTask(enrollment, lead, summary);
       return { outcome: 'reply', detail: result.category };
     }
@@ -477,7 +478,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
     case 'not_interested': {
       await markHandled();
       await clearDue(enrollment);
-      await save(enrollment, { lastInboundAt });
+      await save(enrollment, {});
       await stopEnrollment(enrollment, 'The lead is not interested', 'NOT_INTERESTED', now);
       await prisma.leadActivity.create({
         data: { leadId: lead.id, type: 'NOTE', title: `Not interested (${label} reply to AI Sales Rep)`, description: summary, metadata: { source: 'ai-rep', enrollmentId: enrollment.id } as Prisma.InputJsonValue },
@@ -534,7 +535,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
         if (sent.status === 'block') {
           await markHandled();
           await clearDue(enrollment);
-          await save(enrollment, { lastInboundAt });
+          await save(enrollment, {});
           await stopEnrollment(enrollment, sent.reason, (sent.outcome as AiRepOutcome) ?? null, now);
           return { outcome: 'reply', detail: 'blocked' };
         }
@@ -542,7 +543,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       }
       await markHandled();
       await clearDue(enrollment);
-      await handOver(enrollment, lead, reason, { lastInboundAt, channel });
+      await handOver(enrollment, lead, reason, { channel });
       return { outcome: 'reply', detail: 'handover' };
     }
 
@@ -552,7 +553,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       const reason = result.category === 'wrong_person' ? `says they are the wrong person: ${summary}` : `wrote on ${label}: ${summary}`;
       await markHandled();
       await clearDue(enrollment);
-      await handOver(enrollment, lead, reason, { lastInboundAt, channel });
+      await handOver(enrollment, lead, reason, { channel });
       return { outcome: 'reply', detail: result.category };
     }
   }
