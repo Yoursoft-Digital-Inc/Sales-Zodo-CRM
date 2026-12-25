@@ -69,8 +69,8 @@
     ["solutions", "/solutions"],
     ["view all solutions", "/solutions"],
     ["view all solutions we offer", "/solutions"],
-    ["integrations", "/#integrations"],
-    ["automation", "/#automation"],
+    ["integrations", "/features/#integrations"],
+    ["automation", "/features/automation/"],
     ["price", "/pricing"],
     ["pricing", "/pricing"],
     ["privacy policy", "/privacy-policy"],
@@ -99,6 +99,7 @@
     status.style.marginTop = "12px";
     status.style.color = isError ? "#b91c1c" : "#047857";
     status.style.fontWeight = "600";
+    if (isError) status.scrollIntoView({ block: "nearest" });
   };
 
   const postContact = async (form, payload) => {
@@ -386,7 +387,12 @@
         });
       }
       if (location) location.textContent = summary.meetingLocation || "Online video call";
-      if (calendar && summary.calendarUrl) calendar.href = summary.calendarUrl;
+      if (calendar && summary.calendarUrl) {
+        calendar.href = summary.calendarUrl;
+        calendar.classList.remove("zodo-link-disabled");
+        calendar.removeAttribute("aria-disabled");
+        calendar.removeAttribute("title");
+      }
       if (deliveryMessage) {
         const smsSent = summary.smsDelivery?.sent;
         const whatsappSent = summary.whatsappDelivery?.sent;

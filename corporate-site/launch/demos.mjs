@@ -38,7 +38,7 @@ const FLOWS = {
     steps: [["Right away", "Maya becomes a customer", "Her lead, contact and history move with her.", "user-focus"],
       ["Right away", "The first onboarding task is made", "So the handover starts the same day.", "list-checks"],
       ["Right away", "The owner is told", "With a link to the customer.", "bell-ringing"],
-      ["In 14 days", "A check-in is due", "To see how she’s doing.", "calendar-check"]],
+      ["In 30 days", "A check-in is due", "To see how she’s doing.", "calendar-check"]],
     out: "Maya’s first week as a customer starts on time." },
 };
 const flow = (id, hidden) => { const f = FLOWS[id]; return `<div class="flow" data-flow="${id}" style="--n:${f.steps.length}"${hidden ? " hidden" : ""}>
@@ -86,7 +86,7 @@ export const replies = `<section class="show band grey replies"><div class="wrap
 const TALKS = {
   whatsapp: ["WhatsApp", "whatsapp-logo", [["in", "Hello, do you do reception areas for dental offices?"], ["out", "We do. How big is the space, and when would you like it finished?"], ["in", "About 400 sq ft, by March"], ["out", "Thanks, Maya. Would Tuesday at 10:00 work for a call, so we can price it?"], ["in", "Tuesday is good"]], "The meeting is booked, and the size and date are on Maya’s lead."],
   sms: ["Text message", "chat-circle-text", [["out", "Hi Maya, it’s Northline Office Co. Your showroom visit is tomorrow at 10:00. Reply STOP to opt out."], ["in", "Could we do a bit later?"], ["out", "Of course. Choose a new time with the link in your confirmation, and it will move."], ["in", "Done, 11:00. Thanks!"]], "The calendar has moved, and Alex can see the new time."],
-  call: ["Phone call", "phone", [["out", "Hi Maya, this is the AI assistant at Northline Office Co. You asked about a reception area. Is now a good time?"], ["in", "Sure, but I only have a minute."], ["out", "Then I’ll be quick. Would you like a showroom visit on Monday at 9:30?"], ["in", "Yes, book it."]], "The visit is booked. A summary and the full transcript are saved on Maya’s lead."],
+  call: ["Phone call", "phone", [["out", "Hi Maya, this is the AI assistant at Northline Office Co. You asked about a reception area. Is now a good time?"], ["in", "Sure, but I only have a minute."], ["out", "Then I’ll be quick. Would you like a showroom visit on Monday at 11:00?"], ["in", "Yes, book it."]], "The visit is booked. A summary and the full transcript are saved on Maya’s lead."],
 };
 export const talks = `<section class="show band top chats"><div class="wrap"><div class="txt"><span class="label">WhatsApp, text and calls</span><h1>Answer <em>on WhatsApp, by text or by phone</em></h1><p class="lead">The AI Sales Rep talks to your customers on the channel they prefer. Watch three conversations.</p>
 <div class="switch" role="group" aria-label="Choose a channel">${Object.entries(TALKS).map(([id, t], i) => `<button type="button" data-show="${id}" aria-pressed="${!i}">${t[0]}</button>`).join("")}</div>

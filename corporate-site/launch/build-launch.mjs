@@ -49,7 +49,7 @@ const structuredData = ({ route, title, body }) => {
   return `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replace(/</g, "\\u003c")}</script>`;
 };
 
-const noScript = "<noscript><style>.navbar .hamburger,.steps,.next,.again,.tabs,.needs-js,.says,.times,.rail,.panel form,.switch,.pick,.ride{display:none!important}.flow[hidden],.chat[hidden],.made-list[hidden],.answer[hidden]{display:grid!important;margin-top:20px}</style></noscript>";
+const noScript = "<noscript><style>.navbar .hamburger,.steps,.next,.again,.tabs,.needs-js,.says,.times,.rail,.panel form,.bd-booking-progress,.switch,.pick,.ride{display:none!important}.flow[hidden],.chat[hidden],.made-list[hidden],.answer[hidden]{display:grid!important;margin-top:20px}</style></noscript>";
 // The site's own header and footer, taken from an older page, with only the styles that they need.
 const cssBlocks = (css) => {
   const blocks = []; let depth = 0, start = 0, open = 0;
@@ -66,12 +66,15 @@ const frameCss = (css, names) => {
   return cssBlocks(css.replace(/\/\*[\s\S]*?\*\//g, "")).map(([head, body]) => {
     if (/^@(?:media|supports)/.test(head)) { const inner = frameCss(body, names); return inner && `${head}{${inner}}`; }
     if (head === ":root") return `${head}{${body}}`;
+    if (head.startsWith("@keyframes") && /hero/.test(head)) return `${head}{${body}}`;
     if (head.startsWith("@")) return "";
     const kept = selectorList(head).filter(keep);
     return kept.length ? `${kept.join(",")}{${body.trim()}}` : "";
   }).filter(Boolean).join("\n");
 };
-const FRAME_RESET = ":where(.navbar-container,.section-footer,.zodo-mobile-menu),:where(.navbar-container,.section-footer,.zodo-mobile-menu) :where(*){box-sizing:border-box;margin:0;padding:0}:where(.navbar-container,.section-footer,.zodo-mobile-menu){font:400 16px/normal Inter,sans-serif;color:#1f2937}:where(.navbar-container,.section-footer,.zodo-mobile-menu) :where(a){text-decoration:none;color:inherit}:where(.navbar-container,.section-footer,.zodo-mobile-menu) :where(button){cursor:pointer;border:none;font-family:inherit}:where(.navbar-container,.section-footer,.zodo-mobile-menu) :where(img){display:block;max-width:100%}\n.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}\n";
+// The header, the home hero and the footer are the live ones, down to the font.
+const FRAME = ".navbar-container,.section-hero,.section-footer,.zodo-mobile-menu";
+const FRAME_RESET = `:where(${FRAME}),:where(${FRAME}) :where(*){box-sizing:border-box;margin:0;padding:0}:where(${FRAME}){font:400 16px/normal Effra,sans-serif;color:#1f2937}:where(${FRAME}) :where(a){text-decoration:none;color:inherit}:where(${FRAME}) :where(button){cursor:pointer;border:none;font-family:inherit}:where(${FRAME}) :where(img){display:block;max-width:100%}\n.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}\n`;
 
 const document = ({ route, title, desc, body, scripts = "" }, { version, header, footer, runtime }) => {
   const url = SITE + (route === "/" ? "/" : `${route}/`);
@@ -83,7 +86,7 @@ const document = ({ route, title, desc, body, scripts = "" }, { version, header,
 ${fonts}<link rel="stylesheet" href="${ASSETS}/launch.css?v=${version}">${noScript}
 ${structuredData({ route, title, body })}
 </head><body class="${route === "/" ? "home a-blue" : COLOURS[route.replace("/features/", "")] ?? "a-blue"}"><a class="skip" href="#main">Skip to content</a>
-${header.replace(`href="${route}"`, `href="${route}" class="active-nav" aria-current="page"`)}
+${route === "/" ? header : header.replace(`href="${route}"`, `href="${route}" class="active-nav" aria-current="page"`)}
 <main id="main">${body}</main>
 ${footer}
 <script src="${ASSETS}/site.js?v=${version}"></script>${runtime}${scripts}</body></html>`;
@@ -98,7 +101,7 @@ const between = (html, start, end, label) => {
 };
 const bookDemo = (html) => {
   const form = withoutIcons(between(html, '<aside class="bd-form-card', "</aside>", "demo form"))
-    .replace(/<aside[^>]*>/, '<div class="panel" role="group" aria-labelledby="book-demo-title">').replace("</aside>", "</div>")
+    .replace(/<aside[^>]*>/, '<div class="panel" role="group" aria-labelledby="book-demo-title">').replace("</aside>", '<noscript><p>Choosing a time needs JavaScript. Please write to <a href="mailto:support@zodo.ca">support@zodo.ca</a> and we’ll set it up with you.</p></noscript></div>')
     .replace('<input type="tel" name="phone"', '<input type="tel" name="phone" aria-label="Phone number, optional"').replace(/(class="bd-int-card[^"]*")([^>]*aria-checked="(true|false)")/g, '$1 aria-pressed="$3"$2')
     .replaceAll('class="bd-grid bd-grid-2"', 'class="row"').replace(/<span class="bd-int-icon[^>]*>[\s\S]*?<\/span>/g, "").replace('href="/product"', 'href="/features"');
   return `<section class="hero ask"><div class="wrap"><div class="say"><span class="label">Get demo</span><h1>See ZODO with <em>your own work in it</em></h1><p class="lead">Thirty minutes, online, with someone who knows the product. Bring your real questions.</p><ol><li>Tell us how your team sells.</li><li>Choose a time that suits you.</li><li>We show you the same week in ZODO.</li></ol></div>${form}</div></section>`;
@@ -125,12 +128,14 @@ const takeBlock = (html, start, tag) => {
 export async function buildLaunchSite({ outputDir, writeRedirect, runtimeVersion }) {
   const read = (name) => readFile(path.join(here, name), "utf8");
   const shared = await readFile(path.join(outputDir, "pricing/index.html"), "utf8");
-  const header = relink(takeBlock(shared, /<div\b[^>]*class="[^"]*\bnavbar-container\b/, "div")).replace(/ class="active-nav"/g, "");
-  const footer = relink(takeBlock(shared, /<section\b[^>]*class="[^"]*\bsection-footer\b/, "section"))
-    .replace(/<h3 (class="footer-heading")>([\s\S]*?)<\/h3>/, "<p $1>$2</p>");
-  const names = new Set([...(header + footer).matchAll(/class="([^"]+)"/g)].flatMap((match) => match[1].split(/\s+/)).filter((name) => !["active", "dot"].includes(name)).concat("industriesMegaMenu", "industries-open", "active-nav", "nav-login"));
-  const siteCss = (await readFile(path.join(outputDir, "assets/styles.css"), "utf8")) + (await readFile(path.join(outputDir, "assets/responsive-overrides.css"), "utf8"));
-  const css = `${FRAME_RESET}${frameCss(siteCss, names)}\n${await read("theme.css")}`, js = await read("site.js");
+  const header = relink(takeBlock(shared, /<div\b[^>]*class="[^"]*\bnavbar-container\b/, "div")).replace(/ class="active-nav"/g, "").replace(/<img(?=[^>]*unsplash)(?![^>]*loading=)/g, '<img loading="lazy"');
+  const footer = relink(takeBlock(shared, /<section\b[^>]*class="[^"]*\bsection-footer\b/, "section"));
+  const homeHero = takeBlock(await readFile(path.join(outputDir, "index.html"), "utf8"), /<section\b[^>]*class="[^"]*\bsection-hero\b/, "section");
+  const names = new Set([...(header + footer + homeHero).matchAll(/class="([^"]+)"/g)].flatMap((match) => match[1].split(/\s+/)).filter((name) => !["active", "dot"].includes(name)).concat("industriesMegaMenu", "industries-open", "active-nav", "nav-login"));
+  // The same order as on the live home page.
+  const siteCss = async (name) => frameCss(await readFile(path.join(outputDir, "assets", name), "utf8"), names);
+  const frame = [FRAME_RESET, await siteCss("styles.css"), await read("frame.css"), await siteCss("responsive-overrides.css"), await siteCss("sales-automation.css")].join("\n");
+  const css = `${await read("theme.css")}\n${frame}`, js = await read("site.js");
   const version = createHash("sha256").update(css).update(js).digest("hex").slice(0, 12);
   const assets = path.join(outputDir, "assets/launch");
   await mkdir(assets, { recursive: true });
@@ -152,7 +157,7 @@ export async function buildLaunchSite({ outputDir, writeRedirect, runtimeVersion
     { route: "/contact", title: "Contact us | ZODO Sales", desc: "Ask about ZODO Sales, get help with your account or talk about a partnership. Send a message or write to support@zodo.ca.", body: contact },
   ];
   page.runtime = runtime;
-  for (const item of [...pages, ...forms]) await write(item.route, document(item, page));
+  for (const item of [...pages, ...forms]) await write(item.route, document(item.route === "/" ? { ...item, body: homeHero + item.body } : item, page));
 
   for (const route of keptPages) {
     const file = path.join(outputDir, route.slice(1), "index.html");

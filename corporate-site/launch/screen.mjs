@@ -19,7 +19,7 @@ export const screen = (name, alt, { eager = false, className = "" } = {}) => {
   const picture = (file, extra) => `<img src="${url(file)}" width="1800" height="1125" decoding="async"${extra}>`;
   const loaded = .25 + s.pieces.length * .06 + .45, act = loaded + (s.point ? 1.15 : .25), done = act + (s.fly ? .8 : .35);
   const parts = [picture(name, ` alt="${alt}"${loading}`)];
-  if (s.after) parts.push(picture(`${name}-after`, ` alt="" class="after"${eager ? "" : ' loading="lazy"'}`));
+  if (s.after) parts.push(picture(`${name}-after`, ` alt="" class="after"${eager ? ' fetchpriority="low"' : ' loading="lazy"'}`));
   s.pieces.forEach(([x, y, w, h, color], i) => parts.push(`<i class="pc" style="${box([x, y, w, h])};background:${color};--i:${i}"><b style="${crop([x, y, w, h], "a")}"></b></i>`));
   if (s.wipe) parts.push(`<i class="wipe" style="${box(s.wipe)}"></i>`);
   if (s.fly) {
