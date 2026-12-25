@@ -46,9 +46,12 @@ jest.mock('../../src/modules/emails/emails.service', () => ({
     }),
   },
 }));
+/** Verdicts for the next guard checks, in order; "go" when there are none. */
+const verdicts: Array<{ ok: boolean; retryAt?: Date }> = [];
+jest.mock('../../src/modules/ai-rep/ai-rep.step-brain', () => ({ decideStep: jest.fn(async () => null) }));
 jest.mock('../../src/modules/ai-rep/ai-rep.guard', () => ({
   ...jest.requireActual('../../src/modules/ai-rep/ai-rep.guard'),
-  check: jest.fn(async () => ({ ok: true })),
+  check: jest.fn(async () => verdicts.shift() ?? { ok: true }),
   ownerMailboxReady: jest.fn(async () => true),
 }));
 
@@ -63,6 +66,8 @@ d('AI Sales Rep P4 fixes after QA round 7', () => {
   const { bookMeeting, rescheduleMeeting, cancelMeeting } = require('../../src/modules/ai-rep/booking/booking.service');
   const { sendNotice } = require('../../src/modules/ai-rep/booking/notices');
   const { writeEmailService } = require('../../src/modules/sales-ai/write-email.service');
+  const { saveIntroTest, introTestReport } = require('../../src/modules/ai-rep/ai-rep.intro-test');
+  const { emailsService } = require('../../src/modules/emails/emails.service');
   /* eslint-enable @typescript-eslint/no-var-requires */
   const owners: SeededOwner[] = [];
   const NOW = new Date('2026-12-09T15:00:00Z');
@@ -76,7 +81,7 @@ d('AI Sales Rep P4 fixes after QA round 7', () => {
     await cleanOwners(prisma, owners);
     await prisma.$disconnect();
   });
-  beforeEach(() => { asked.length = 0; });
+  beforeEach(() => { asked.length = 0; verdicts.length = 0; });
 
   async function world(settings: Record<string, unknown> = {}) {
     const o = await seedOwner(prisma, { timezone: 'America/Toronto' });
@@ -180,5 +185,26 @@ d('AI Sales Rep P4 fixes after QA round 7', () => {
     expect(who('FROM-LEAD')).toBe('Received from them');
     expect(who('FROM-COLLEAGUE')).toBe('Received from someone else, not this person,');
     expect(who('OWN-COPY')).toBe('Sent by the rep');
+  });
+
+  it.each([
+    ['the send fails', () => emailsService.sendEmail.mockRejectedValueOnce(new Error('QA: mailbox down')), 'error'],
+    ['the guard says "not now" after the email was written', () => verdicts.push({ ok: true }, { ok: false, retryAt: NOW }), 'retry_later'],
+  ])('the first email keeps its version when %s, and is not a send until it goes', async (_name, breakIt, outcome) => {
+    const w = await world();
+    await saveIntroTest(w.o.tenantId, w.o.userId, { enabled: true, a: 'OPENING-A', b: 'OPENING-B' });
+    await prisma.aiRepEnrollment.update({ where: { id: w.enrollment.id }, data: { step: 0, planStep: 0, product: 'Zodo CRM', nextActionAt: NOW } });
+    const sends = async () => (await introTestReport(w.o.tenantId)).variants.reduce((n: number, v: any) => n + v.sends, 0);
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0.1); // a tie gives A
+    breakIt();
+    expect((await w.run()).outcome).toBe(outcome);
+    expect(await w.row()).toMatchObject({ introVariant: 'A', step: 0 });
+    expect(await sends()).toBe(0);
+    random.mockReturnValue(0.9); // a tie would now give B
+    await prisma.aiRepEnrollment.update({ where: { id: w.enrollment.id }, data: { nextActionAt: NOW } });
+    expect((await w.run()).outcome).toBe('sent');
+    expect((await w.row()).introVariant).toBe('A');
+    expect(await sends()).toBe(1);
+    random.mockRestore();
   });
 });

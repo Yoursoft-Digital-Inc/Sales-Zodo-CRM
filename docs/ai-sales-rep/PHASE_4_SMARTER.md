@@ -265,7 +265,8 @@ worth it.
   in an `<intro_approach>` block, marked as guidance for the angle and style only (it cannot change the rules or add facts).
   Later emails are unchanged. With the test off (or when the test cannot be read) the first email is written exactly as before.
 - Split evenly, per tenant: a lead whose first email is written gets the version with fewer leads assigned in the current test
-  (a tie at random); a retry after a failed write keeps its version. The version is stored on the enrollment with the draft, so
+  (a tie at random); a retry keeps its version, whether the writing or the
+  sending failed or the send had to wait (the version is stored before the email is written). The version is stored on the enrollment with the draft, so
   in approve-first mode the send after approval carries it too. `DRAFT_READY` and the first `EMAIL_SENT` event carry
   `metadata.introVariant` and `introTestId`. A re-enrolment clears the version.
 - Changing either text starts a new test (new test id, counts from zero, a pick cleared); switching off and on keeps the test.
@@ -291,15 +292,23 @@ worth it.
   only the lead's own address is looked at, exactly as before. Migration `20261223000000_add_ai_rep_thread_match` (two columns), so
   the next deploy is a schema release and needs a backup reference.
 - Match: a received email, newer than the last handled reply, whose `In-Reply-To` or `References` names the message id of an email
-  the AI sent to this lead (the newest 40, an earlier run included), in the same tenant.
+  the AI sent to this lead (the newest 40, an earlier run included), in the same tenant. That covers first emails, follow-ups,
+  answers, call-time notes, offered meeting times, and meeting confirmations, new times, reminders and cancellations.
+- Each check reads at most 20 of the lead's own replies and 20 from others, counted apart: other people's messages never push
+  the lead's own out. A WhatsApp or SMS message does not move the "read up to here" mark of the emails.
 - Never matched: bounces (empty sender, mailer-daemon, postmaster), this tenant's own users and connected mailboxes, and another lead
   the AI is working (that reply belongs to that lead's own enrollment).
 - A reply from another address is logged with that address and linked to the lead in the mailbox (`Email.leadId`, only when empty). The
-  AI **never answers it by itself** and keeps no draft (an answer would go to the lead's address): a person takes over. "Not
-  interested" stops the plan; a request to stop also puts both addresses on the do-not-email list; a colleague's away message
-  changes nothing in the plan.
-- The lead's own words win: when both wrote, everything up to the lead's newest own reply is handled first and decides; a later
-  reply from another address is handled at the next check.
+  AI **never answers it by itself**, keeps no draft, books nothing, plans no call and learns no phone or time zone from it: a person
+  takes over. "Not interested" stops the plan; a request to stop also puts both addresses on the do-not-email list; a colleague's
+  away message changes nothing in the plan and keeps an answer that waits for its sending time.
+- The email writer is told that such a message came from someone else, not from the lead or the rep.
+- The lead's own words win: when both wrote, everything up to the lead's newest own reply is handled first and decides, and only
+  the lead's words are read by the AI (the owner is told that someone else also wrote). A later reply from another address is
+  handled at the next check.
+- When that first step ends the run (not interested, stop, meeting booked), or a text message ends it, the emails still unread are
+  read at once: linked, logged, the owner told, and a request to stop goes to the do-not-email list. Nothing is sent and the run
+  keeps its status and outcome. An email that arrives after a run has ended is not read by the AI, as before.
 - No minimum sample: this is a match, not a statistic, and the report shows counts.
 - Visible effect: the Results tab has a "Replies matched by thread" card (On / Off, email replies in the period, those linked by
   thread, leads linked by thread), also in the CSV. The API adds `threadMatch` to `GET /ai-rep/reports/results`.

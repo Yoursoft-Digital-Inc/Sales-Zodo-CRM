@@ -943,7 +943,14 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     : [];
   // Phase 4 D2: the first email may use one of the owner's two intro versions (null when the intro test is off).
   const intro = enrollment.step === 0 ? await introForFirstEmail(enrollment) : null;
-  const introFields = intro ? { introVariant: intro.variant, introTestId: intro.testId } : {};
+  // Stored before anything can fail, so every retry (the model, the mailbox, "not now") uses the same version. It counts as
+  // a send in the report only once the email has gone.
+  if (intro) {
+    await assertLease(enrollment);
+    const assigned = { introVariant: intro.variant, introTestId: intro.testId };
+    await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId }, data: assigned });
+    Object.assign(enrollment, assigned);
+  }
   const written = await writeStepEmail(enrollment, lead, { knowledge, emailSteps: Math.max(totalEmails, enrollment.step + 1), calls, introApproach: intro?.text, ...(focus ? { focus } : {}) });
   if (chosenProduct) {
     await assertLease(enrollment);
@@ -959,7 +966,6 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       productReason: enrollment.productReason,
       status: 'PENDING_APPROVAL',
       pendingDraft: { subject: written.subject, bodyText: written.bodyText, bodyHtml: written.bodyHtml, kind: 'STEP' },
-      ...introFields,
     });
     await logEvent(enrollment, 'DRAFT_READY', `AI Sales Rep wrote the first email to ${leadName(lead)}: waiting for approval`, {
       channel: 'EMAIL',
@@ -991,7 +997,6 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     nextActionAt: after ? after.at : nextStepTime(settings, stepNumber, now),
     ...(after ? { planStep: position + 1, nextActionType: after.channel } : {}),
     pendingDraft: Prisma.DbNull,
-    ...introFields,
   });
   await logEvent(enrollment, 'EMAIL_SENT', `AI Sales Rep sent email ${stepNumber} of ${Math.max(totalEmails, stepNumber)} to ${leadName(lead)}: ${written.subject}`, {
     channel: 'EMAIL',
