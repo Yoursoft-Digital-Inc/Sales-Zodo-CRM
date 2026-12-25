@@ -100,6 +100,13 @@ const replyFields = {
   threadMatchEnabled: z.boolean(),
 };
 
+/** Re-engagement (Phase 4 D5) and questions the AI could not answer (D4). Both off by default. */
+const followUpFields = {
+  reengageEnabled: z.boolean(),
+  reengageAfterDays: z.number().int().min(30).max(365),
+  knowledgeGapsEnabled: z.boolean(),
+};
+
 type CrossFields = { emailSteps: number; stepGapDays: number[]; quietStart: string; quietEnd: string; sendDays: number[] };
 type CrossIssue = { field: string; message: string };
 
@@ -149,7 +156,7 @@ const FIELD_GROUPS: Record<string, readonly string[]> = {
 };
 
 export const settingsSchema = z
-  .object({ ...settingsFields, ...z.object(callFields).partial().shape, ...z.object(messageFields).partial().shape, ...z.object(replyFields).partial().shape })
+  .object({ ...settingsFields, ...z.object(callFields).partial().shape, ...z.object(messageFields).partial().shape, ...z.object(replyFields).partial().shape, ...z.object(followUpFields).partial().shape })
   .strict()
   .superRefine((s, ctx) => {
     for (const issue of crossIssues(s)) ctx.addIssue({ code: 'custom', path: [issue.field], message: issue.message });
@@ -164,7 +171,7 @@ export const settingsSchema = z
       }
     }
   });
-export const settingsUpdateSchema = z.object({ ...settingsFields, ...callFields, ...messageFields, ...replyFields }).partial().strict();
+export const settingsUpdateSchema = z.object({ ...settingsFields, ...callFields, ...messageFields, ...replyFields, ...followUpFields }).partial().strict();
 
 export type AiRepSettingsValues = z.infer<typeof settingsSchema>;
 export type AiRepSettingsUpdate = z.infer<typeof settingsUpdateSchema>;
@@ -305,6 +312,9 @@ async function saveOnce(tenantId: string, userId: string | null, patch: AiRepSet
     maxMessagesPerDay: current.maxMessagesPerDay,
     bookingEnabled: current.bookingEnabled,
     threadMatchEnabled: current.threadMatchEnabled,
+    reengageEnabled: current.reengageEnabled,
+    reengageAfterDays: current.reengageAfterDays,
+    knowledgeGapsEnabled: current.knowledgeGapsEnabled,
     ...patch,
   };
 

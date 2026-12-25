@@ -1,5 +1,6 @@
 // The Results tab data: one report for a date range, and the prices behind the cost estimate. Owner or admin only.
 import api from "@/lib/axios";
+import type { GapsReport, ReengageReport } from "../types";
 
 export type Rate = number | null; // 0..1, or null when it cannot be measured ("not measured")
 
@@ -72,6 +73,10 @@ export interface ResultsReport {
   introTest?: IntroTestReport;
   /** D3 reply matching by thread: email replies in the range, and those linked by their thread headers from another address. */
   threadMatch?: ThreadMatch;
+  /** D5 re-engagement in the range. */
+  reengage?: ReengageReport;
+  /** D4 questions the AI could not answer, in the range. */
+  gaps?: GapsReport;
 }
 
 export interface ThreadMatch {

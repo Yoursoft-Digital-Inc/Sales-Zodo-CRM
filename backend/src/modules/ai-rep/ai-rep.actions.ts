@@ -99,9 +99,10 @@ export async function handOver(
   enrollment: Enrollment,
   lead: NamedLead,
   reason: string,
-  extra: { outcome?: AiRepOutcome; draft?: Prisma.InputJsonValue; lastInboundAt?: Date; channel?: string } = {},
+  extra: { outcome?: AiRepOutcome; draft?: Prisma.InputJsonValue; lastInboundAt?: Date; channel?: string; data?: Prisma.AiRepEnrollmentUpdateManyMutationInput } = {},
 ) {
   await save(enrollment, {
+    ...extra.data,
     status: 'WAITING_HUMAN' satisfies AiRepStatus,
     ...(extra.outcome ? { outcome: extra.outcome } : {}),
     ...(extra.draft !== undefined ? { pendingDraft: extra.draft } : {}),

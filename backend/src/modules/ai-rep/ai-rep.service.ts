@@ -20,6 +20,7 @@ import { getSettings, knowledgeMissing } from './ai-rep.settings';
 import { introEventMetadata } from './ai-rep.intro-test';
 import { AiRepStatus, CLOSED_LEAD_STATUSES } from './ai-rep.types';
 import { sendAsOwner } from './ai-rep.writer';
+import { isReengagedRun, reengageBlockedNow } from './ai-rep.reengage';
 import { rearmMessageWakeups } from './ai-rep.wakeups';
 
 const DAY = 24 * 60 * 60_000;
@@ -45,6 +46,11 @@ export interface ServiceActor {
 export interface EnrollOptions extends ServiceActor {
   /** Auto-assign and automation: no person to fall back on when the lead has no owner. */
   system?: boolean;
+  /**
+   * Phase 4 D5 (with "system" only): start a finished lead again. Only a run that ended with no response, is marked as
+   * allowed and was never started again before; the write is conditional, so two workers cannot both do it.
+   */
+  reengage?: boolean;
 }
 
 export interface EnrollResult {
@@ -131,8 +137,13 @@ async function enroll(tenantId: string, leadIds: string[], options: EnrollOption
 
   const skipAll = (reason: string): EnrollResult[] => ids.map((leadId) => ({ leadId, enrolled: false, reason }));
 
+  const reengage = options.reengage === true;
+  if (reengage && !options.system) throw new BadRequestError('Only the system can re-engage a lead');
+
   const settings = await getSettings(tenantId);
   if (!settings.enabled) return skipAll('AI Sales Rep is switched off');
+  if (reengage && settings.paused) return skipAll('AI Sales Rep is paused');
+  if (reengage && !settings.reengageEnabled) return skipAll('Re-engagement is switched off');
   const missing = knowledgeMissing(settings.knowledge);
   if (missing.length) return skipAll(`Business knowledge is not ready (missing: ${missing.join(', ')})`);
 
@@ -175,6 +186,8 @@ async function enroll(tenantId: string, leadIds: string[], options: EnrollOption
     const current = existingByLead.get(leadId);
     if (current && !REENROLLABLE.includes(current.status as AiRepStatus)) { skip('Already enrolled'); continue; }
     if (current && current.outcome === 'OPTED_OUT') { skip('Lead opted out of emails'); continue; }
+    const eligible = current?.status === 'COMPLETED' && current.outcome === 'NO_RESPONSE' && current.reengageAllowed && !current.reengagedAt;
+    if (reengage && (!eligible || !lead.email?.trim())) { skip('Lead cannot be re-engaged'); continue; }
 
     const owner = await resolveOwner(tenantId, lead, options);
     if (!owner) { skip('Lead has no owner'); continue; }
@@ -202,13 +215,18 @@ async function enroll(tenantId: string, leadIds: string[], options: EnrollOption
       leaseUntil: null,
       startedAt: now,
       endedAt: null,
+      reengageAllowed: false,
+      reengageCheckAt: null,
+      ...(reengage ? { reengagedAt: now } : {}),
     };
 
     let enrollment: Enrollment | null = null;
     try {
       if (current) {
         const reset = await prisma.aiRepEnrollment.updateMany({
-          where: { id: current.id, tenantId, status: { in: REENROLLABLE } },
+          where: reengage
+            ? { id: current.id, tenantId, status: 'COMPLETED', outcome: 'NO_RESPONSE', reengageAllowed: true, reengagedAt: null }
+            : { id: current.id, tenantId, status: { in: REENROLLABLE } },
           data: fields,
         });
         if (reset.count === 0) { skip('Already enrolled'); continue; }
@@ -224,8 +242,11 @@ async function enroll(tenantId: string, leadIds: string[], options: EnrollOption
     }
     if (!enrollment) { skip('Already enrolled'); continue; }
 
-    await logEvent(enrollment, 'ENROLLED', `AI Sales Rep started working on ${leadNameOf(lead)}`, {
-      metadata: { reenrolled: Boolean(current), enrolledByUserId: options.userId },
+    const summary = reengage
+      ? `AI Sales Rep started working on ${leadNameOf(lead)} again after a quiet period (re-engagement)`
+      : `AI Sales Rep started working on ${leadNameOf(lead)}`;
+    await logEvent(enrollment, 'ENROLLED', summary, {
+      metadata: { reenrolled: Boolean(current), enrolledByUserId: options.userId, ...(reengage ? { reengaged: true } : {}) },
     });
     results.push({ leadId, enrolled: true, enrollmentId: enrollment.id });
   }
@@ -236,6 +257,7 @@ interface PendingDraft {
   subject?: string;
   bodyText?: string;
   kind?: string;
+  stopPromise?: boolean;
 }
 
 /** Send the pending draft (optionally edited) after the guard says go. */
@@ -261,6 +283,10 @@ async function approve(
   });
   if (!lead) throw new NotFoundError('Lead not found');
   if (!lead.email) throw new BadRequestError('Lead has no email address');
+  if (isReengagedRun(enrollment)) {
+    const blocked = await reengageBlockedNow(enrollment, lead, new Date());
+    if (blocked) throw new BadRequestError(`Cannot send: ${blocked}`);
+  }
 
   // Claim the row so a double click or the worker cannot send the same draft twice.
   const now = new Date();
@@ -319,7 +345,7 @@ async function approve(
         channel: 'EMAIL',
         emailId: sent.id,
         // Phase 4 D2: the first email carries the intro version it was written with (stored on the enrollment with the draft).
-        metadata: { step: stepNumber, subject, ...(stepNumber === 1 ? introEventMetadata({ variant: enrollment.introVariant, testId: enrollment.introTestId }) : {}) },
+        metadata: { step: stepNumber, subject, stopPromise: draft.stopPromise === true, ...(stepNumber === 1 ? introEventMetadata({ variant: enrollment.introVariant, testId: enrollment.introTestId }) : {}) },
       });
       await prisma.lead.updateMany({ where: { id: lead.id, tenantId, status: 'NEW' }, data: { status: 'CONTACTED' } });
     }
@@ -557,6 +583,7 @@ async function list(tenantId: string, params: ListParams, actor: ServiceActor) {
       return {
         ...row,
         emailSteps: settings.emailSteps,
+        reengaged: isReengagedRun(row),
         lead: lead
           ? { id: lead.id, name: leadNameOf(lead), companyName: lead.companyName, email: lead.email }
           : null,
@@ -578,7 +605,7 @@ async function forLead(tenantId: string, leadId: string, actor: ServiceActor) {
     take: MAX_EVENTS_FOR_LEAD,
   });
   const { emailSteps } = await getSettings(tenantId);
-  return { enrollment: { ...enrollment, emailSteps }, events };
+  return { enrollment: { ...enrollment, emailSteps, reengaged: isReengagedRun(enrollment) }, events };
 }
 
 let initialized = false;

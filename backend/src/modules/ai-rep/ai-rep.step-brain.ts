@@ -8,6 +8,7 @@ import { logger } from '../../common/utils/logger';
 import { agentConfig } from '../ai-agent/agent-config';
 import { countTokens, openai } from '../ai-agent/agent-llm';
 import type { Enrollment } from './ai-rep.actions';
+import { isReengagedRun } from './ai-rep.reengage';
 import { knowledgeText } from './ai-rep.replies';
 import type { BrainLead } from './ai-rep.reply-brain';
 import { tagSafe } from './ai-rep.text';
@@ -50,6 +51,8 @@ export async function decideStep(input: {
   now: Date;
 }): Promise<StepDecision | null> {
   const { enrollment, lead, knowledge, planned, position, channels, now } = input;
+  // Phase 4 D5: the first step of a re-engaged run goes out as planned.
+  if (position === 0 && isReengagedRun(enrollment)) return null;
   try {
     const found = await prisma.aiRepEvent.findMany({
       where: { tenantId: enrollment.tenantId, enrollmentId: enrollment.id, type: { in: MEANINGFUL }, createdAt: { gte: enrollment.startedAt } },

@@ -152,7 +152,7 @@ describeDb('AI Sales Rep results API (P4 C2)', () => {
       const d = r.body.data;
       expect(r.body.success).toBe(true);
       expect(d.range).toEqual({ from: '2026-12-01', to: '2026-12-07', timezone: 'America/Toronto', days: 7 });
-      expect(Object.keys(d).sort()).toEqual(['bestTime', 'callTools', 'channels', 'cost', 'funnel', 'introTest', 'meetings', 'optOuts', 'products', 'range', 'steps', 'threadMatch', 'time', 'timeSaved']);
+      expect(Object.keys(d).sort()).toEqual(['bestTime', 'callTools', 'channels', 'cost', 'funnel', 'gaps', 'introTest', 'meetings', 'optOuts', 'products', 'range', 'reengage', 'steps', 'threadMatch', 'time', 'timeSaved']);
       expect(d.funnel.stages[0]).toMatchObject({ key: 'enrolled', count: 2 });
       expect(d.channels.email.sent).toBe(2);
       expect(d.cost.tokens).toBeNull();

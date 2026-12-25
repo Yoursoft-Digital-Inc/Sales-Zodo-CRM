@@ -4,6 +4,7 @@
 // Turn off with AI_REP_WORKER=off.
 import { sweepMeetings } from './booking/notices';
 import { purgeNoticeCaps } from './booking/limits';
+import { sweepReengagement } from './ai-rep.reengage';
 import { retryPendingDoNotCall } from './ai-rep.dnc';
 import { settleOrphanCalls } from './ai-rep.call-engine';
 import { purgeOldWebhookEvents } from './voice/voice-webhook';
@@ -204,6 +205,7 @@ export async function runMaintenance(now: Date = new Date()): Promise<void> {
             ['unconfirmed messages', () => reconcileUnknownMessages(now)],
             ['meeting confirmations and reminders', () => sweepMeetings(now)],
             ['booking counter cleanup', () => purgeNoticeCaps(now)],
+            ['re-engagement', () => sweepReengagement(now)],
         ];
         for (const [label, work] of steps) {
             try {

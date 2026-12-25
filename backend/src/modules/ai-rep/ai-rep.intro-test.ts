@@ -27,6 +27,7 @@ import { prisma } from '../../config/database';
 import { BadRequestError } from '../../common/errors/HttpErrors';
 import { logger } from '../../common/utils/logger';
 import { stripControl, tagSafe } from './ai-rep.text';
+import { isReengagedRun } from './ai-rep.reengage';
 
 export const INTRO_MIN_SENDS = 100;
 export const INTRO_TEXT_MAX = 500;
@@ -177,9 +178,11 @@ export interface IntroChoice {
  * A lead already assigned in the current test keeps its version (a retry after a failed write gets the same one).
  */
 export async function introForFirstEmail(
-  enrollment: { tenantId: string; introVariant?: string | null; introTestId?: string | null },
+  enrollment: { tenantId: string; introVariant?: string | null; introTestId?: string | null; startedAt?: Date | null; reengagedAt?: Date | null },
   random: () => number = Math.random,
 ): Promise<IntroChoice | null> {
+  // Phase 4 D5: a re-engaged run has its own opening and is left out of the test.
+  if (isReengagedRun(enrollment)) return null;
   try {
     return await chooseIntro(enrollment, random);
   } catch (error) {

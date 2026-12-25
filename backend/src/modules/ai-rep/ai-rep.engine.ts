@@ -20,6 +20,7 @@ import { handleOpenCall, runCallStep } from './ai-rep.call-engine';
 import { addWorkingDays, callTimeZone, check, GuardResult, GuardSettings, resolveTimeZone } from './ai-rep.guard';
 import { classifyReply, findNewReplies, FoundReply, ReplyClassification, SentContext } from './ai-rep.replies';
 import { nextReplyBatch } from './ai-rep.reply-batch';
+import { isReengagedRun, reengageAllowedAfterRun, reengageBlockedNow, writeReengageEmail } from './ai-rep.reengage';
 import { emailCount, nextPlanAction, planPosition, resolvePlan } from './ai-rep.plan';
 import { getSettings } from './ai-rep.settings';
 import { introEventMetadata, introForFirstEmail } from './ai-rep.intro-test';
@@ -816,6 +817,7 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       stopReason: null,
       endedAt: now,
       nextActionAt: null,
+      reengageAllowed: await reengageAllowedAfterRun(enrollment, settings),
     });
     await prisma.lead.updateMany({
       where: { id: lead.id, tenantId: enrollment.tenantId, status: { in: ['NEW', 'CONTACTED'] } },
@@ -825,6 +827,16 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       metadata: { outcome: 'NO_RESPONSE' },
     });
     return { outcome: 'completed' };
+  }
+
+  // Phase 4 D5: a lead that was started again is checked once more before every planned contact.
+  const reengaged = isReengagedRun(enrollment);
+  if (reengaged) {
+    const blocked = await reengageBlockedNow(enrollment, lead, now);
+    if (blocked) {
+      await stopEnrollment(enrollment, blocked, null, now);
+      return { outcome: 'blocked', detail: blocked };
+    }
   }
 
   // A call the lead asked for is a promise: it takes this step, whatever channel was planned here.
@@ -840,7 +852,8 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   let focus = '';
   const plannedStep = plan.steps[position];
   // Approve first: nothing may go out before the owner approved the first email, so that step is not changed.
-  const fixed = settings.mode === 'APPROVE_FIRST' && enrollment.step === 0;
+  // The first step of a re-engaged run is not changed either.
+  const fixed = (settings.mode === 'APPROVE_FIRST' && enrollment.step === 0) || (reengaged && position === 0);
   const pointless = plannedStep?.onlyIf === 'LAST_CALL_UNANSWERED' && !(await lastCallUnanswered(enrollment));
   const channels = plannedStep && !fixed && !pointless ? await possibleChannels(enrollment, lead, settings, plan.custom, now) : [];
   // A planned channel that is not possible is skipped by its own step, with the reason; it does not become one more email.
@@ -942,7 +955,7 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       })
     : [];
   // Phase 4 D2: the first email may use one of the owner's two intro versions (null when the intro test is off).
-  const intro = enrollment.step === 0 ? await introForFirstEmail(enrollment) : null;
+  const intro = enrollment.step === 0 && !reengaged ? await introForFirstEmail(enrollment) : null;
   // Stored before anything can fail, so every retry (the model, the mailbox, "not now") uses the same version. It counts as
   // a send in the report only once the email has gone.
   if (intro) {
@@ -951,12 +964,31 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId }, data: assigned });
     Object.assign(enrollment, assigned);
   }
-  const written = await writeStepEmail(enrollment, lead, { knowledge, emailSteps: Math.max(totalEmails, enrollment.step + 1), calls, introApproach: intro?.text, ...(focus ? { focus } : {}) });
+  const writerSettings = {
+    knowledge,
+    emailSteps: Math.max(totalEmails, enrollment.step + 1),
+    calls,
+    introApproach: intro?.text,
+    reengageEnabled: settings.reengageEnabled === true,
+    ...(focus ? { focus } : {}),
+  };
+  const { email: written, repeatedSubject } = await writeReengageEmail(enrollment, (extra) =>
+    writeStepEmail(enrollment, lead, { ...writerSettings, ...(extra ? { extraInstruction: extra } : {}) }),
+  );
   if (chosenProduct) {
     await assertLease(enrollment);
     await logEvent(enrollment, 'PRODUCT_CHOSEN', `AI Sales Rep chose to pitch ${chosenProduct.product}`, {
       metadata: { product: chosenProduct.product, reason: chosenProduct.reason },
     });
+  }
+
+  const draft = { subject: written.subject, bodyText: written.bodyText, bodyHtml: written.bodyHtml, kind: 'STEP', stopPromise: written.stopPromise };
+  if (repeatedSubject) {
+    await handOver(enrollment, lead, 'the new email repeats the subject of an earlier one, so it was not sent', {
+      draft,
+      data: { product: enrollment.product, productReason: enrollment.productReason },
+    });
+    return { outcome: 'waiting', detail: 'handover' };
   }
 
   // 10. Approve or send.
@@ -965,7 +997,7 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       product: enrollment.product,
       productReason: enrollment.productReason,
       status: 'PENDING_APPROVAL',
-      pendingDraft: { subject: written.subject, bodyText: written.bodyText, bodyHtml: written.bodyHtml, kind: 'STEP' },
+      pendingDraft: draft,
     });
     await logEvent(enrollment, 'DRAFT_READY', `AI Sales Rep wrote the first email to ${leadName(lead)}: waiting for approval`, {
       channel: 'EMAIL',
@@ -1001,7 +1033,7 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   await logEvent(enrollment, 'EMAIL_SENT', `AI Sales Rep sent email ${stepNumber} of ${Math.max(totalEmails, stepNumber)} to ${leadName(lead)}: ${written.subject}`, {
     channel: 'EMAIL',
     emailId: sent.id,
-    metadata: { step: stepNumber, subject: written.subject, ...introEventMetadata(intro) },
+    metadata: { step: stepNumber, subject: written.subject, stopPromise: written.stopPromise, ...introEventMetadata(intro) },
   });
   await prisma.lead.updateMany({
     where: { id: lead.id, tenantId: enrollment.tenantId, status: 'NEW' },

@@ -7447,6 +7447,9 @@ model AiRepSettings {
   bestCallTimeEnabled     Boolean @default(false) // Phase 4 D1: retry a missed call at the hour this business's leads answer most (needs 50 answered calls)
   introTest               Json? // Phase 4 D2: two versions of the first-email instruction { enabled, a, b, testId, startedAt, winner, ... }; null = off
   threadMatchEnabled      Boolean @default(false) // Phase 4 D3: also link a reply that answers an AI email by its thread headers, from any address
+  reengageEnabled         Boolean @default(false) // Phase 4 D5: write once more, after a quiet period, to a lead who never responded
+  reengageAfterDays       Int     @default(60) // 30 to 365, counted from the last contact
+  knowledgeGapsEnabled    Boolean @default(false) // Phase 4 D4: keep the questions the AI could not answer
   updatedByUserId     String?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
@@ -7480,6 +7483,9 @@ model AiRepEnrollment {
   bookingAttempts  Int       @default(0) // offers made in this run that did not end in a booked meeting
   introVariant     String? // Phase 4 D2: A | B, the first-email version this run got (null = no intro test)
   introTestId      String? // Phase 4 D2: the intro test it was assigned in (null after a winner was picked)
+  reengagedAt      DateTime? // Phase 4 D5: when it was started again automatically (kept for good); the current run is that one when >= startedAt
+  reengageAllowed  Boolean   @default(false) // set when a run ends with no response and may be started again; cleared by any new run
+  reengageCheckAt  DateTime? // when the sweep should look at it again
   leaseUntil       DateTime?
   startedAt        DateTime  @default(now())
   endedAt          DateTime?
@@ -7494,6 +7500,27 @@ model AiRepEnrollment {
   @@index([tenantId, status], map: "ai_rep_enrollment_tenant_status_idx")
   @@index([messageDueAt], map: "ai_rep_enrollment_message_due_idx")
   @@index([tenantId, introTestId, introVariant], map: "ai_rep_enrollment_intro_test_idx")
+  @@index([tenantId, reengageAllowed, endedAt], map: "ai_rep_enrollment_reengage_idx")
+}
+
+/// Phase 4 D4: a question the AI could not answer. Each time it was asked is a HANDOVER event with metadata.gapId.
+model AiRepKnowledgeGap {
+  id             String    @id @default(uuid())
+  tenantId       String
+  key            String // the question reduced to its words, for grouping
+  question       String // up to 300 characters
+  status         String    @default("OPEN") // OPEN | ANSWERED | DISMISSED
+  askedAgain     Boolean   @default(false) // asked again after it was answered
+  firstAskedAt   DateTime  @default(now())
+  lastAskedAt    DateTime  @default(now())
+  answeredAt     DateTime?
+  closedAt       DateTime?
+  closedByUserId String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([tenantId, key], map: "ai_rep_knowledge_gap_tenant_key")
+  @@index([tenantId, status, lastAskedAt], map: "ai_rep_knowledge_gap_status_idx")
 }
 
 model AiRepEvent {

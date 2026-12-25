@@ -62,7 +62,7 @@ d('AI Sales Rep results (P4 C1)', () => {
     const E2 = await enroll('Alpha', '2026-12-03T15:00:00Z', { outcome: 'INTERESTED' }, { status: 'QUALIFIED' });
     const E3 = await enroll('Beta', '2026-12-04T15:00:00Z', { outcome: 'NO_RESPONSE' });
     const E4 = await enroll('Beta', '2026-12-05T15:00:00Z');
-    const E5 = await enroll(null, '2026-12-06T15:00:00Z');
+    const E5 = await enroll(null, '2026-12-03T05:00:00Z'); // before its calls: the funnel counts this run only
     // --- the edges of the range in Toronto time
     const E6 = await enroll('Alpha', '2026-12-02T04:59:59Z'); // 1 Dec 23:59:59 local: in
     await enroll('Alpha', '2026-12-01T04:59:59Z'); // 30 Nov 23:59:59 local: out

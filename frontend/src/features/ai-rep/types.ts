@@ -63,6 +63,12 @@ export interface AiRepSettings {
   bookingEnabled: boolean;
   // Reply matching by thread (Phase 4 D3): also link replies from another address that answer an AI email. Off by default.
   threadMatchEnabled?: boolean;
+  // Re-engagement (Phase 4 D5): one more try, after a quiet period, for a lead who never responded. Off by default.
+  reengageEnabled?: boolean;
+  /** 30 to 365, default 60. */
+  reengageAfterDays?: number;
+  // Questions the AI could not answer (Phase 4 D4). Off by default.
+  knowledgeGapsEnabled?: boolean;
 }
 
 export type AiRepPlanChannel = "EMAIL" | "CALL" | "WHATSAPP" | "SMS";
@@ -121,6 +127,8 @@ export interface AiRepEnrollment {
   outcome: string | null;
   stopReason: string | null;
   pendingDraft: PendingDraft | null;
+  /** The current run was started by re-engagement (list rows and the lead's AI response). */
+  reengaged?: boolean;
   lead: { id: string; name: string; companyName: string | null; email: string | null } | null;
 }
 
@@ -389,4 +397,65 @@ export interface CallingStatus {
   platformMissing?: boolean;
   /** Calling stopped on this side (repeated failures or a Twilio account problem), whatever the platform's readiness says. */
   pause?: { paused: boolean; kind: "TWILIO_ACCOUNT_PROBLEM" | "OUTAGE" | null; reason: string | null; since: string | null };
+}
+
+// ---------------------------------------------------------------- Phase 4 D5: re-engagement
+
+/** Results "reengage" block, for the chosen period. */
+export interface ReengageReport {
+  enabled: boolean;
+  /** Leads started again. */
+  reengaged: number;
+  firstEmails: number;
+  replied: number;
+  interested: number;
+  meetings: number;
+  /** Finished leads that are waiting for their date. */
+  waiting: number;
+}
+
+// ---------------------------------------------------------------- Phase 4 D4: questions the AI could not answer
+
+export type AiRepGapStatus = "OPEN" | "ANSWERED" | "DISMISSED";
+
+export interface AiRepKnowledgeGapView {
+  id: string;
+  question: string;
+  status: AiRepGapStatus;
+  timesAsked: number;
+  leadCount: number;
+  firstAskedAt: string;
+  lastAskedAt: string;
+  /** Asked again after it was answered (it is OPEN again). */
+  askedAgain: boolean;
+  closedAt: string | null;
+  /** The newest leads that asked, at most 5. */
+  leads: Array<{ id: string; name: string }>;
+}
+
+/** POST /ai-rep/gaps/:id/answer (body { question, answer }), /dismiss and /restore. */
+export interface AiRepGapResponse {
+  gap: AiRepKnowledgeGapView;
+}
+
+/** GET /ai-rep/gaps?status=OPEN|ANSWERED|DISMISSED (default OPEN) */
+export interface AiRepGapList {
+  enabled: boolean;
+  /** Most asked first, at most 100. */
+  items: AiRepKnowledgeGapView[];
+  /** All questions with this status. */
+  total: number;
+}
+
+/** Results "gaps" block, for the chosen period. Every number is null while nothing has been measured. */
+export interface GapsReport {
+  enabled: boolean;
+  measured: boolean;
+  handovers: number | null;
+  questions: number | null;
+  leads: number | null;
+  openNow: number | null;
+  answered: number | null;
+  /** At most 5, most asked first. */
+  top: Array<{ id: string; question: string; timesAsked: number; leadCount: number; status: AiRepGapStatus }>;
 }
