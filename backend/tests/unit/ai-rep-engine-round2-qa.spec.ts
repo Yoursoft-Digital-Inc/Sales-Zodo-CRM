@@ -20,6 +20,7 @@ const logEvent = jest.fn();
 // A stateful enrollment row: updateMany applies its patch, findUnique returns a copy.
 let row: Record<string, unknown> = {};
 
+jest.mock('../../src/modules/ai-rep/ai-rep.stop-gate', () => require('./ai-rep-stop-gate-off'));
 jest.mock('../../src/config/database', () => ({
   prisma: {
     aiRepEnrollment: {

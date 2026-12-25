@@ -317,11 +317,29 @@ worth it.
   parser and engine), `frontend/src/features/ai-rep/reports/thread-match.test.tsx`,
   `frontend/src/features/ai-rep/components/ai-rep-thread-match-setting.test.tsx`.
 
-- Stop requests: before a batch of replies is handled, every earlier email in it is read on its own, so a "stop" behind a
-  newer message ends the run before anything is sent; an email that cannot be read then hands the lead to a person. A call result
-  that ends a run reads the unread emails too. An away message older than a text from the lead never brings the next contact
-  forward. Not covered yet: mail held back to the next check (one answer to the lead can go out first), mail that arrives after
-  a run ended or before a person stopped it, a lead added again, meeting reminders, and more than 20 unread emails of one kind.
+### Requests to stop as built
+
+Code `ai-rep.stop-gate.ts`, tests `ai-rep-p4-stops.db.test.ts`, table `AiRepMailCheck` (migration `20261226120000_add_ai_rep_mail_check`).
+
+- The check runs right before the AI contacts a lead: a planned email, call or message, an answer, a meeting offer, a meeting
+  reminder, an approval. Whatever ended an earlier run (a person, a booking, no response), a lead added again is checked at its
+  first contact. Confirmations, moves and cancellations are not checked. Messages a person sends are not checked.
+- What is read: received mail from the lead's own address (no switch), and mail from others in the AI's email threads only while
+  thread matching is on. Bounces, our own mail and our own people are left out before any limit.
+- Each email is read by the model once. The verdict (stop, clear, unreadable) is kept, and the reply handling writes the same
+  record, so it is not read again. A reply already classified before this release is taken as read.
+- A stop puts the address (and the other sender) on the do-not-email list; the run stops as `OPTED_OUT`. If a person takes the
+  address off the list, that same email does not block again.
+- Old mail: nothing older than 90 days before the AI first worked on the lead is looked at. Newer unread mail is read, never
+  assumed clear, newest first, at most 10 a lead a pass; the lead waits until all of it has been read.
+- A failed read holds the contact and is tried again after 5, 15, 60, then every 180 minutes. The lead's timeline (or activity)
+  says why, and the owner gets at most one notice a day. A reply that arrives while the model is down is kept unread and handled
+  later, not handed to a person. A reply the model answers but not usably still goes to a person, as before.
+- Inside one batch of replies, each earlier email is read on its own, so a stop behind a newer message is seen at once. A call
+  result that ends a run reads the unread emails after the webhook has been answered.
+- With the AI Sales Rep off for a business nothing is read; a stop found earlier still holds its reminders.
+- Limits: an email that can never be read holds that lead until a person deletes it or marks the lead do not contact. Only mail
+  synced into the CRM is seen. An away message older than a newer text never brings the next contact forward.
 
 ### D4 as built (questions the AI could not answer)
 

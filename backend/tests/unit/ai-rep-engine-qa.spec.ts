@@ -23,6 +23,7 @@ const suppress = jest.fn();
 const notify = jest.fn();
 const taskCreate = jest.fn();
 
+jest.mock('../../src/modules/ai-rep/ai-rep.stop-gate', () => require('./ai-rep-stop-gate-off'));
 jest.mock('../../src/config/database', () => ({
   prisma: {
     aiRepEnrollment: {

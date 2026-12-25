@@ -5,6 +5,7 @@
 
 import { bookingActive, bookingStep, readOffered, stripQuoted } from './booking/booking.engine';
 import { fillEmptyBodies } from './ai-rep.email-text';
+import { blockAfterStop, holdUnread, modelUnavailable, nextReadAt, readChecks, readForStop, recordRead, stopGate, type GateInput } from './ai-rep.stop-gate';
 import { gapCandidate } from './ai-rep.gaps';
 import { CallFacts, decideReply } from './ai-rep.reply-brain';
 import { decideStep } from './ai-rep.step-brain';
@@ -135,6 +136,23 @@ export function guardSettings(settings: Settings): GuardSettings {
     maxPerTenantPerDay: settings.maxPerTenantPerDay,
     allowPersonalEmails: settings.allowPersonalEmails,
   };
+}
+
+const gateInput = (enrollment: Enrollment, lead: EngineLead, settings: Settings, now: Date): GateInput => ({ tenantId: enrollment.tenantId, lead, enrollment, settings, now });
+
+/** Right before a contact: the guard, then whether an unhandled email asks to stop. */
+async function allowed(settings: Settings, cfg: GuardSettings, enrollment: Enrollment, lead: EngineLead, now: Date): Promise<GuardResult> {
+  const verdict = await check(cfg, enrollment, lead, now);
+  if (!verdict.ok) return verdict;
+  const gate = await stopGate(gateInput(enrollment, lead, settings, now));
+  return gate.ok ? verdict : gate;
+}
+
+/** An email that could not be read: nothing is done with it or planned until it can be. */
+async function waitForReading(enrollment: Enrollment, retryAt: Date): Promise<EngineResult> {
+  const later = enrollment.status === 'ACTIVE' && (!enrollment.nextActionAt || enrollment.nextActionAt.getTime() < retryAt.getTime());
+  await save(enrollment, later ? { nextActionAt: retryAt } : {});
+  return { outcome: 'retry_later', detail: retryAt.toISOString() };
 }
 
 /** Emails already sent by the AI to this lead, oldest first, for the classifier's context. */
@@ -336,7 +354,7 @@ async function thinkAndAct(ctx: {
       const later = request.at.getTime() - now.getTime() > SOON_MS;
       let confirmed: Prisma.AiRepEnrollmentUpdateManyMutationInput = {};
       // A call that is not right now is confirmed by email, when an email may go out now.
-      if (later && settings.mode !== 'APPROVE_FIRST' && (await check(guardCfg, enrollment, lead, now)).ok) {
+      if (later && settings.mode !== 'APPROVE_FIRST' && (await allowed(settings, guardCfg, enrollment, lead, now)).ok) {
         await assertLease(enrollment);
         const sent = await sendAsOwner(enrollment, lead, { subject: replySubject(newest.subject), bodyText: callNote(lead.firstName, request) });
         await logEvent(enrollment, 'AUTO_REPLIED', `AI Sales Rep told ${leadName(lead)} when it will call`, { channel: 'EMAIL', emailId: sent.id, metadata: { callAt: request.at.toISOString() } });
@@ -366,7 +384,7 @@ async function thinkAndAct(ctx: {
   if (settings.mode === 'APPROVE_FIRST') return toPerson(`the AI wrote an answer for you to approve: ${thinking}`, draft);
   if ((await countAutoAnswers(enrollment)) >= MAX_THOUGHT_ANSWERS) return toPerson(`the AI already answered ${MAX_THOUGHT_ANSWERS} times: ${thinking}`, draft);
 
-  const guard = await check(guardCfg, enrollment, lead, now);
+  const guard = await allowed(settings, guardCfg, enrollment, lead, now);
   if (guard.ok) {
     await sendAnswer(enrollment, lead, answer, guardCfg, timeZone, now, { lastInboundAt, ...(planned && !keepCallAt ? { nextActionType: 'EMAIL' } : {}) }, keepCallAt);
     if (hot) await notifyOwner(enrollment, `${leadName(lead)} is interested`, `The AI answered: ${thinking}`);
@@ -393,18 +411,27 @@ async function thinkAndAct(ctx: {
   }
 }
 
-/** For an ending outside this file (a call result): read the emails still unread, as readAfterEnd does. */
-export async function readEmailsAfterEnd(tenantId: string, enrollmentId: string): Promise<void> {
-  try {
+const readingAfterEnd = new Map<string, Promise<void>>();
+
+/**
+ * For an ending outside this file (a call result): reads the emails still unread, as readAfterEnd does. The caller need not
+ * wait for it (a webhook must answer quickly): whoever looks at the run next does.
+ */
+export function readEmailsAfterEnd(tenantId: string, enrollmentId: string): Promise<void> {
+  const work = (async () => {
     const enrollment = await prisma.aiRepEnrollment.findFirst({ where: { id: enrollmentId, tenantId, status: { in: ['COMPLETED', 'STOPPED'] } } });
     if (!enrollment) return;
     const lead = (await prisma.lead.findFirst({ where: { id: enrollment.leadId, tenantId }, select: LEAD_SELECT })) as EngineLead | null;
     if (!lead) return;
     const settings = await getSettings(tenantId);
     await readAfterEnd(enrollment, lead, settings, () => findNewReplies(enrollment, lead, { byThread: settings.threadMatchEnabled === true }));
-  } catch (error) {
-    logger.warn('[AI Rep] could not read the emails left after the run ended', { enrollmentId, error: (error as Error).message });
-  }
+  })()
+    .catch((error) => {
+      logger.warn('[AI Rep] could not read the emails left after the run ended', { enrollmentId, error: (error as Error).message });
+    })
+    .finally(() => readingAfterEnd.delete(enrollmentId));
+  readingAfterEnd.set(enrollmentId, work);
+  return work;
 }
 
 /** The newest reply first; earlier ones follow, marked as context. */
@@ -447,7 +474,13 @@ async function readAfterEnd(
     for (const reply of replies) {
       const from = reply.fromAddress.trim().toLowerCase();
       if (stoppers.has(from)) continue;
-      const result = alreadyRead?.get(reply.id) ?? (await classifyReply(tenantId, { reply: replyText([reply]), sent, knowledge }));
+      let result = alreadyRead?.get(reply.id);
+      if (!result) {
+        result = await classifyReply(tenantId, { reply: replyText([reply]), sent, knowledge });
+        if (result.category === 'unsubscribe') await blockAfterStop(tenantId, lead.email, reply.fromAddress);
+        // The run is over, so a failed read sets no pause: the next contact of this lead reads it at once.
+        await recordRead(tenantId, lead.id, reply, result, new Date(0));
+      }
       if (result.category === 'unsubscribe') {
         stoppers.set(from, reply);
         shown = { reply, result };
@@ -486,13 +519,10 @@ async function readAfterEnd(
   }
 }
 
-/** The classifier's answer when it could not read a message (model down, unreadable reply). */
-const notRead = (result: ReplyClassification) => result.category === 'other' && !result.confident && !result.summary;
-
 /**
  * Only the newest email of a batch is classified with the others as context, so a request to stop in an earlier one would
- * be lost. Each earlier one is read on its own first. A request to stop ends the run; a
- * message that cannot be read hands the lead to a person. Null when the batch can be handled as usual.
+ * be lost. Each earlier one is read on its own first. A request to stop ends the run; a message that cannot be read holds
+ * everything until it can. Null when the batch can be handled as usual.
  */
 async function stopAmongUnread(
   enrollment: Enrollment,
@@ -505,35 +535,38 @@ async function stopAmongUnread(
   const others = batch.slice(0, -1);
   if (!others.length) return null;
   const tenantId = enrollment.tenantId;
-  await fillEmptyBodies(tenantId, others);
-  const knowledge = settings.knowledge as AiRepKnowledge;
-  const sent = await sentContext(enrollment);
+  const input = gateInput(enrollment, lead, settings, now);
+  const known = await readChecks(tenantId, others.map((r) => r.id));
   const read = new Map<string, ReplyClassification>();
   let stop = false;
-  let failed = false;
+  let retryAt: Date | null = null;
   for (const reply of others) {
-    const result = await classifyReply(tenantId, { reply: replyText([reply]), sent, knowledge });
-    read.set(reply.id, result);
-    if (result.category === 'unsubscribe') stop = true;
-    else if (notRead(result)) failed = true;
+    const before = known.find((row) => row.emailId === reply.id);
+    if (before && before.verdict !== 'UNREADABLE') {
+      stop = stop || before.verdict === 'STOP';
+      continue;
+    }
+    if (before?.nextTryAt && before.nextTryAt.getTime() > now.getTime()) {
+      retryAt = before.nextTryAt;
+      continue;
+    }
+    const done = await readForStop(input, reply);
+    read.set(reply.id, done.result);
+    if (done.result.category === 'unsubscribe') stop = true;
+    else if (done.retryAt) retryAt = done.retryAt;
+    if (modelUnavailable(done.result)) break;
   }
-  if (!stop && !failed) return null;
+  if (!stop && !retryAt) return null;
   await assertLease(enrollment);
   if (stop) {
-    // The addresses are blocked first; readAfterEnd then records every unread message and tells the owner.
+    // The addresses are blocked already; readAfterEnd records every unread message and tells the owner.
     if (lead.email) await outreachService.suppress(tenantId, lead.email, 'UNSUBSCRIBED', 'ai-rep');
-    for (const reply of others) {
-      if (reply.matchedBy === 'THREAD' && read.get(reply.id)?.category === 'unsubscribe') await outreachService.suppress(tenantId, reply.fromAddress, 'UNSUBSCRIBED', 'ai-rep');
-    }
     await stopEnrollment(enrollment, 'The lead asked not to be emailed again', 'OPTED_OUT', now);
     await readAfterEnd(enrollment, lead, settings, async () => unread, read);
     return { outcome: 'reply', detail: 'unsubscribe' };
   }
-  const lastInboundAt = batch[batch.length - 1].at;
-  const threadIds = batch.filter((r) => r.matchedBy === 'THREAD').map((r) => r.id);
-  if (threadIds.length) await prisma.email.updateMany({ where: { tenantId, id: { in: threadIds }, leadId: null }, data: { leadId: lead.id } });
-  await handOver(enrollment, lead, 'sent several messages and the AI could not read all of them: check whether they ask to stop', { lastInboundAt });
-  return { outcome: 'reply', detail: 'handover' };
+  await holdUnread(input, retryAt as Date);
+  return waitForReading(enrollment, retryAt as Date);
 }
 
 async function handleReplies(
@@ -552,6 +585,10 @@ async function handleReplies(
   // When the lead wrote too, only the lead's own words decide and are acted on.
   const deciding = otherSender ? replies : replies.filter((r) => r.matchedBy !== 'THREAD');
   await fillEmptyBodies(enrollment.tenantId, replies);
+  const input = gateInput(enrollment, lead, settings, now);
+  // The model was down the last time this email was tried: not before its time, so an outage costs little.
+  const due = await nextReadAt(enrollment.tenantId, newest.id);
+  if (due && due.getTime() > now.getTime()) return waitForReading(enrollment, due);
   const gaps = settings.knowledgeGapsEnabled === true;
   const result: ReplyClassification = await classifyReply(enrollment.tenantId, {
     reply: replyText(deciding),
@@ -559,6 +596,15 @@ async function handleReplies(
     knowledge,
     ...(gaps ? { gaps } : {}),
   });
+  // An outage holds the email and tries again; it does not hand every lead to a person.
+  if (modelUnavailable(result)) {
+    const retryAt = (await recordRead(enrollment.tenantId, lead.id, newest, result, now)) ?? new Date(now.getTime() + 5 * 60_000);
+    await assertLease(enrollment);
+    await holdUnread(input, retryAt);
+    return waitForReading(enrollment, retryAt);
+  }
+  if (result.category === 'unsubscribe') await blockAfterStop(enrollment.tenantId, lead.email, newest.matchedBy === 'THREAD' ? newest.fromAddress : '');
+  await recordRead(enrollment.tenantId, lead.id, newest, result, now);
   /** D4: the classifier's unanswered question, for the hand-overs below that happen because an answer is missing. */
   const missing = gapCandidate(result.unansweredQuestion, { knowledge, lead, reply: deciding.map((r) => `${r.subject}\n${r.bodyText}`).join('\n') });
   const threadIds = replies.filter((r) => r.matchedBy === 'THREAD').map((r) => r.id);
@@ -654,7 +700,7 @@ async function handleReplies(
       else if (enrollment.status !== 'ACTIVE') reason = `asked a question while the AI was not working this lead: ${summary}`;
 
       if (!reason) {
-        const guard = await check(guardCfg, enrollment, lead, now);
+        const guard = await allowed(settings, guardCfg, enrollment, lead, now);
         if (guard.ok) {
           await assertLease(enrollment);
           const sent = await sendAsOwner(enrollment, lead, { subject: result.answer!.subject, bodyText: result.answer!.body });
@@ -896,6 +942,10 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     return { outcome: 'not_due' };
   }
 
+  // 5a. Before anything planned: an email that asks to stop and was not acted on (held back, after an earlier run, ...).
+  const gate = await stopGate(gateInput(enrollment, lead, settings, now));
+  if (!gate.ok) return guardStop(enrollment, lead, gate, now);
+
   // 5b. An answer to the lead that waited for the sending hours goes before any planned step.
   const answer = waitingAnswer(enrollment);
   if (answer) {
@@ -1117,7 +1167,7 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   }
 
   // Right before sending: the guard again, this time counting the send against the tenant's daily limit.
-  const sendGuard = await check(guardSettings(settings), enrollment, lead, now);
+  const sendGuard = await allowed(settings, guardSettings(settings), enrollment, lead, now);
   if (!sendGuard.ok) return guardStop(enrollment, lead, sendGuard, now);
   // Phase 4 D5: an opt-out by text or WhatsApp can arrive while the email is being written.
   if (reengaged) {
@@ -1191,6 +1241,7 @@ export async function processEnrollment(id: string, now: Date = new Date()): Pro
   if (!enrollment) return { outcome: 'missing' };
   attachLease(enrollment);
   if (enrollment.status === 'COMPLETED' || enrollment.status === 'STOPPED') {
+    await readingAfterEnd.get(id);
     if (enrollment.leaseUntil) await save(enrollment, {});
     return { outcome: 'finished' };
   }

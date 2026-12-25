@@ -1,0 +1,10 @@
+// For unit tests with a mocked database: the request-to-stop check (tested against a real one in
+// tests/integration/ai-rep-p4-stops.db.test.ts) finds nothing.
+export const stopGate = async () => ({ ok: true as const });
+export const readForStop = async () => ({ result: { category: 'other', summary: 'read', answer: null, confident: true }, retryAt: null });
+export const recordRead = async () => null;
+export const blockAfterStop = async () => undefined;
+export const holdUnread = async () => ({ ok: true as const });
+export const nextReadAt = async () => null;
+export const readChecks = async () => [];
+export const modelUnavailable = () => false;

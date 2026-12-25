@@ -61,6 +61,12 @@ export interface SentContext {
   bodyText: string;
 }
 
+/** Answers given because the model could not be reached at all (not because of what it said). */
+const unavailable = new WeakSet<ReplyClassification>();
+export const modelUnavailable = (result: ReplyClassification) => unavailable.has(result);
+/** The classifier could not read the message: model down, refusal or unreadable answer. Never means "nothing to stop for". */
+export const notRead = (result: ReplyClassification) => result.category === 'other' && !result.confident && !result.summary;
+
 const FALLBACK: ReplyClassification = { category: 'other', summary: '', answer: null, confident: false };
 
 /**
@@ -91,8 +97,16 @@ export function isMailSystemAddress(address: string | null | undefined): boolean
   return !local || local === 'mailer-daemon' || local === 'postmaster' || local.startsWith('microsoftexchange');
 }
 
+/** Mail that is never anyone's reply, excluded in the query so it cannot use up a limit. */
+export const NOT_MAIL_SYSTEM: Prisma.EmailWhereInput[] = [
+  { NOT: { fromAddress: '' } },
+  ...['mailer-daemon', 'postmaster', 'microsoftexchange'].map((name) => ({ NOT: { fromAddress: { startsWith: name, mode: 'insensitive' as const } } })),
+];
+/** Thread-matched rows looked at before our own mail and our own people are dropped from them. */
+const MAX_THREAD_ROWS = 500;
+
 /** Newest received emails matching `match` since `since` (receivedAt, else createdAt), at most MAX_FOUND. `match` must not use OR at its top level. */
-async function receivedSince(tenantId: string, since: Date, match: Prisma.EmailWhereInput): Promise<ReplyRow[]> {
+async function receivedSince(tenantId: string, since: Date, match: Prisma.EmailWhereInput, limit = MAX_FOUND): Promise<ReplyRow[]> {
   const base: Prisma.EmailWhereInput = { tenantId, status: 'RECEIVED', deletedAt: null, ...match };
   // The time of a reply is receivedAt, else createdAt. Prisma cannot sort on that
   // expression, so: newest rows with a receivedAt first (nulls last), and if that
@@ -102,14 +116,14 @@ async function receivedSince(tenantId: string, since: Date, match: Prisma.EmailW
     where: { ...base, OR: [{ receivedAt: { gt: since } }, { receivedAt: null, createdAt: { gt: since } }] },
     select: REPLY_SELECT,
     orderBy: [{ receivedAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
-    take: MAX_FOUND,
+    take: limit,
   });
-  if (rows.length >= MAX_FOUND) {
+  if (rows.length >= limit) {
     const noReceived: ReplyRow[] = await prisma.email.findMany({
       where: { ...base, receivedAt: null, createdAt: { gt: since } },
       select: REPLY_SELECT,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: MAX_FOUND,
+      take: limit,
     });
     const seenIds = new Set(rows.map((r) => r.id));
     for (const r of noReceived) if (!seenIds.has(r.id)) rows.push(r);
@@ -122,7 +136,7 @@ async function receivedSince(tenantId: string, since: Date, match: Prisma.EmailW
  * "id", as headers are not always written the same way), and the addresses they were sent from. An earlier run counts too:
  * a new reply to an old AI email is still about this lead (as a new email from the lead's own address is).
  */
-async function sentThreadIds(enrollment: ReplyEnrollment): Promise<{ ids: string[]; senders: string[] }> {
+export async function sentThreadIds(enrollment: ReplyEnrollment): Promise<{ ids: string[]; senders: string[] }> {
   if (!enrollment.id) return { ids: [], senders: [] };
   const events = await prisma.aiRepEvent.findMany({
     where: {
@@ -162,7 +176,7 @@ const WATCHED_STATUSES = ['ACTIVE', 'PENDING_APPROVAL', 'WAITING_HUMAN', 'PAUSED
  * mailboxes (the owner's own copy in the thread, a teammate's), and other leads of this tenant that the AI is working
  * (their reply is found by their own address, in their own enrollment, so it is never handled twice).
  */
-async function excludedAddresses(tenantId: string, addresses: string[], leadId?: string): Promise<Set<string>> {
+export async function excludedAddresses(tenantId: string, addresses: string[], leadId?: string): Promise<Set<string>> {
   const wanted = [...new Set(addresses.map((a) => a.trim().toLowerCase()).filter(Boolean))];
   if (!wanted.length) return new Set();
   const insensitive = wanted.map((a) => ({ equals: literalIlike(a), mode: 'insensitive' as const }));
@@ -214,7 +228,7 @@ export async function findNewReplies(enrollment: ReplyEnrollment, lead: ReplyLea
   if (options.byThread) {
     const { ids, senders } = await sentThreadIds(enrollment);
     if (ids.length) {
-      const rows = (await receivedSince(enrollment.tenantId, since, { AND: [{ OR: [{ threadId: { in: ids } }, { referenceIds: { hasSome: ids } }] }] }))
+      const rows = (await receivedSince(enrollment.tenantId, since, { AND: [{ OR: [{ threadId: { in: ids } }, { referenceIds: { hasSome: ids } }] }, ...NOT_MAIL_SYSTEM] }, MAX_THREAD_ROWS))
         .filter((r) => !found.has(r.id) && !isMailSystemAddress(r.fromAddress) && !sameAddress(r.fromAddress, email) && !senders.some((s) => sameAddress(s, r.fromAddress)));
       const own = rows.length ? await excludedAddresses(enrollment.tenantId, rows.map((r) => r.fromAddress), lead.id) : new Set<string>();
       for (const r of rows) if (!own.has((r.fromAddress || '').trim().toLowerCase())) add(r, 'THREAD');
@@ -297,6 +311,7 @@ export async function classifyReply(
 ): Promise<ReplyClassification> {
   const neverSay = (input.knowledge.neverSay || []).filter((t) => typeof t === 'string' && t.trim());
   const reply = (input.reply || '').slice(0, MAX_REPLY_CHARS);
+  let reached = false;
   try {
     const sent = (input.sent || [])
       .slice(-MAX_SENT_CONTEXT)
@@ -315,6 +330,7 @@ export async function classifyReply(
         { role: 'user', content: user },
       ],
     });
+    reached = true;
     await countTokens(tenantId, response.usage);
     const message = response.choices[0]?.message;
     if (!message?.content || message.refusal) return { ...FALLBACK };
@@ -337,6 +353,8 @@ export async function classifyReply(
     return { category: parsed.category, summary: typeof parsed.summary === 'string' ? parsed.summary : '', answer, confident, ...(input.gaps ? gapAnswer(parsed) : {}) };
   } catch (error) {
     logger.warn(`AI Rep reply classification failed: ${error instanceof Error ? error.message : 'unknown error'}`);
-    return { ...FALLBACK };
+    const fallback = { ...FALLBACK };
+    if (!reached) unavailable.add(fallback);
+    return fallback;
   }
 }

@@ -25,6 +25,7 @@ import { getSettings } from './ai-rep.settings';
 import { AiRepKnowledge, AiRepOutcome, AiRepPlanStep } from './ai-rep.types';
 import { chooseProduct } from './ai-rep.writer';
 import { sendGuarded, wentOut } from './messaging/messaging-send';
+import { stopGate } from './ai-rep.stop-gate';
 import { suppressLeadNumbers } from './messaging/messaging-health';
 import type { MessagingChannel } from './messaging/messaging-connection';
 
@@ -514,6 +515,19 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
         reason = `asked another question (the AI answers at most ${MAX_AUTO_ANSWERS_PER_DAY} a day): ${summary}`;
       }
       if (!reason) {
+        const gate = await stopGate({ tenantId: enrollment.tenantId, lead, enrollment, settings, now });
+        if (!gate.ok) {
+          if ('retryAt' in gate) {
+            // The messages stay unhandled and are answered once the email has been read.
+            await save(enrollment, { messageDueAt: gate.retryAt });
+            return { outcome: 'waiting', detail: 'answer_later' };
+          }
+          await markHandled();
+          await clearDue(enrollment);
+          await save(enrollment, {});
+          await stopEnrollment(enrollment, gate.reason, gate.outcome, now);
+          return { outcome: 'reply', detail: 'blocked' };
+        }
         const sent = await sendGuarded({
           tenantId: enrollment.tenantId,
           settings: guardCfg,

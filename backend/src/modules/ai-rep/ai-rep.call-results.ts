@@ -417,7 +417,8 @@ export async function applyCallResult(
   // A result that ended the run: a finished run is not checked again, so unread emails (a "stop") are read now.
   // Loaded here because the engine itself imports this file.
   const { readEmailsAfterEnd } = await import('./ai-rep.engine');
-  await readEmailsAfterEnd(tenantId, enrollment.id);
+  // Not awaited: reading asks the model, and the webhook must answer quickly.
+  void readEmailsAfterEnd(tenantId, enrollment.id);
   return { acted: true };
 }
 

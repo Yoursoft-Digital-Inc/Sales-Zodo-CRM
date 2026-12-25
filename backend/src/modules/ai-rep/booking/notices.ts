@@ -3,6 +3,7 @@
 // immediate hooks missed (a restart, a closed sending window, a failed send), so a booked meeting is always confirmed
 // and reminded once, never twice: each message has a claim on the meeting row (confirmedAt, reminder24SentAt,
 // reminder1SentAt) and, on SMS and WhatsApp, an idempotency key.
+import { stopGate } from '../ai-rep.stop-gate';
 import { prisma } from '../../../config/database';
 import { logger } from '../../../common/utils/logger';
 import { guardSettings } from '../ai-rep.engine';
@@ -85,6 +86,12 @@ export async function sendNotice(meeting: MeetingRow, kind: NoticeKind, now: Dat
       default: return reminderText(ctx, meeting.startsAt, manage, channel, 1, now);
     }
   };
+  // A reminder is the AI writing on its own: held or stopped like any other contact. The other notices answer the lead.
+  if (kind.startsWith('REMINDER')) {
+    const enrollment = meeting.enrollmentId ? await prisma.aiRepEnrollment.findFirst({ where: { id: meeting.enrollmentId, tenantId: meeting.tenantId } }) : null;
+    const gate = await stopGate({ tenantId: meeting.tenantId, lead: { id: lead?.id ?? `meeting:${meeting.id}`, email: lead?.email || meeting.guestEmail }, enrollment, settings, now });
+    if (!gate.ok) return 'retryAt' in gate ? { status: 'not_now', retryAt: gate.retryAt } : { status: 'blocked', reason: gate.reason };
+  }
   const key = `meeting:${meeting.id}:${kind}:${meeting.startsAt.getTime()}`;
   const base = { tenantId: meeting.tenantId, ownerUserId: meeting.ownerUserId, ownerEmployeeId: meeting.ownerEmployeeId, lead, guestEmail: meeting.guestEmail, guestTimezone: timeZone, guards, now };
   const channel = channelOf(meeting);

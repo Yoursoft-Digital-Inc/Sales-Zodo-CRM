@@ -1,5 +1,5 @@
 /**
- * Stop requests among several unread emails, and the outcome of a re-engaged run stopped by an opt-out.
+ * A request to stop that nobody acted on is noticed before the AI next contacts the lead.
  * Runs only when AI_REP_QA_DATABASE_URL equals DATABASE_URL (a THROWAWAY database).
  */
 import { randomUUID } from 'crypto';
@@ -7,15 +7,29 @@ import { cleanOwners, dbEnabled, seedOwner, SeededOwner } from './ai-rep-p4-help
 
 process.env.OPENAI_API_KEY = process.env.OPENAI_API_KEY || 'test-key-not-used';
 jest.mock('../../src/config/redis', () => ({ getRedisClient: () => null }));
+
+let modelDown = false;
+let slow: Promise<void> | null = null;
+/** The text of every email the model was asked to classify. */
+const reads: string[] = [];
 jest.mock('../../src/modules/ai-agent/agent-llm', () => ({
   countTokens: jest.fn(async () => undefined),
   openai: () => ({
     chat: {
       completions: {
         create: jest.fn(async (args: any) => {
-          const reply = String(args.messages[args.messages.length - 1].content).split('<reply>')[1]?.split('</reply>')[0] ?? '';
-          if (reply.includes('UNREADABLE')) throw new Error('model down for this one');
-          const out = { category: reply.includes('STOPNOW') ? 'unsubscribe' : 'question', summary: 'wrote', answer: { subject: 'Re: Hello', body: 'It is 10 dollars.' }, confident: true };
+          const name = String(args.response_format?.json_schema?.name);
+          const user = String(args.messages[args.messages.length - 1].content);
+          let out: Record<string, unknown> = {};
+          if (name === 'ai_rep_reply') {
+            const reply = user.split('<reply>')[1].split('</reply>')[0].split('--- Earlier')[0];
+            reads.push(reply);
+            if (slow) await slow;
+            if (modelDown) throw new Error('model down');
+            const category = reply.includes('STOPNOW') ? 'unsubscribe' : reply.includes('AWAY') ? 'out_of_office' : 'question';
+            out = { category, summary: 'wrote', answer: category === 'question' ? { subject: 'Re: Hello', body: 'It is 10 dollars.' } : null, confident: true };
+          } else if (name === 'ai_rep_message_reply') out = { category: 'question', summary: 'asked', answer: 'It is 10 dollars.', confident: true, stopAll: false };
+          else if (name === 'email_draft') out = { subject: 'Following up', body: 'Just checking in.' };
           return { usage: null, choices: [{ message: { content: JSON.stringify(out) } }] };
         }),
       },
@@ -24,7 +38,19 @@ jest.mock('../../src/modules/ai-agent/agent-llm', () => ({
 }));
 const outbox: string[] = [];
 jest.mock('../../src/modules/emails/emails.service', () => ({
-  emailsService: { sendEmail: jest.fn(async (_t: string, _u: string, data: any) => { outbox.push(data.toAddresses[0].email); return { id: require('crypto').randomUUID() }; }) },
+  emailsService: {
+    sendEmail: jest.fn(async (tenantId: string, userId: string, data: any) => {
+      const { prisma } = require('../../src/config/database');
+      outbox.push(data.toAddresses[0].email);
+      const row = await prisma.email.create({ data: { tenantId, mailboxOwnerUserId: userId, messageId: `<s-${require('crypto').randomUUID()}@t>`, fromAddress: 'rep@ourco.test', toAddresses: data.toAddresses, subject: data.subject, bodyText: data.bodyText, status: 'SENT', folder: 'SENT' } });
+      return { id: row.id };
+    }),
+  },
+}));
+const texts: string[] = [];
+jest.mock('../../src/modules/ai-rep/messaging/messaging-send', () => ({
+  ...jest.requireActual('../../src/modules/ai-rep/messaging/messaging-send'),
+  sendGuarded: jest.fn(async (p: any) => { texts.push(p.body); return { status: 'sent', message: { id: 'm' } }; }),
 }));
 jest.mock('../../src/modules/ai-rep/ai-rep.step-brain', () => ({ decideStep: jest.fn(async () => null) }));
 jest.mock('../../src/modules/ai-rep/ai-rep.guard', () => ({
@@ -35,67 +61,285 @@ jest.mock('../../src/modules/ai-rep/ai-rep.guard', () => ({
 
 const d = dbEnabled() ? describe : describe.skip;
 
-d('AI Rep P4: stop requests among unread emails', () => {
+d('AI Rep P4: a request to stop is noticed before the next contact', () => {
   jest.setTimeout(120_000);
   /* eslint-disable @typescript-eslint/no-var-requires */
   const { prisma } = require('../../src/config/database');
   const { processEnrollment } = require('../../src/modules/ai-rep/ai-rep.engine');
+  const { aiRepService } = require('../../src/modules/ai-rep/ai-rep.service');
+  const { sendNotice } = require('../../src/modules/ai-rep/booking/notices');
+  const { applyCallResult } = require('../../src/modules/ai-rep/ai-rep.call-results');
   /* eslint-enable @typescript-eslint/no-var-requires */
   const owners: SeededOwner[] = [];
   const NOW = new Date('2026-12-09T15:00:00Z');
+  const DUE = new Date('2026-12-20T15:00:00Z');
+  const after = (minutes: number, from = DUE) => new Date(from.getTime() + minutes * 60_000);
 
   afterAll(async () => {
-    for (const o of owners) await prisma.email.deleteMany({ where: { tenantId: o.tenantId } });
+    for (const o of owners) {
+      await prisma.aiRepMailCheck.deleteMany({ where: { tenantId: o.tenantId } });
+      await prisma.aiRepMeeting.deleteMany({ where: { tenantId: o.tenantId } });
+      await prisma.email.deleteMany({ where: { tenantId: o.tenantId } });
+    }
     await cleanOwners(prisma, owners);
     await prisma.$disconnect();
   });
-  beforeEach(() => { outbox.length = 0; });
+  beforeEach(() => { outbox.length = 0; texts.length = 0; reads.length = 0; modelDown = false; slow = null; });
 
-  async function world(enrollment: Record<string, unknown> = {}) {
+  async function world(enrollment: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) {
     const o = await seedOwner(prisma, { timezone: 'America/Toronto' });
     owners.push(o);
     await prisma.aiRepSettings.create({
-      data: { tenantId: o.tenantId, enabled: true, mode: 'AUTOPILOT', sendDays: [0, 1, 2, 3, 4, 5, 6], knowledge: { pitch: 'CRMs', callToAction: 'a call', products: [{ name: 'Zodo CRM', description: 'a CRM' }] } },
+      data: { tenantId: o.tenantId, enabled: true, mode: 'AUTOPILOT', sendDays: [0, 1, 2, 3, 4, 5, 6], knowledge: { pitch: 'CRMs', callToAction: 'a call', products: [{ name: 'Zodo CRM', description: 'a CRM' }] }, ...settings },
     });
-    const lead = await prisma.lead.create({ data: { tenantId: o.tenantId, assignedToId: o.employeeId, firstName: 'Lena', lastName: 'Lead', email: `lena-${randomUUID().slice(0, 8)}@acme-qa.com`, phone: '+14165550100' } });
-    const row = await prisma.aiRepEnrollment.create({
-      data: { tenantId: o.tenantId, leadId: lead.id, ownerUserId: o.userId, ownerEmployeeId: o.employeeId, status: 'ACTIVE', step: 1, planStep: 1, startedAt: new Date('2026-12-02T00:00:00Z'), nextActionType: 'EMAIL', nextActionAt: new Date('2026-12-20T00:00:00Z'), ...enrollment },
-    });
+    const addLead = async () => {
+      const lead = await prisma.lead.create({ data: { tenantId: o.tenantId, assignedToId: o.employeeId, firstName: 'Lena', lastName: 'Lead', email: `lena-${randomUUID().slice(0, 8)}@acme-qa.com`, phone: '+14165550100' } });
+      const row = await prisma.aiRepEnrollment.create({
+        data: { tenantId: o.tenantId, leadId: lead.id, ownerUserId: o.userId, ownerEmployeeId: o.employeeId, status: 'ACTIVE', step: 1, planStep: 1, product: 'Zodo CRM', startedAt: new Date('2026-12-02T00:00:00Z'), nextActionType: 'EMAIL', nextActionAt: DUE, ...enrollment },
+      });
+      return { lead, row };
+    };
+    const { lead, row } = await addLead();
+    const messageId = `<ai-${randomUUID()}@t>`;
+    const sent = await prisma.email.create({ data: { tenantId: o.tenantId, messageId, fromAddress: 'rep@ourco.test', toAddresses: [{ email: lead.email, name: '' }], subject: 'Hello', bodyText: 'Body', status: 'SENT', folder: 'SENT', mailboxOwnerUserId: o.userId } });
+    await prisma.aiRepEvent.create({ data: { tenantId: o.tenantId, enrollmentId: row.id, leadId: lead.id, type: 'EMAIL_SENT', summary: 'sent', channel: 'EMAIL', emailId: sent.id, createdAt: new Date('2026-12-03T14:00:00Z') } });
     let minute = 0;
-    const receive = (bodyText: string) =>
-      prisma.email.create({ data: { tenantId: o.tenantId, mailboxOwnerUserId: o.userId, fromAddress: lead.email, toAddresses: [{ email: 'rep@ourco.test', name: '' }], subject: 'Re: Hello', bodyText, status: 'RECEIVED', folder: 'INBOX', receivedAt: new Date(Date.parse('2026-12-05T10:00:00Z') + 60_000 * minute++) } });
+    const receive = (bodyText: string, from: string = lead.email, more: Record<string, unknown> = {}) =>
+      prisma.email.create({ data: { tenantId: o.tenantId, mailboxOwnerUserId: o.userId, fromAddress: from, threadId: messageId, toAddresses: [{ email: 'rep@ourco.test', name: '' }], subject: 'Re: Hello', bodyText, status: 'RECEIVED', folder: 'INBOX', receivedAt: new Date(Date.parse('2026-12-05T10:00:00Z') + 60_000 * minute++), ...more } });
     const current = () => prisma.aiRepEnrollment.findUnique({ where: { id: row.id } });
-    const run = () => processEnrollment(row.id, NOW);
-    return { o, lead, receive, current, run };
+    const run = (at: Date = DUE) => processEnrollment(row.id, at);
+    const handledUpTo = (at: Date) => prisma.aiRepEnrollment.update({ where: { id: row.id }, data: { lastInboundAt: at } });
+    const blocked = async () => (await prisma.emailSuppression.findMany({ where: { tenantId: o.tenantId } })).map((s: any) => s.email).sort();
+    const actor = { userId: o.userId, employeeId: o.employeeId, roleName: 'Owner', isAdmin: true, system: true };
+    const again = async () => {
+      expect((await aiRepService.enroll(o.tenantId, [lead.id], actor))[0].enrolled).toBe(true);
+      // As the clock of this test: the new run began just before DUE.
+      await prisma.aiRepEnrollment.update({ where: { id: row.id }, data: { nextActionAt: DUE, startedAt: after(-1) } });
+    };
+    const notices = () => prisma.notification.findMany({ where: { tenantId: o.tenantId } });
+    const meeting = (more: Record<string, unknown> = {}) =>
+      prisma.aiRepMeeting.create({ data: { tenantId: o.tenantId, ownerUserId: o.userId, leadId: lead.id, enrollmentId: row.id, startsAt: after(600), endsAt: after(630), source: 'LINK', channel: 'EMAIL', guestName: 'Lena', guestEmail: lead.email, manageToken: randomUUID(), ...more } });
+    return { o, lead, row, addLead, receive, current, run, handledUpTo, blocked, actor, again, notices, meeting };
   }
+  type World = Awaited<ReturnType<typeof world>>;
+
+  const stoppedWithNothingSent = async (w: World) => {
+    expect(await w.current()).toMatchObject({ status: 'STOPPED', outcome: 'OPTED_OUT' });
+    expect(await w.blocked()).toContain(w.lead.email);
+    expect(outbox).toEqual([]);
+  };
+  const callResult = async (w: World) => {
+    const call = await prisma.aiRepCall.create({ data: { tenantId: w.o.tenantId, enrollmentId: w.row.id, leadId: w.lead.id, idempotencyKey: randomUUID(), platformCallId: `p-${randomUUID()}`, toNumber: '+14165550100', startedAt: NOW } });
+    return applyCallResult(w.o.tenantId, call.id, { type: 'call.summarized', callId: call.platformCallId, status: 'COMPLETED', salesOutcome: 'NOT_INTERESTED', summary: 'no' }, NOW);
+  };
+  const heldNotices = async (w: World) => (await w.notices()).filter((n: any) => n.title.includes('holding contact'));
 
   it("the lead's own stop behind their newer message ends the run and nothing is answered", async () => {
     const w = await world();
     await w.receive('STOPNOW');
     await w.receive('what does it cost?');
     await w.run();
-    expect(await w.current()).toMatchObject({ status: 'STOPPED', outcome: 'OPTED_OUT' });
-    expect(await prisma.emailSuppression.count({ where: { tenantId: w.o.tenantId, email: w.lead.email } })).toBe(1);
-    expect(outbox).toEqual([]);
+    await stoppedWithNothingSent(w);
   });
 
-  it('an earlier email that cannot be read hands the lead to a person and nothing is answered', async () => {
-    const w = await world();
-    await w.receive('UNREADABLE');
+  it("held back: a colleague's stop behind the lead's question is noticed before the answer goes out", async () => {
+    const w = await world({}, { threadMatchEnabled: true });
     await w.receive('what does it cost?');
-    expect((await w.run()).detail).toBe('handover');
-    expect((await w.current()).status).toBe('WAITING_HUMAN');
-    expect(await prisma.notification.count({ where: { tenantId: w.o.tenantId } })).toBeGreaterThan(0);
-    await w.run();
-    expect(outbox).toEqual([]);
+    await w.receive('STOPNOW', 'boss@acme-qa.com');
+    await w.run(NOW);
+    await stoppedWithNothingSent(w);
+    expect(await w.blocked()).toContain('boss@acme-qa.com');
   });
 
-  it('a re-engaged run stopped for an opted-out number is recorded as opted out', async () => {
-    const at = new Date('2026-12-02T00:00:00Z');
-    const w = await world({ step: 0, planStep: 0, nextActionAt: NOW, reengagedAt: at, startedAt: at });
-    await prisma.aiRepSuppression.create({ data: { tenantId: w.o.tenantId, channel: 'SMS', value: '+14165550100', reason: 'OPT_OUT' } });
-    expect((await w.run()).outcome).toBe('blocked');
-    expect(await w.current()).toMatchObject({ status: 'STOPPED', outcome: 'OPTED_OUT' });
+  it('thread matching off: mail from others is not read, as before', async () => {
+    const w = await world();
+    await w.receive('STOPNOW', 'boss@acme-qa.com');
+    await w.run();
+    expect(outbox).toEqual([w.lead.email]);
+    expect(await w.blocked()).toEqual([]);
+    expect(reads).toEqual([]);
+  });
+
+  it('a stop that arrives after the run ended is noticed when the lead is added again', async () => {
+    const w = await world({ status: 'COMPLETED', outcome: 'NO_RESPONSE', nextActionAt: null });
+    await w.receive('STOPNOW');
+    await w.again();
+    await w.run();
+    await stoppedWithNothingSent(w);
+    expect((await w.notices()).map((n: any) => n.title)).toContain('A lead asked to stop');
+  });
+
+  it('a person stopped the run with the stop unread: the same', async () => {
+    const w = await world();
+    await w.receive('STOPNOW');
+    await aiRepService.stop(w.o.tenantId, w.row.id, w.actor);
+    await w.again();
+    await w.run();
+    await stoppedWithNothingSent(w);
+  });
+
+  it('more unread than one pass reads: the lead is held until all are read, ten a pass', async () => {
+    const w = await world();
+    await w.receive('STOPNOW');
+    for (let i = 0; i < 22; i++) await w.receive(`AWAY ${i}`);
+    await w.handledUpTo(after(-1));
+    expect((await w.run()).outcome).toBe('retry_later');
+    expect(reads).toHaveLength(10);
+    expect((await w.run(after(2))).outcome).toBe('retry_later');
+    await w.run(after(4));
+    expect(reads).toHaveLength(23);
+    await stoppedWithNothingSent(w);
+  });
+
+  it('a model outage holds, retries with a growing pause, tells the owner once for all leads, and hands nobody over', async () => {
+    const w = await world();
+    const second = await w.addLead();
+    await w.receive('what does it cost?');
+    await w.receive('how fast is it?', second.lead.email);
+    modelDown = true;
+    expect((await w.run()).outcome).toBe('retry_later');
+    expect((await processEnrollment(second.row.id, DUE)).outcome).toBe('retry_later');
+    expect(reads).toHaveLength(2);
+    await w.run(after(1));
+    expect(reads).toHaveLength(2);
+    await w.run(after(6));
+    expect(reads).toHaveLength(3);
+    await w.run(after(12));
+    expect(reads).toHaveLength(3); // the second pause is 15 minutes
+    expect((await w.current()).status).toBe('ACTIVE');
+    expect(await heldNotices(w)).toHaveLength(1);
+    const held = await prisma.aiRepEvent.findMany({ where: { tenantId: w.o.tenantId, leadId: w.lead.id, type: 'SKIPPED' } });
+    expect(held.map((e: any) => e.summary)).toEqual([expect.stringContaining('Contact is held')]);
     expect(outbox).toEqual([]);
+    modelDown = false;
+    expect((await w.run(after(30))).detail).toBe('auto_replied');
+    expect(outbox).toEqual([w.lead.email]);
+  });
+
+  it('a read that fails after the run ended is not "no stop": the next run reads it first', async () => {
+    const w = await world({}, { callsEnabled: true });
+    await w.receive('STOPNOW');
+    modelDown = true;
+    await callResult(w);
+    await w.run();
+    expect(await w.blocked()).toEqual([]);
+    modelDown = false;
+    await w.again();
+    await w.handledUpTo(after(-1));
+    await w.run(after(10));
+    await stoppedWithNothingSent(w);
+  });
+
+  it('the call webhook does not wait for the model', async () => {
+    const w = await world();
+    await w.receive('STOPNOW');
+    let release: () => void = () => undefined;
+    slow = new Promise<void>((resolve) => { release = resolve; });
+    expect((await callResult(w)).acted).toBe(true);
+    expect(await w.blocked()).toEqual([]);
+    release();
+    await w.run();
+    expect(await w.blocked()).toEqual([w.lead.email]);
+  });
+
+  it('reminders: held on doubt, stopped on a stop; confirmations and cancellations are not read for', async () => {
+    const w = await world({ status: 'COMPLETED', outcome: 'MEETING_BOOKED', nextActionAt: null });
+    const meeting = await w.meeting();
+    await w.receive('STOPNOW');
+    modelDown = true;
+    expect((await sendNotice(meeting, 'REMINDER_24', DUE)).status).toBe('not_now');
+    modelDown = false;
+    expect((await sendNotice(meeting, 'REMINDER_24', after(10))).status).toBe('blocked');
+    expect(outbox).toEqual([]);
+    // The block is the do-not-email list, which the other notices respected before this change too.
+    await prisma.emailSuppression.deleteMany({ where: { tenantId: w.o.tenantId } });
+    const calls = reads.length;
+    modelDown = true;
+    await w.receive('something new');
+    expect((await sendNotice(meeting, 'CONFIRMATION', after(11))).status).toBe('sent');
+    expect((await sendNotice(meeting, 'CANCELLED', after(12))).status).toBe('sent');
+    expect(reads).toHaveLength(calls);
+  });
+
+  it('approve first: an approval is refused and nothing is sent', async () => {
+    const w = await world({ status: 'PENDING_APPROVAL', step: 0, planStep: 0, pendingDraft: { subject: 'Hi', bodyText: 'Hello', kind: 'STEP' } });
+    await w.receive('STOPNOW');
+    await expect(aiRepService.approve(w.o.tenantId, w.row.id, undefined, w.actor)).rejects.toThrow(/Cannot send/);
+    await stoppedWithNothingSent(w);
+  });
+
+  it('a text is not answered while an email from the lead asks to stop', async () => {
+    const w = await world({}, { smsEnabled: true });
+    await w.receive('STOPNOW');
+    await prisma.aiRepMessage.create({ data: { tenantId: w.o.tenantId, leadId: w.lead.id, enrollmentId: w.row.id, channel: 'SMS', direction: 'INBOUND', sentBy: 'LEAD', body: 'price?', fromNumber: '+14165550100', toNumber: '+14165550999', status: 'RECEIVED', createdAt: new Date('2026-12-05T12:00:00Z') } });
+    await w.run(NOW);
+    expect(texts).toEqual([]);
+    await stoppedWithNothingSent(w);
+  });
+
+  it('an email already classified is not paid for twice, also one handled before this release', async () => {
+    const w = await world();
+    const old = await w.receive('what does it cost?');
+    await prisma.aiRepEvent.create({ data: { tenantId: w.o.tenantId, enrollmentId: w.row.id, leadId: w.lead.id, type: 'REPLY_RECEIVED', summary: 'x', emailId: old.id, metadata: { category: 'question', confident: true } } });
+    await w.handledUpTo(old.receivedAt);
+    await w.run();
+    expect(reads).toEqual([]);
+    expect(outbox).toEqual([w.lead.email]);
+    await w.receive('how fast is it?');
+    await w.run(after(1));
+    expect(reads).toHaveLength(1);
+    await prisma.aiRepEnrollment.update({ where: { id: w.row.id }, data: { nextActionAt: after(2) } });
+    await w.run(after(3));
+    expect(reads).toHaveLength(1);
+  });
+
+  it('old mail: read when nobody has, but not from long before the AI first worked on the lead', async () => {
+    const w = await world();
+    await w.receive('STOPNOW', w.lead.email, { receivedAt: new Date('2026-08-01T00:00:00Z') });
+    await w.handledUpTo(new Date('2026-12-04T00:00:00Z'));
+    await w.run();
+    expect(outbox).toEqual([w.lead.email]);
+    expect(reads).toEqual([]);
+    await w.receive('STOPNOW', w.lead.email, { receivedAt: new Date('2026-11-01T00:00:00Z') });
+    await prisma.aiRepEnrollment.update({ where: { id: w.row.id }, data: { nextActionAt: after(1) } });
+    outbox.length = 0;
+    await w.run(after(2));
+    await stoppedWithNothingSent(w);
+  });
+
+  it('two workers at once: nothing is sent, one verdict is kept and the owner is told once', async () => {
+    const down = await world();
+    const second = await down.addLead();
+    await down.receive('one');
+    await down.receive('two', second.lead.email);
+    await prisma.aiRepEnrollment.updateMany({ where: { tenantId: down.o.tenantId }, data: { lastInboundAt: new Date('2026-12-06T00:00:00Z') } });
+    modelDown = true;
+    await Promise.all([down.run(), processEnrollment(second.row.id, DUE)]);
+    expect(await heldNotices(down)).toHaveLength(1);
+    modelDown = false;
+    const w = await world();
+    await w.receive('STOPNOW');
+    await w.handledUpTo(new Date('2026-12-06T00:00:00Z'));
+    await Promise.all([w.run(), w.run()]);
+    await stoppedWithNothingSent(w);
+    expect(await prisma.aiRepMailCheck.count({ where: { tenantId: w.o.tenantId } })).toBe(1);
+  });
+
+  it('a business with the AI Sales Rep off: nothing is read and nothing changes', async () => {
+    const w = await world({}, { enabled: false });
+    await w.receive('STOPNOW');
+    expect((await w.run()).outcome).toBe('disabled');
+    expect((await sendNotice(await w.meeting(), 'REMINDER_24', DUE)).status).toBe('sent');
+    expect(reads).toEqual([]);
+    expect(await w.blocked()).toEqual([]);
+  });
+
+  it('do not contact stops a lead as before, without the model', async () => {
+    const w = await world();
+    await prisma.lead.update({ where: { id: w.lead.id }, data: { doNotContact: true } });
+    await w.receive('what?');
+    await w.run();
+    expect(await w.current()).toMatchObject({ status: 'STOPPED', outcome: 'OPTED_OUT' });
+    expect(reads).toEqual([]);
   });
 });

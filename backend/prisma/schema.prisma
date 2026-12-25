@@ -7541,6 +7541,22 @@ model AiRepEvent {
   @@index([tenantId, leadId], map: "ai_rep_event_lead_idx")
 }
 
+/// A received email that was checked for a request to stop, so it is read by the model only once.
+model AiRepMailCheck {
+  id          String    @id @default(uuid())
+  tenantId    String
+  emailId     String
+  leadId      String
+  fromAddress String    @default("")
+  verdict     String // STOP | CLEAR | UNREADABLE (read again after nextTryAt)
+  attempts    Int       @default(0)
+  nextTryAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([tenantId, emailId], map: "ai_rep_mail_check_email_key")
+}
+
 /// How a tenant reaches the AI agent platform (phone calls). The key and the
 /// webhook secret are stored encrypted (secret-crypto), never in plain text.
 model AiRepVoiceConnection {

@@ -21,6 +21,8 @@ import { introEventMetadata } from './ai-rep.intro-test';
 import { AiRepStatus, CLOSED_LEAD_STATUSES } from './ai-rep.types';
 import { sendAsOwner } from './ai-rep.writer';
 import { isReengagedRun, reengageBlockedNow } from './ai-rep.reengage';
+import { stopEnrollment } from './ai-rep.actions';
+import { stopGate } from './ai-rep.stop-gate';
 import { rearmMessageWakeups } from './ai-rep.wakeups';
 
 const DAY = 24 * 60 * 60_000;
@@ -306,6 +308,12 @@ async function approve(
     if (!guard.ok) {
       if ('block' in guard) throw new BadRequestError(`Cannot send: ${guard.reason}`);
       throw new BadRequestError('Cannot send right now: the AI Sales Rep is paused, outside sending hours, or at its daily limit. Try again later.');
+    }
+
+    const gate = await stopGate({ tenantId, lead, enrollment, settings, now });
+    if (!gate.ok) {
+      if ('block' in gate) await stopEnrollment(enrollment, gate.reason, gate.outcome, now);
+      throw new BadRequestError(`Cannot send${'block' in gate ? '' : ' right now'}: ${gate.reason}`);
     }
 
     await logEvent(enrollment, 'DRAFT_APPROVED', `Draft to ${leadNameOf(lead)} approved`, { channel: 'EMAIL', metadata: { approvedByUserId: actor.userId, edited: Boolean(edits) } });

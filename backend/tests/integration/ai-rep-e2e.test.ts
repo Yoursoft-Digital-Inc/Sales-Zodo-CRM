@@ -899,13 +899,14 @@ describeDb('AI Sales Rep end to end (Task 13): add lead -> enrol -> AI email -> 
       expect(sentTo(lead.email)).toHaveLength(1);
     });
 
-    it('classifier HTTP 500 (after the SDK retries) -> handover, nothing sent', async () => {
+    it('classifier HTTP 500 (after the SDK retries) -> the reply is held and tried again, nothing sent', async () => {
       const { lead, enrollment } = await activeLeadWithFirstEmail();
       await deliverReply(tenantA, lead.email, 'Re: idea', 'Some reply');
       queueAi('ai_rep_reply', { status: 500 }, { status: 500 }, { status: 500 });
       const r = await processEnrollment(enrollment.id, tomorrow());
-      expect(r.outcome).toBe('reply');
-      expect(await enrollmentOf(lead.id)).toMatchObject({ status: 'WAITING_HUMAN' });
+      // A model outage no longer hands every lead to a person: the email stays unread and is tried again.
+      expect(r.outcome).toBe('retry_later');
+      expect(await enrollmentOf(lead.id)).toMatchObject({ status: 'ACTIVE' });
       expect(sentTo(lead.email)).toHaveLength(1);
     }, 30_000);
 
