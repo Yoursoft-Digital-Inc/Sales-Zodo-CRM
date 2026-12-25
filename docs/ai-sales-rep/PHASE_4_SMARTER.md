@@ -390,6 +390,9 @@ counts when that read fails, and a stop read in it always counts.
 - Report `gaps`: "not measured" (`measured: false`, nulls) while the switch is off and no question was ever kept; otherwise
   numbers, zeros included. A business that switched it on, got no question and switched it off again reads as not measured.
 - Calls are not covered.
+- Known limits (QA round 14, all low, accepted): two questions that differ only in a removed link or long number are kept as one
+  ("ISO 9001-2015" and "ISO 27001-2022"); a phone number directly before a unit word, with unusual separators or in non-Latin
+  digits stays in the text; a very short surname that is also an everyday word (Do, An, To, So) is removed from the question.
 
 ### D5 as built (writing again to quiet leads)
 
