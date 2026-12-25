@@ -4961,6 +4961,7 @@ model CommunicationLog {
   @@index([tenantId, createdAt])
   @@index([tenantId, leadId])
   @@index([tenantId, type])
+  @@index([leadId])
 }
 
 model EmailLabel {
@@ -7572,6 +7573,7 @@ model AiRepCall {
   @@index([enrollmentId, startedAt], map: "ai_rep_call_enrollment_idx")
   @@index([tenantId, startedAt], map: "ai_rep_call_tenant_idx")
   @@index([tenantId, status], map: "ai_rep_call_status_idx")
+  @@index([leadId])
 }
 
 /// A stored opt-out for a channel other than email (email uses EmailSuppression).
@@ -7704,6 +7706,7 @@ model AiRepMessage {
   @@index([tenantId, direction, createdAt], map: "ai_rep_message_tenant_dir_idx")
   @@index([tenantId, status, createdAt], map: "ai_rep_message_status_idx")
   @@index([tenantId, createdAt], map: "ai_rep_message_tenant_idx")
+  @@index([leadId])
 }
 
 /// Platform webhook events already handled (de-duplication on the event id).
