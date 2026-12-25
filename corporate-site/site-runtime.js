@@ -274,6 +274,7 @@
       setProgress(step);
       const active = step === "details" ? form : step === "schedule" ? scheduleStep : confirmedStep;
       active?.querySelector("h2")?.focus?.({ preventScroll: true });
+      if (step !== "details") active?.closest(".panel")?.scrollIntoView({ block: "start" });
     };
 
     const formatMeeting = (iso, options) => new Intl.DateTimeFormat(undefined, {

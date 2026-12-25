@@ -18,6 +18,14 @@ export const publicRoutes = new Map([
   ["/zodo-site/favicon.ico", "favicon.ico"],
 ]);
 
+// Moved addresses answer with a permanent redirect. The pages built for them are only a fallback.
+export const publicRedirects = new Map([
+  ["/product", "/features/"], ["/product.html", "/features/"], ["/solutions", "/features/"],
+  ["/product/job-management", "/features/deals/"], ["/product/customer-crm", "/features/leads/"],
+  ["/product/proposals", "/features/proposals/"], ["/product/invoicing", "/features/invoices/"],
+  ["/product/mobile-app", "/features/"], ["/demo", "/book-demo/"],
+]);
+
 export function publicFileForPath(pathname) {
   if (publicRoutes.has(pathname)) return publicRoutes.get(pathname);
   if (!pathname.startsWith("/zodo-site/assets/")) return null;

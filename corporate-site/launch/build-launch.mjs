@@ -46,6 +46,7 @@ const structuredData = ({ route, title, body }) => {
   const graph = [];
   if (route === "/") {
     graph.push({ "@type": "Organization", "@id": "https://www.zodo.ca/#organization", name: "ZODO", url: "https://www.zodo.ca/", logo: `${SITE}${ASSETS}/logo.svg`, email: "support@zodo.ca" });
+    graph.push({ "@type": "WebSite", name: "ZODO Sales", url: `${SITE}/`, publisher: { "@id": "https://www.zodo.ca/#organization" } });
     graph.push({ "@type": "SoftwareApplication", name: "ZODO Sales CRM", applicationCategory: "BusinessApplication", operatingSystem: "Web browser", url: `${SITE}/`, publisher: { "@id": "https://www.zodo.ca/#organization" } });
   } else {
     const trail = [["ZODO Sales", "/"], ...(FEATURE_NAMES.has(route) ? [["Features", "/features"], [FEATURE_NAMES.get(route), route]] : [[title.split(" | ")[0], route]])];
@@ -56,7 +57,7 @@ const structuredData = ({ route, title, body }) => {
   return `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replace(/</g, "\\u003c")}</script>`;
 };
 
-const noScript = "<noscript><style>.zs-top nav{display:flex!important;position:static!important;flex-flow:row wrap!important}.zs-top .in{height:auto!important;flex-wrap:wrap}.zs-top .menu,.steps,.next,.again,.tabs,.needs-js,.switch,.pick,.ride{display:none!important}.flow[hidden],.chat[hidden],.made-list[hidden],.answer[hidden]{display:grid!important;margin-top:20px}</style></noscript>";
+const noScript = "<noscript><style>.zs-top nav{display:flex!important;position:static!important;flex-flow:row wrap!important}.zs-top .in{height:auto!important;flex-wrap:wrap}.zs-top .menu,.steps,.next,.again,.tabs,.needs-js,.says,.times,.rail,.panel form,.switch,.pick,.ride{display:none!important}.flow[hidden],.chat[hidden],.made-list[hidden],.answer[hidden]{display:grid!important;margin-top:20px}</style></noscript>";
 const document = ({ route, title, desc, body, scripts = "" }, version) => {
   const url = SITE + (route === "/" ? "/" : `${route}/`);
   return `<!doctype html>
@@ -82,6 +83,7 @@ const between = (html, start, end, label) => {
 const bookDemo = (html) => {
   const form = withoutIcons(between(html, '<aside class="bd-form-card', "</aside>", "demo form"))
     .replace(/<aside[^>]*>/, '<div class="panel" role="group" aria-labelledby="book-demo-title">').replace("</aside>", "</div>")
+    .replace('<input type="tel" name="phone"', '<input type="tel" name="phone" aria-label="Phone number, optional"').replace(/(class="bd-int-card[^"]*")([^>]*aria-checked="(true|false)")/g, '$1 aria-pressed="$3"$2')
     .replaceAll('class="bd-grid bd-grid-2"', 'class="row"').replace(/<span class="bd-int-icon[^>]*>[\s\S]*?<\/span>/g, "").replace('href="/product"', 'href="/features"');
   return `<section class="hero ask"><div class="wrap"><div class="say"><h1>See ZODO with your own work in it</h1><p class="lead">Thirty minutes, online, with someone who knows the product. Bring your real questions.</p><ol><li>Tell us how your team sells.</li><li>Choose a time that suits you.</li><li>We show you the same week in ZODO.</li></ol></div>${form}</div></section>`;
 };
@@ -91,7 +93,7 @@ const contact = `<section class="hero ask"><div class="wrap"><div class="say"><h
 <label>What is it about?<select name="topic" required><option value="">Choose one</option><option value="sales">Buying ZODO</option><option value="support">Help with my account</option><option value="partnership">Partnership</option><option value="other">Something else</option></select></label>
 <label>Your message<textarea name="message" rows="5" maxlength="500" required></textarea></label>
 <label class="bd-consent-row"><input type="checkbox" name="consent" required><span>I agree that ZODO may use these details to answer me. See the <a href="/privacy-policy">Privacy policy</a>.</span></label>
-<button class="bd-btn-primary" type="submit">Send message</button></form></div></div></section>`;
+<button class="bd-btn-primary" type="submit">Send message</button></form><noscript><p>This form needs JavaScript. Please write to <a href="mailto:support@zodo.ca">support@zodo.ca</a>.</p></noscript></div></div></section>`;
 
 const cutBlock = (html, start, tag) => {
   const from = html.search(start);
@@ -119,7 +121,8 @@ export async function buildLaunchSite({ outputDir, writeRedirect, runtimeVersion
   const write = async (route, html) => {
     const file = path.join(outputDir, route === "/" ? "index.html" : `${route.slice(1)}/index.html`);
     await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, html);
+    // The same address form as the canonical links and the sitemap.
+    await writeFile(file, html.replace(/href="(\/(?:features(?:\/[a-z-]+)?|pricing|book-demo|contact|privacy-policy|terms-of-service))"/g, 'href="$1/"'));
   };
 
   const runtime = `<script defer src="/zodo-site/assets/site-runtime.js?v=${runtimeVersion}"></script>`;

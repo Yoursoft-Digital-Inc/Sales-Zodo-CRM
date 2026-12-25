@@ -11,7 +11,7 @@ const again = '<button class="again" type="button">Play again</button>';
 /* ---------- automation player: what happens, what ZODO does, what you get ---------- */
 const FLOWS = {
   lead: { tab: "A new lead sits in the inbox", when: "10:05 am", what: "Maya asks for a price through your form.", note: "Three people could answer. Each thinks someone else did.",
-    steps: [["Right away", "Duplicates are caught", "If Maya wrote before, you see one Maya, not two.", "shield-check"],
+    steps: [["Right away", "Duplicates are caught", "If Maya wrote before, the new request is marked.", "shield-check"],
       ["Right away", "She goes to one person", "The one with the fewest open leads.", "user-check"],
       ["Right away", "She gets a score out of 100", "A score of 75 or more adds a priority task.", "gauge"],
       ["Within a day", "A follow-up task is due", "On that person’s list, with Maya’s details attached.", "list-checks"]],
@@ -29,7 +29,7 @@ const FLOWS = {
       ["She signs", "The hand-off starts", "The deal moves on and the team is told.", "handshake"]],
     out: "No proposal is left waiting because somebody forgot it." },
   bill: { tab: "An invoice isn’t paid", when: "Friday", what: "You send the final invoice.", note: "Asking for money is nobody’s favourite job.",
-    steps: [["3 days before it’s due", "A polite reminder", "The amount, the due date and the invoice.", "envelope-simple"],
+    steps: [["3 days before it’s due", "A polite reminder", "The invoice number, the amount and the due date.", "envelope-simple"],
       ["On the day", "A note that it’s due", "Before it can become late.", "envelope-simple"],
       ["3, 7 and 14 days late", "Three more reminders", "Spaced out, so you don’t have to be the one chasing.", "envelope-simple"],
       ["When it’s paid", "The reminders stop", "Your books are updated and a thank-you task appears.", "receipt"]],
@@ -37,8 +37,8 @@ const FLOWS = {
   won: { tab: "The new customer is left waiting", when: "Monday", what: "You mark Maya’s deal “Won”.", note: "Everyone celebrates. Who tells the team that does the work?",
     steps: [["Right away", "Maya becomes a customer", "Her lead, contact and history move with her.", "user-focus"],
       ["Right away", "The first onboarding task is made", "So the handover starts the same day.", "list-checks"],
-      ["Right away", "The owner is told", "With a link to the deal.", "bell-ringing"],
-      ["In 30 days", "A check-in is due", "To see how she’s doing.", "calendar-check"]],
+      ["Right away", "The owner is told", "With a link to the customer.", "bell-ringing"],
+      ["In 14 days", "A check-in is due", "To see how she’s doing.", "calendar-check"]],
     out: "Maya’s first week as a customer starts on time." },
 };
 const flow = (id, hidden) => { const f = FLOWS[id]; return `<div class="flow" data-flow="${id}" style="--n:${f.steps.length}"${hidden ? " hidden" : ""}>
@@ -72,7 +72,7 @@ ${MOVES.map(([stage, line, made], i) => `<div class="made-list play" data-flow="
 
 /* ---------- AI Sales Rep: pick the reply ---------- */
 const REPLIES = [
-  ["Yes, can we talk this week?", "It hands Maya to you", "You get a notification and a task with the whole conversation. The follow-up emails stop, because this one needs a person.", "handshake"],
+  ["Yes, can we talk this week?", "It books the meeting", "It offers Maya three free times. She picks one and it goes in your calendar. The follow-up emails stop, and you get a short summary before you talk.", "calendar-check"],
   ["How long does delivery take?", "It answers from your notes", "“Most reception areas like yours take two to three weeks.” You wrote that in your business details, so it can say it. In approve-first mode you read the answer before it goes.", "book-open"],
   ["Can you do 20% off?", "It asks you", "There’s nothing about discounts in your notes, so it doesn’t make one up. You get the question.", "hand-palm"],
   ["Contact me on Friday", "It waits until Friday", "The next email is moved to Friday, inside your working hours.", "clock-countdown"],
@@ -85,7 +85,7 @@ export const replies = `<section class="show band replies"><div class="wrap"><di
 /* ---------- WhatsApp, text messages and calls ---------- */
 const TALKS = {
   whatsapp: ["WhatsApp", "whatsapp-logo", [["in", "Hello, do you do reception areas for dental offices?"], ["out", "We do. How big is the space, and when would you like it finished?"], ["in", "About 400 sq ft, by March"], ["out", "Thanks, Maya. Would Tuesday at 10:00 work for a call, so we can price it?"], ["in", "Tuesday is good"]], "The meeting is booked, and the size and date are on Maya’s lead."],
-  sms: ["Text message", "chat-circle-text", [["out", "Hi Maya, it’s Northline Office Co. Your showroom visit is tomorrow at 10:00. Reply STOP to opt out."], ["in", "Could we do 11 instead?"], ["out", "Yes, 11:00 is free. I’ve moved it. See you tomorrow."]], "The calendar has moved, and Alex can see the new time."],
+  sms: ["Text message", "chat-circle-text", [["out", "Hi Maya, it’s Northline Office Co. Your showroom visit is tomorrow at 10:00. Reply STOP to opt out."], ["in", "Could we do a bit later?"], ["out", "Of course. Choose a new time with the link in your confirmation, and it will move."], ["in", "Done, 11:00. Thanks!"]], "The calendar has moved, and Alex can see the new time."],
   call: ["Phone call", "phone", [["out", "Hi Maya, this is the AI assistant at Northline Office Co. You asked about a reception area. Is now a good time?"], ["in", "Sure, but I only have a minute."], ["out", "Then I’ll be quick. Would you like a showroom visit on Monday at 9:30?"], ["in", "Yes, book it."]], "The visit is booked. A summary and the full transcript are saved on Maya’s lead."],
 };
 export const talks = `<section class="show band chats"><div class="wrap"><div class="txt"><h1>Answer on WhatsApp, by text or by phone</h1><p class="lead">The AI Sales Rep talks to your customers on the channel they prefer. Watch three conversations.</p>
@@ -95,17 +95,17 @@ export const talks = `<section class="show band chats"><div class="wrap"><div cl
 
 /* ---------- booking: choose a time ---------- */
 const TIMES = ["9:00 am", "10:00 am", "11:30 am", "1:30 pm", "2:30 pm", "4:00 pm"];
-export const booking = `<section class="show band booker" data-booker><div class="wrap"><div class="txt"><h1>Let customers book themselves in</h1><p class="lead">Try it as a customer. Choose a time to visit Alex on Tuesday.</p>
+export const booking = `<section class="show band booker" data-booker><div class="wrap"><div class="txt"><h1>Online meeting booking for your customers</h1><p class="lead">Try it as a customer. Choose a time to visit Alex on Tuesday.</p>
 <div class="times" role="group" aria-label="Free times on Tuesday">${TIMES.map((t, i) => `<button type="button" data-time="${t}" aria-pressed="${i === 1}">${t}</button>`).join("")}</div>
 <p class="small ink">The times are an example. Nothing is really booked.</p><div class="btns"><a class="btn" href="/signup">Start free for 14 days</a><a class="btn line" href="/book-demo">Book a demo</a></div></div>
-<div class="after play" style="--n:4" aria-live="polite"><h3>What happens next</h3><ol>
+<div class="after play" style="--n:4" aria-live="polite"><h2>What happens next</h2><ol>
 <li style="--i:0">${icon("prohibit")}<div><strong><span data-slot>10:00 am</span> is taken</strong><p>Nobody else can choose it, and it’s on Alex’s calendar.</p></div></li>
 <li style="--i:1">${icon("envelope-simple")}<div><strong>You get a confirmation</strong><p>With a link to move or cancel the visit, and a file for your own calendar.</p></div></li>
 <li style="--i:2">${icon("bell-ringing")}<div><strong>Monday, <span data-slot>10:00 am</span></strong><p>A reminder, one day before.</p></div></li>
 <li style="--i:3">${icon("clock-countdown")}<div><strong>Tuesday, <span data-hour>9:00 am</span></strong><p>One more, an hour before.</p></div></li></ol></div></div></section>`;
 
 /* ---------- proposal: sent, opened, signed ---------- */
-export const signing = `<section class="show band signing"><div class="wrap"><div class="txt"><h1>Know when it’s opened. Get it signed.</h1><p class="lead">Maya opens a link, reads the proposal and signs in the browser. She doesn’t need an account.</p>
+export const signing = `<section class="show band signing"><div class="wrap"><div class="txt"><h1>Online proposals: see them opened, get them signed</h1><p class="lead">Maya opens a link, reads the proposal and signs in the browser. She doesn’t need an account.</p>
 <ol class="trail play" style="--n:3"><li style="--i:0">${icon("paper-plane-tilt")}<div><strong>Sent</strong><p>You email her the link.</p></div></li><li style="--i:4">${icon("eye")}<div><strong>Viewed</strong><p>You see that she has opened it.</p></div></li><li style="--i:9">${icon("signature")}<div><strong>Signed</strong><p>The signed PDF is kept with the deal.</p></div></li></ol><div class="btns"><a class="btn" href="/signup">Start free for 14 days</a><a class="btn line" href="/book-demo">Book a demo</a></div>${again}</div>
 <div class="sheet play" style="--n:3" role="img" aria-label="Drawing of a proposal for a reception refit being signed by Maya Chen"><p class="sheet-h">Reception refit</p><p class="small">For Birchwood Dental</p>
 <dl><div><dt>Reception desk</dt><dd>$4,800</dd></div><div><dt>Waiting area chairs</dt><dd>$2,400</dd></div><div><dt>Delivery and setup</dt><dd>$1,200</dd></div><div><dt>HST 13%</dt><dd>$1,092</dd></div><div class="sum"><dt>Total</dt><dd>$9,492</dd></div></dl>
