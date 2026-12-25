@@ -7,6 +7,7 @@ import { aiRepApi } from "../services/ai-rep-service";
 import { errorText, extendGaps, gapsValid, knowledgeMissing, missingText, parseGaps } from "../ai-rep-format";
 import type { AiRepMode, AiRepSettings } from "../types";
 import { useAiRepAction, useAiRepSettings } from "./useAiRep";
+import { useReportDirty } from "./dirty";
 import { FieldGroup } from "./FieldGroup";
 import { CallsSettings } from "./CallsSettings";
 import { MessagingSettings } from "./MessagingSettings";
@@ -40,8 +41,16 @@ export function SettingsTab() {
     setGaps((current) => (before && current !== before.stepGapDays.join(", ") && same(before.stepGapDays, settings.stepGapDays) ? current : text));
   }, [settings]);
 
-  const save = useAiRepAction((patch: Partial<AiRepSettings>) => aiRepApi.updateSettings(patch), "Settings saved");
-  const pauseAll = useAiRepAction((paused: boolean) => (paused ? aiRepApi.pauseAll() : aiRepApi.resumeAll()), "Updated");
+  const save = useAiRepAction((patch: Partial<AiRepSettings>) => aiRepApi.updateSettings(patch), "Settings saved", { failed: "Could not save the settings" });
+  const pauseAll = useAiRepAction((paused: boolean) => (paused ? aiRepApi.pauseAll() : aiRepApi.resumeAll()), "Updated", { failed: "Could not pause or resume" });
+
+  // Typed and not saved with "Save settings" (the switches that save at once are never unsaved).
+  const saved = (s: AiRepSettings) =>
+    JSON.stringify([s.mode, s.emailSteps, s.quietStart, s.quietEnd, [...s.sendDays].sort(), s.maxPerLeadPerDay, s.maxPerTenantPerDay, s.reengageEnabled ? s.reengageAfterDays : null]);
+  useReportDirty(
+    "settings",
+    Boolean(isOwnerOrAdmin && draft && settings && (saved({ ...draft, reengageEnabled: settings.reengageEnabled }) !== saved(settings) || gaps !== settings.stepGapDays.join(", "))),
+  );
 
   if (query.isLoading || !draft) {
     return query.isError ? (
@@ -74,8 +83,9 @@ export function SettingsTab() {
   };
 
   // These have their own switches, saved at once, so a plain save never carries them.
-  const toggleAtOnce = (key: "threadMatchEnabled" | "reengageEnabled" | "knowledgeGapsEnabled", on: boolean) => {
-    if (readOnly) return;
+  // A switch is never disabled while saving (that would drop keyboard focus); a repeat press is ignored instead.
+  const toggleAtOnce = (key: "autoAssignNewLeads" | "allowPersonalEmails" | "threadMatchEnabled" | "reengageEnabled" | "knowledgeGapsEnabled", on: boolean) => {
+    if (readOnly || save.isPending) return;
     set(key, on);
     save.mutate({ [key]: on }, { onError: () => setDraft((d) => (d ? { ...d, [key]: settings?.[key] === true } : d)) });
   };
@@ -83,7 +93,7 @@ export function SettingsTab() {
 
 
   const toggleEnabled = (on: boolean) => {
-    if (readOnly) return;
+    if (readOnly || save.isPending) return;
     set("enabled", on);
     save.mutate({ enabled: on }, { onError: () => setDraft((d) => (d ? { ...d, enabled: settings?.enabled === true } : d)) });
   };
@@ -91,7 +101,6 @@ export function SettingsTab() {
   const onSave = () => {
     save.mutate({
       mode: draft.mode,
-      autoAssignNewLeads: draft.autoAssignNewLeads,
       emailSteps: draft.emailSteps,
       stepGapDays: parsedGaps ?? undefined,
       quietStart: draft.quietStart,
@@ -99,7 +108,6 @@ export function SettingsTab() {
       sendDays: [...draft.sendDays].sort(),
       maxPerLeadPerDay: draft.maxPerLeadPerDay,
       maxPerTenantPerDay: draft.maxPerTenantPerDay,
-      allowPersonalEmails: draft.allowPersonalEmails,
       ...(draft.reengageEnabled && draft.reengageAfterDays !== settings?.reengageAfterDays ? { reengageAfterDays: draft.reengageAfterDays } : {}),
     });
   };
@@ -112,19 +120,19 @@ export function SettingsTab() {
       <Card d={200}>
         <CardHead title="AI Sales Rep" sub="Switch it on to start working your leads" />
         <div className="wtp-pad ai-rep-form">
-          <div className="ai-rep-switch">
+          <div className="ai-rep-switch" aria-busy={save.isPending}>
             <div>
               <strong>Switched on</strong>
               <small>{draft.enabled ? "Working on assigned leads." : missing.length ? `Fill in the business knowledge first. ${missingText(missing)}` : "Off. Nothing is sent."}</small>
             </div>
-            <Toggle on={draft.enabled} onChange={toggleEnabled} disabled={readOnly || save.isPending} label="Switch AI Sales Rep on or off" />
+            <Toggle on={draft.enabled} onChange={toggleEnabled} disabled={readOnly} label="Switch AI Sales Rep on or off" />
           </div>
-          <div className="ai-rep-switch">
+          <div className="ai-rep-switch" aria-busy={pauseAll.isPending}>
             <div>
               <strong>Pause everything</strong>
               <small>Stops all sending for every lead until you resume. Nothing is lost.</small>
             </div>
-            <Toggle on={draft.paused} onChange={(on: boolean) => !readOnly && pauseAll.mutate(on)} disabled={readOnly || pauseAll.isPending} label="Pause everything" />
+            <Toggle on={draft.paused} onChange={(on: boolean) => !readOnly && !pauseAll.isPending && pauseAll.mutate(on)} disabled={readOnly} label="Pause everything" />
           </div>
         </div>
       </Card>
@@ -142,18 +150,18 @@ export function SettingsTab() {
           </FieldGroup>
           <div className="ai-rep-grid">
             <Field label="Number of emails" hint="1 to 6">
-              <input type="number" min={1} max={6} value={draft.emailSteps} onChange={(e) => onSteps(Number(e.target.value))} />
+              <input className="input" type="number" min={1} max={6} value={draft.emailSteps} onChange={(e) => onSteps(Number(e.target.value))} />
             </Field>
             <Field label="Days from the first email" hint={gapsOk ? "One number per email, first is 0, each larger than the last" : `Enter ${draft.emailSteps} increasing numbers, starting at 0, up to 60`}>
-              <input value={gaps} onChange={(e) => setGaps(e.target.value)} aria-invalid={!gapsOk} placeholder="0, 3, 7, 12" />
+              <input className="input" value={gaps} onChange={(e) => setGaps(e.target.value)} aria-invalid={!gapsOk} placeholder="0, 3, 7, 12" />
             </Field>
           </div>
           <div className="ai-rep-grid">
             <Field label="Sending starts" hint="Lead's local time">
-              <input type="time" value={draft.quietStart} onChange={(e) => set("quietStart", e.target.value)} />
+              <input className="input" type="time" value={draft.quietStart} onChange={(e) => set("quietStart", e.target.value)} />
             </Field>
             <Field label="Sending ends" hint={windowOk ? undefined : "Must be later than the start"}>
-              <input type="time" value={draft.quietEnd} onChange={(e) => set("quietEnd", e.target.value)} aria-invalid={!windowOk} />
+              <input className="input" type="time" value={draft.quietEnd} onChange={(e) => set("quietEnd", e.target.value)} aria-invalid={!windowOk} />
             </Field>
           </div>
           <FieldGroup label="Sending days">
@@ -182,48 +190,47 @@ export function SettingsTab() {
         <fieldset className="wtp-pad ai-rep-form" disabled={readOnly}>
           <div className="ai-rep-grid">
             <Field label="Most emails per lead per day">
-              <input type="number" min={1} max={10} value={draft.maxPerLeadPerDay} onChange={(e) => set("maxPerLeadPerDay", Number(e.target.value))} />
+              <input className="input" type="number" min={1} max={10} value={draft.maxPerLeadPerDay} onChange={(e) => set("maxPerLeadPerDay", Number(e.target.value))} />
             </Field>
             <Field label="Most emails per day, all leads">
-              <input type="number" min={1} max={1000} value={draft.maxPerTenantPerDay} onChange={(e) => set("maxPerTenantPerDay", Number(e.target.value))} />
+              <input className="input" type="number" min={1} max={1000} value={draft.maxPerTenantPerDay} onChange={(e) => set("maxPerTenantPerDay", Number(e.target.value))} />
             </Field>
           </div>
-          <div className="ai-rep-switch">
+          <div className="ai-rep-switch" aria-busy={save.isPending}>
             <div>
               <strong>Assign new leads automatically</strong>
               <small>Every new lead with an email and an owner is added.</small>
             </div>
-            <Toggle on={draft.autoAssignNewLeads} onChange={(on: boolean) => !readOnly && set("autoAssignNewLeads", on)} label="Assign new leads automatically" />
+            <Toggle on={draft.autoAssignNewLeads} onChange={(on: boolean) => toggleAtOnce("autoAssignNewLeads", on)} disabled={readOnly} label="Assign new leads automatically" />
           </div>
-          <div className="ai-rep-switch">
+          <div className="ai-rep-switch" aria-busy={save.isPending}>
             <div>
               <strong>Allow personal email addresses</strong>
               <small>Gmail, Yahoo and similar. Off by default.</small>
             </div>
-            <Toggle on={draft.allowPersonalEmails} onChange={(on: boolean) => !readOnly && set("allowPersonalEmails", on)} label="Allow personal email addresses" />
+            <Toggle on={draft.allowPersonalEmails} onChange={(on: boolean) => toggleAtOnce("allowPersonalEmails", on)} disabled={readOnly} label="Allow personal email addresses" />
           </div>
-          <div className="ai-rep-switch">
+          <div className="ai-rep-switch" aria-busy={save.isPending}>
             <div>
-              <strong>Match replies by thread</strong>
+              <strong>Recognise replies from other addresses</strong>
               <small>
                 {draft.threadMatchEnabled
                   ? "On. A reply that answers an AI email counts for its lead even from another address (a colleague, a personal account). Those replies always go to you. See Results."
                   : "Off. Only replies from the lead's own email address are picked up."}
               </small>
             </div>
-            <Toggle on={draft.threadMatchEnabled === true} onChange={toggleThreadMatch} disabled={readOnly || save.isPending} label="Match replies by thread" />
+            <Toggle on={draft.threadMatchEnabled === true} onChange={toggleThreadMatch} disabled={readOnly} label="Recognise replies from other addresses" />
           </div>
-          <div className="ai-rep-switch">
+          <div className="ai-rep-switch" aria-busy={save.isPending}>
             <div>
               <strong>Write again to quiet leads</strong>
               <small>
                 {draft.reengageEnabled
-                  ? `On. A lead who never responded gets one more try with a new opening, ${days} days after the last contact. Once per lead, at most 20 a day.`
-                  : "Off. A lead who never responded stays finished until you add them again."}
-                {" "}A lead whose emails said you would not write again is never written to by itself. That includes leads who finished before this was switched on. A lead that cannot be started within 90 days of its date (no email or owner, or this switched off for months) is dropped.
+                  ? `On. A lead who never responded gets one more try ${days} days after the last contact, unless an email already said you would not write again. One not started within 90 days of that date is dropped.`
+                  : "Off. When on, a lead who never responded gets one more try after a quiet period. One not started within 90 days of its date is dropped."}
               </small>
             </div>
-            <Toggle on={draft.reengageEnabled === true} onChange={(on: boolean) => toggleAtOnce("reengageEnabled", on)} disabled={readOnly || save.isPending} label="Write again to quiet leads" />
+            <Toggle on={draft.reengageEnabled === true} onChange={(on: boolean) => toggleAtOnce("reengageEnabled", on)} disabled={readOnly} label="Write again to quiet leads" />
           </div>
           {draft.reengageEnabled && planStartsElsewhere ? (
             <TplAlert tone="amber">Your plan starts with a call or a message, so no lead is started again by itself: the new opening is written for an email. Start the plan with an email to use this.</TplAlert>
@@ -231,11 +238,11 @@ export function SettingsTab() {
           {draft.reengageEnabled ? (
             <div className="ai-rep-grid">
               <Field label="Days to wait before writing again" hint={daysOk ? "30 to 365, counted from the last email, message or call" : "Enter a whole number from 30 to 365"}>
-                <input type="number" min={30} max={365} value={days || ""} aria-invalid={!daysOk} onChange={(e) => set("reengageAfterDays", Number(e.target.value))} />
+                <input className="input" type="number" min={30} max={365} value={days || ""} aria-invalid={!daysOk} onChange={(e) => set("reengageAfterDays", Number(e.target.value))} />
               </Field>
             </div>
           ) : null}
-          <div className="ai-rep-switch">
+          <div className="ai-rep-switch" aria-busy={save.isPending}>
             <div>
               <strong>Collect unanswered questions</strong>
               <small>
@@ -244,11 +251,11 @@ export function SettingsTab() {
                   : "Off. Questions the AI cannot answer are passed to you and not listed."}
               </small>
             </div>
-            <Toggle on={draft.knowledgeGapsEnabled === true} onChange={(on: boolean) => toggleAtOnce("knowledgeGapsEnabled", on)} disabled={readOnly || save.isPending} label="Collect unanswered questions" />
+            <Toggle on={draft.knowledgeGapsEnabled === true} onChange={(on: boolean) => toggleAtOnce("knowledgeGapsEnabled", on)} disabled={readOnly} label="Collect unanswered questions" />
           </div>
         </fieldset>
         {!readOnly ? (
-          <div className="wtp-pad wtp-row">
+          <div className="wtp-pad wtp-row ai-rep-save">
             <button type="button" className="btn accent" disabled={!canSave} onClick={onSave}>{save.isPending ? "Saving…" : "Save settings"}</button>
           </div>
         ) : null}

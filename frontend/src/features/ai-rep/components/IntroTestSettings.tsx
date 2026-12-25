@@ -8,6 +8,7 @@ import { TplAlert, TplLoading } from "@/pages/workspace-tpl/parts";
 import { useToast } from "@/components/ui/use-toast";
 import { errorText } from "../ai-rep-format";
 import { reportsApi, type IntroTestConfig } from "../reports/reports-service";
+import { useReportDirty } from "./dirty";
 import { INTRO_TEXT_MAX, introProblem, introTestKey, normIntro } from "./intro-test-format";
 
 
@@ -26,8 +27,13 @@ export function IntroTestSettings({ readOnly }: { readOnly: boolean }) {
       void client.invalidateQueries({ queryKey: ["ai-rep", "reports"] });
       toast({ title: "First email test saved" });
     },
-    onError: (e) => toast({ title: "Could not save", description: errorText(e), variant: "destructive" }),
+    onError: (e) => toast({ title: "Could not save the first email test", description: errorText(e), variant: "destructive" }),
   });
+
+  useReportDirty(
+    "intro-test",
+    Boolean(!readOnly && draft && query.data && (draft.enabled !== query.data.enabled || normIntro(draft.a) !== query.data.a || normIntro(draft.b) !== query.data.b)),
+  );
 
   const head = <CardHead title="First email test" sub="Try two ways of opening the first email and see which gets more replies" />;
   if (readOnly) {
@@ -61,7 +67,7 @@ export function IntroTestSettings({ readOnly }: { readOnly: boolean }) {
   return (
     <Card d={400} data-testid="ai-rep-intro-test-settings">
       <CardHead title="First email test" sub="Try two ways of opening the first email and see which gets more replies">
-        {stored.enabled ? <Chip tone={stored.winner ? "green" : "accent"}>{stored.winner ? `Version ${stored.winner} picked` : "Testing"}</Chip> : <Chip tone="muted">Off</Chip>}
+        {stored.enabled ? <Chip tone={stored.winner ? "green" : "accent"} className="ai-rep-chip">{stored.winner ? `Version ${stored.winner} picked` : "Testing"}</Chip> : <Chip tone="muted">Off</Chip>}
       </CardHead>
       <div className="wtp-pad ai-rep-form">
         <div className="ai-rep-switch">
@@ -77,10 +83,10 @@ export function IntroTestSettings({ readOnly }: { readOnly: boolean }) {
         </div>
         <div className="ai-rep-grid">
           <Field label="Version A: how the first email opens" hint={`${draft.a.length} of ${INTRO_TEXT_MAX}. For example: open with a question about their busiest season.`}>
-            <textarea aria-label="Version A" rows={3} maxLength={INTRO_TEXT_MAX} value={draft.a} onChange={(e) => setDraft({ ...draft, a: e.target.value })} />
+            <textarea className="input" aria-label="Version A" rows={3} maxLength={INTRO_TEXT_MAX} value={draft.a} onChange={(e) => setDraft({ ...draft, a: e.target.value })} />
           </Field>
           <Field label="Version B: how the first email opens" hint={`${draft.b.length} of ${INTRO_TEXT_MAX}. For example: open with a one-line story of a customer like them.`}>
-            <textarea aria-label="Version B" rows={3} maxLength={INTRO_TEXT_MAX} value={draft.b} onChange={(e) => setDraft({ ...draft, b: e.target.value })} />
+            <textarea className="input" aria-label="Version B" rows={3} maxLength={INTRO_TEXT_MAX} value={draft.b} onChange={(e) => setDraft({ ...draft, b: e.target.value })} />
           </Field>
         </div>
         <small className="lp-muted">The AI still uses only your business knowledge: a version changes the angle and style of the opening, never the facts or the rules.</small>

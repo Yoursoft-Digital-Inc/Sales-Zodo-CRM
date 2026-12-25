@@ -379,3 +379,51 @@
     display: none;
   }
 }
+
+/* Text in a results table wraps; numbers and short cells stay on one line, so they are never pushed off the card. */
+.pl-tpl .ai-rep-table td.ai-rep-wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 110px;
+}
+@media (max-width: 640px) {
+  .pl-tpl .ai-rep-table th,
+  .pl-tpl .ai-rep-table td {
+    padding: 8px 6px;
+  }
+}
+/* Tiles in one row share their label, value and note lines, so the values line up. */
+.pl-tpl .ai-rep-metrics > .ai-rep-metric {
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 2px;
+  align-content: start;
+}
+.pl-tpl p.ai-rep-explain {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.pl-tpl .ai-rep-save {
+  padding-top: 14px;
+}
+/* Stronger text than the shared tones, for these chips and notes only (light and dark). */
+.pl-tpl .chip.accent.ai-rep-chip {
+  color: color-mix(in srgb, var(--accent) 55%, var(--ink));
+}
+.pl-tpl .ai-rep-ready .wtp-alert.green {
+  color: color-mix(in srgb, var(--green) 45%, var(--ink));
+}
+.pl-tpl [data-testid="results-funnel"] .funnel-conv {
+  color: var(--ink-2);
+}
+/* A long name or email address wraps inside the approval card. */
+.pl-tpl .ai-rep-draft .card-head > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A field inside a soft box has the box's colour: give it the card colour so it can be seen. */
+.pl-tpl .wtp-box .input:not(:focus),
+.pl-tpl .ai-rep-conn .input:not(:focus) {
+  background: var(--card);
+}

@@ -162,7 +162,7 @@ describe("Messaging settings", () => {
     await setValue(input("+1…"), "+14165559999");
     await click(button("Save account"));
     expect(api.saveMessagingConnection).toHaveBeenCalledWith(expect.objectContaining({ accountSid: "AC" + "2".repeat(32), authToken: "secret-token", smsFrom: "+14165559999" }));
-    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Could not do that", description: expect.stringContaining("already used") }));
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Could not save the account", description: expect.stringContaining("already used") }));
   });
 
   it("the switch saves by itself, keeps unsaved hours, and a failed save puts it back", async () => {

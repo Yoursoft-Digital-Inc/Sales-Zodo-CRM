@@ -6,7 +6,7 @@ type Faq = NonNullable<AiRepKnowledge["faqs"]>[number];
 
 const stable = (value: unknown): string =>
   JSON.stringify(value, (_key, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v));
-const same = (a: unknown, b: unknown) => stable(a) === stable(b);
+export const same = (a: unknown, b: unknown) => stable(a) === stable(b);
 const keyOf = (f: Faq) => f.question.trim().toLowerCase();
 
 /** Typed FAQs, with the stored changes and deletions of rows that were not touched and the FAQs added since `before`. */

@@ -28,7 +28,7 @@ export function MeetingsPanel({ scope, title, sub, leadId, onLead, canEdit = tru
   const zone = useDisplayZone();
   const [moving, setMoving] = useState<Meeting | null>(null);
   const [cancelling, setCancelling] = useState<Meeting | null>(null);
-  const cancel = useBookingAction((id: string) => bookingApi.cancel(id), "Meeting cancelled");
+  const cancel = useBookingAction((id: string) => bookingApi.cancel(id), "Meeting cancelled", { failed: "Could not cancel the meeting" });
   const meetings = query.data ?? [];
 
   return (
@@ -51,8 +51,13 @@ export function MeetingsPanel({ scope, title, sub, leadId, onLead, canEdit = tru
               <div>
                 <strong>{dateTimeLabel(m.startsAt, zone)} <small>{zoneName(m.startsAt, zone)}</small></strong>
                 <small>
-                  {m.guestName}
-                  {!onLead && m.leadId ? <> · <Link to={`/leads/${encodeURIComponent(m.leadId)}`}>{m.leadName || "Lead"}</Link></> : null}
+                  {/* The guest is usually the lead: then the name is shown once, as the link to the lead. */}
+                  {!onLead && m.leadId ? (
+                    <>
+                      {m.guestName.trim().toLowerCase() === (m.leadName || "").trim().toLowerCase() ? null : <>{m.guestName} · </>}
+                      <Link to={`/leads/${encodeURIComponent(m.leadId)}`}>{m.leadName || "Lead"}</Link>
+                    </>
+                  ) : m.guestName}
                   {" · "}{sourceLabel(m.source)}
                   {m.ownerName ? ` · with ${m.ownerName}` : ""}
                   {m.rescheduledCount > 0 ? ` · moved ${m.rescheduledCount}×` : ""}

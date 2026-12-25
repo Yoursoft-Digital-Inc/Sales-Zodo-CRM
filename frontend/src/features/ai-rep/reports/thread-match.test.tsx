@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Phase 4 D3: the "Replies matched by thread" card on the Results tab (on, off, an older server) and its CSV section.
+// Phase 4 D3: the "Recognise replies from other addresses" card on the Results tab (on, off, an older server) and its CSV section.
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -56,7 +56,7 @@ describe("Replies matched by thread card", () => {
     api.results.mockResolvedValue({ ...sampleReport(), threadMatch: emptyReport().threadMatch });
     await mount();
     expect(card()).toContain("Off");
-    expect(card()).toContain("Switch on Match replies by thread in Settings");
+    expect(card()).toContain("Switch on Recognise replies from other addresses in Settings");
     expect(card()).toMatch(/Linked by thread0/);
   });
 

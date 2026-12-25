@@ -50,10 +50,10 @@ export function LeadsTab() {
     getNextPageParam: (last) => last.nextCursor || undefined,
   });
 
-  const pause = useAiRepAction((id: string) => aiRepApi.pause(id), "Paused");
-  const resume = useAiRepAction((id: string) => aiRepApi.resume(id), "Resumed");
-  const stop = useAiRepAction((id: string) => aiRepApi.stop(id), "Stopped");
-  const takeover = useAiRepAction((id: string) => aiRepApi.takeover(id), "You took over this lead");
+  const pause = useAiRepAction((id: string) => aiRepApi.pause(id), "Paused", { failed: "Could not pause" });
+  const resume = useAiRepAction((id: string) => aiRepApi.resume(id), "Resumed", { failed: "Could not resume" });
+  const stop = useAiRepAction((id: string) => aiRepApi.stop(id), "Stopped", { failed: "Could not stop" });
+  const takeover = useAiRepAction((id: string) => aiRepApi.takeover(id), "You took over this lead", { failed: "Could not take over" });
 
   const askStop = async (row: AiRepEnrollment) => {
     const name = row.lead?.name || "this lead";
@@ -117,7 +117,7 @@ export function LeadsTab() {
                         {row.lead ? <Link to={`/leads/${encodeURIComponent(row.lead.id)}`} className="wtp-strong">{row.lead.name}</Link> : <span className="wtp-muted">Lead removed</span>}
                       </td>
                       <td>{row.lead?.companyName || ""}</td>
-                      <td><Chip tone={statusTone(row.status)} dot>{statusLabel(row.status)}</Chip>{row.reengaged ? <> <Chip tone="accent">Re-engaged</Chip></> : null}</td>
+                      <td><Chip tone={statusTone(row.status)} dot>{statusLabel(row.status)}</Chip>{row.reengaged ? <> <Chip tone="accent" className="ai-rep-chip">Re-engaged</Chip></> : null}</td>
                       <td>{stepLabel(row.step, row.emailSteps)}</td>
                       <td>{nextActionText(row)}</td>
                       <td>{outcomeLabel(row.outcome)}</td>

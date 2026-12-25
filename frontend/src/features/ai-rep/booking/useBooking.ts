@@ -25,7 +25,7 @@ export function useMeetings(scope: MeetingScope, opts: { leadId?: string; enable
 }
 
 /** A booking change: runs it, shows a toast, refreshes everything about meetings and the AI rep's own lists. */
-export function useBookingAction<V>(fn: (vars: V) => Promise<unknown>, success: string, opts: { errorToast?: boolean } = {}) {
+export function useBookingAction<V>(fn: (vars: V) => Promise<unknown>, success: string, opts: { errorToast?: boolean; failed?: string } = {}) {
   const errorToast = opts.errorToast ?? true;
   const client = useQueryClient();
   const { toast } = useToast();
@@ -37,7 +37,7 @@ export function useBookingAction<V>(fn: (vars: V) => Promise<unknown>, success: 
     },
     // A caller that shows the error inline turns the toast off so it is not reported twice.
     onError: (error) => {
-      if (errorToast) toast({ title: "Could not do that", description: errorText(error), variant: "destructive" });
+      if (errorToast) toast({ title: opts.failed ?? "Could not save the change", description: errorText(error), variant: "destructive" });
     },
   });
 }

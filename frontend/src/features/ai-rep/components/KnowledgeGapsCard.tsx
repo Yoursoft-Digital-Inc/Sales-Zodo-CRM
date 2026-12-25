@@ -1,6 +1,6 @@
 // Phase 4 D4: the questions the AI could not answer, on the Knowledge tab. Owner or admin only (the server checks it).
 // The questions come from what leads wrote, so they are only ever shown as plain text.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Card, CardHead, Chip, Field, Modal, Segmented } from "@/components/planora/tpl/ui";
@@ -60,17 +60,17 @@ function AnswerModal({ gap, onClose }: { gap: AiRepKnowledgeGapView; onClose: ()
       <div className="ai-rep-form">
         {save.isError ? <TplAlert>Could not save the answer. {errorText(save.error)}</TplAlert> : null}
         <Field label="Question" hint="You can reword it">
-          <input value={question} maxLength={300} onChange={(e) => setQuestion(e.target.value)} />
+          <input className="input" value={question} maxLength={300} onChange={(e) => setQuestion(e.target.value)} />
         </Field>
         <Field label="Your answer" hint={`${answer.length} of 1000`}>
-          <textarea rows={5} value={answer} maxLength={1000} onChange={(e) => setAnswer(e.target.value)} />
+          <textarea className="input" rows={5} value={answer} maxLength={1000} onChange={(e) => setAnswer(e.target.value)} />
         </Field>
       </div>
     </Modal>
   );
 }
 
-function GapRow({ gap, onAnswer }: { gap: AiRepKnowledgeGapView; onAnswer: () => void }) {
+function GapRow({ gap, onAnswer, onLeave }: { gap: AiRepKnowledgeGapView; onAnswer: () => void; onLeave: () => void }) {
   const client = useQueryClient();
   const { toast } = useToast();
   const move = useMutation({
@@ -79,6 +79,12 @@ function GapRow({ gap, onAnswer }: { gap: AiRepKnowledgeGapView; onAnswer: () =>
     onError: (error) => toast({ title: "Could not do that", description: errorText(error), variant: "destructive" }),
     onSettled: () => void client.invalidateQueries({ queryKey: ["ai-rep", "gaps"] }),
   });
+  // Not disabled while saving: that would drop keyboard focus. A repeat press is ignored instead.
+  const act = (to: "dismiss" | "restore") => {
+    if (move.isPending) return;
+    onLeave();
+    move.mutate(to);
+  };
   return (
     <li className="ai-rep-product wtp-box">
       <strong style={{ overflowWrap: "anywhere" }}>{gap.question}</strong>
@@ -94,12 +100,12 @@ function GapRow({ gap, onAnswer }: { gap: AiRepKnowledgeGapView; onAnswer: () =>
       {gap.status === "OPEN" ? (
         <div className="wtp-row">
           <button type="button" className="btn accent sm" aria-label={`Answer: ${gap.question}`} onClick={onAnswer}>Answer</button>
-          <button type="button" className="btn outline sm" aria-label={`Dismiss: ${gap.question}`} disabled={move.isPending} onClick={() => move.mutate("dismiss")}>Dismiss</button>
+          <button type="button" className="btn outline sm" aria-label={`Dismiss: ${gap.question}`} aria-busy={move.isPending} onClick={() => act("dismiss")}>Dismiss</button>
         </div>
       ) : null}
       {gap.status === "DISMISSED" ? (
         <div className="wtp-row">
-          <button type="button" className="btn outline sm" aria-label={`Restore: ${gap.question}`} disabled={move.isPending} onClick={() => move.mutate("restore")}>Restore</button>
+          <button type="button" className="btn outline sm" aria-label={`Restore: ${gap.question}`} aria-busy={move.isPending} onClick={() => act("restore")}>Restore</button>
         </div>
       ) : null}
     </li>
@@ -112,12 +118,24 @@ function GapsList() {
   const query = useQuery({ queryKey: ["ai-rep", "gaps", status], queryFn: () => aiRepApi.gaps(status), retry: false });
   const data = query.data;
 
+  // When a question leaves the list (answered, dismissed, restored), focus goes to the next one, else to the filter.
+  const box = useRef<HTMLDivElement>(null);
+  const leaving = useRef<{ id: string; index: number } | null>(null);
+  useEffect(() => {
+    const gone = leaving.current;
+    if (!gone || !data || data.items.some((gap) => gap.id === gone.id)) return;
+    leaving.current = null;
+    const rows = box.current?.querySelectorAll("li") ?? [];
+    const next = rows[Math.min(gone.index, rows.length - 1)]?.querySelector("button");
+    (next ?? box.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus();
+  }, [data]);
+
   return (
     <Card d={200} data-testid="knowledge-gaps">
       <CardHead title="Questions the AI could not answer" sub="Most asked first. Questions raised on calls are not included">
         {data ? <Chip tone={data.enabled ? "green" : "muted"}>{data.enabled ? "On" : "Off"}</Chip> : null}
       </CardHead>
-      <div className="wtp-pad ai-rep-form">
+      <div className="wtp-pad ai-rep-form" ref={box}>
         {data && !data.enabled ? <p className="lp-muted">Off. New questions are not collected. Switch on Collect unanswered questions in Settings, Limits and leads.</p> : null}
         <div><Segmented items={FILTERS} value={status} onChange={(v: AiRepGapStatus) => setStatus(v)} label="Which questions" /></div>
         {query.isLoading ? (
@@ -131,7 +149,14 @@ function GapsList() {
         ) : (
           <>
             <ul className="ai-rep-rows" style={{ listStyle: "none", margin: 0, padding: 0 }}>
-              {data.items.map((gap) => <GapRow key={gap.id} gap={gap} onAnswer={() => setAnswering(gap)} />)}
+              {data.items.map((gap, index) => (
+                <GapRow
+                  key={gap.id}
+                  gap={gap}
+                  onLeave={() => { leaving.current = { id: gap.id, index }; }}
+                  onAnswer={() => { leaving.current = { id: gap.id, index }; setAnswering(gap); }}
+                />
+              ))}
             </ul>
             {data.total > data.items.length ? <small>Showing the {data.items.length} most asked of {data.total}.</small> : null}
           </>

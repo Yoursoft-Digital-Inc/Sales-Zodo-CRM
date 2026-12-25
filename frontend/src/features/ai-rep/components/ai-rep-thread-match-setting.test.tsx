@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Phase 4 D3: the "Match replies by thread" switch in Settings, Limits and leads. Off by default; saved at once on its own
+// Phase 4 D3: the "Recognise replies from other addresses" switch in Settings, Limits and leads. Off by default; saved at once on its own
 // (a plain "Save settings" never carries it); reverts on error; read-only users cannot change it.
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
@@ -39,7 +39,7 @@ async function render() {
   await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter><SettingsTab /></MemoryRouter></QueryClientProvider>));
   await flush();
 }
-const toggle = () => document.body.querySelector('[role="switch"][aria-label="Match replies by thread"]') as HTMLButtonElement;
+const toggle = () => document.body.querySelector('[role="switch"][aria-label="Recognise replies from other addresses"]') as HTMLButtonElement;
 const button = (label: string) => [...document.body.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement;
 
 beforeEach(() => {
@@ -53,7 +53,7 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); document.body.innerHTML = ""; });
 
-describe("Match replies by thread setting", () => {
+describe("Recognise replies from other addresses setting", () => {
   it("is off by default (also for a server that does not send the field) and says what happens instead", async () => {
     await render();
     expect(toggle().getAttribute("aria-checked")).toBe("false");

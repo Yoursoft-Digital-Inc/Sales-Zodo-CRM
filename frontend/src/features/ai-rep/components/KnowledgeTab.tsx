@@ -8,7 +8,8 @@ import type { AiRepKnowledge, AiRepProduct } from "../types";
 import { useAiRepAction, useAiRepSettings } from "./useAiRep";
 import { FieldGroup } from "./FieldGroup";
 import { KnowledgeGapsCard } from "./KnowledgeGapsCard";
-import { keepTyping } from "./keep-typing";
+import { keepTyping, same } from "./keep-typing";
+import { useReportDirty } from "./dirty";
 
 const EMPTY_PRODUCT: AiRepProduct = { name: "", description: "" };
 
@@ -26,7 +27,7 @@ function StringList({ label, hint, items, max, maxLength, onChange, placeholder 
       <div className="ai-rep-rows">
         {items.map((value, i) => (
           <div className="ai-rep-row" key={i}>
-            <input aria-label={`${label} ${i + 1}`} value={value} placeholder={placeholder} maxLength={maxLength} onChange={(e) => onChange(items.map((v, j) => (j === i ? e.target.value : v)))} />
+            <input className="input" aria-label={`${label} ${i + 1}`} value={value} placeholder={placeholder} maxLength={maxLength} onChange={(e) => onChange(items.map((v, j) => (j === i ? e.target.value : v)))} />
             <RemoveButton label={`Remove ${label.toLowerCase()} ${i + 1}`} onClick={() => onChange(items.filter((_, j) => j !== i))} />
           </div>
         ))}
@@ -65,7 +66,10 @@ export function KnowledgeTab() {
   const save = useAiRepAction(
     (knowledge: AiRepKnowledge) => aiRepApi.updateSettings({ knowledge, knowledgeFaqsSeen: (base.current?.faqs ?? []).map((f) => f.question) }),
     "Knowledge saved",
+    { failed: "Could not save the knowledge" },
   );
+
+  useReportDirty("knowledge", Boolean(isOwnerOrAdmin && k && settings && !same(cleanKnowledge(k), cleanKnowledge(settings.knowledge))));
 
   if (query.isLoading || !k) {
     return query.isError ? (
@@ -88,7 +92,7 @@ export function KnowledgeTab() {
   return (
     <div className="wtp-stack ai-rep-knowledge">
       {readOnly ? <TplAlert tone="accent">Only an owner or admin can change the business knowledge. You can read it here.</TplAlert> : null}
-      {missing.length ? <TplAlert tone="amber">{missingText(missing)} AI Sales Rep cannot be switched on until these are filled in.</TplAlert> : <TplAlert tone="green">The business knowledge is ready.</TplAlert>}
+      {missing.length ? <TplAlert tone="amber">{missingText(missing)} AI Sales Rep cannot be switched on until these are filled in.</TplAlert> : <div className="ai-rep-ready"><TplAlert tone="green">The business knowledge is ready.</TplAlert></div>}
 
       {settings?.knowledgeGapsEnabled !== undefined ? <KnowledgeGapsCard isAdmin={isOwnerOrAdmin} /> : null}
 
@@ -96,14 +100,14 @@ export function KnowledgeTab() {
         <CardHead title="Your business" sub="The AI states only what is written here and in your CRM" />
         <fieldset className="wtp-pad ai-rep-form" disabled={readOnly}>
           <Field label="Pitch" hint={`Two or three sentences about what you do. ${k.pitch.length} of 600`}>
-            <textarea rows={3} maxLength={600} value={k.pitch} onChange={(e) => patch({ pitch: e.target.value })} />
+            <textarea className="input" rows={3} maxLength={600} value={k.pitch} onChange={(e) => patch({ pitch: e.target.value })} />
           </Field>
           <Field label="What should the lead do next?" hint="For example: a 15-minute call">
-            <input maxLength={160} value={k.callToAction} onChange={(e) => patch({ callToAction: e.target.value })} />
+            <input className="input" maxLength={160} value={k.callToAction} onChange={(e) => patch({ callToAction: e.target.value })} />
           </Field>
           <div className="ai-rep-grid">
             <Field label="Booking link (optional)" hint="Must start with https://">
-              <input type="url" maxLength={500} value={k.bookingLink ?? ""} onChange={(e) => patch({ bookingLink: e.target.value })} placeholder="https://" />
+              <input className="input" type="url" maxLength={500} value={k.bookingLink ?? ""} onChange={(e) => patch({ bookingLink: e.target.value })} placeholder="https://" />
             </Field>
             <FieldGroup label="Tone">
               <Segmented
@@ -128,13 +132,13 @@ export function KnowledgeTab() {
           {products.map((p, i) => (
             <div className="ai-rep-product wtp-box" key={i}>
               <div className="ai-rep-row">
-                <input aria-label={`Product ${i + 1} name`} placeholder="Name" maxLength={80} value={p.name} onChange={(e) => setProduct(i, { name: e.target.value })} />
+                <input className="input" aria-label={`Product ${i + 1} name`} placeholder="Name" maxLength={80} value={p.name} onChange={(e) => setProduct(i, { name: e.target.value })} />
                 <RemoveButton label={`Remove product ${i + 1}`} onClick={() => patch({ products: products.filter((_, j) => j !== i) })} />
               </div>
-              <textarea aria-label={`Product ${i + 1} description`} rows={2} placeholder="What it is" maxLength={500} value={p.description} onChange={(e) => setProduct(i, { description: e.target.value })} />
+              <textarea className="input" aria-label={`Product ${i + 1} description`} rows={2} placeholder="What it is" maxLength={500} value={p.description} onChange={(e) => setProduct(i, { description: e.target.value })} />
               <div className="ai-rep-grid">
-                <input aria-label={`Product ${i + 1} ideal for`} placeholder="Ideal for (optional)" maxLength={300} value={p.idealFor ?? ""} onChange={(e) => setProduct(i, { idealFor: e.target.value })} />
-                <input aria-label={`Product ${i + 1} price`} placeholder="Price, e.g. from $1,200 (optional)" maxLength={120} value={p.price ?? ""} onChange={(e) => setProduct(i, { price: e.target.value })} />
+                <input className="input" aria-label={`Product ${i + 1} ideal for`} placeholder="Ideal for (optional)" maxLength={300} value={p.idealFor ?? ""} onChange={(e) => setProduct(i, { idealFor: e.target.value })} />
+                <input className="input" aria-label={`Product ${i + 1} price`} placeholder="Price, e.g. from $1,200 (optional)" maxLength={120} value={p.price ?? ""} onChange={(e) => setProduct(i, { price: e.target.value })} />
               </div>
               <StringList label="Benefits" items={p.benefits ?? []} max={6} maxLength={160} onChange={(benefits) => setProduct(i, { benefits })} placeholder="A benefit" />
             </div>
@@ -157,10 +161,10 @@ export function KnowledgeTab() {
               {(k.faqs ?? []).map((f, i) => (
                 <div className="ai-rep-product wtp-box" key={i}>
                   <div className="ai-rep-row">
-                    <input aria-label={`Question ${i + 1}`} placeholder="Question" maxLength={300} value={f.question} onChange={(e) => patch({ faqs: (k.faqs ?? []).map((x, j) => (j === i ? { ...x, question: e.target.value } : x)) })} />
+                    <input className="input" aria-label={`Question ${i + 1}`} placeholder="Question" maxLength={300} value={f.question} onChange={(e) => patch({ faqs: (k.faqs ?? []).map((x, j) => (j === i ? { ...x, question: e.target.value } : x)) })} />
                     <RemoveButton label={`Remove question ${i + 1}`} onClick={() => patch({ faqs: (k.faqs ?? []).filter((_, j) => j !== i) })} />
                   </div>
-                  <textarea aria-label={`Answer ${i + 1}`} rows={2} placeholder="Answer" maxLength={1000} value={f.answer} onChange={(e) => patch({ faqs: (k.faqs ?? []).map((x, j) => (j === i ? { ...x, answer: e.target.value } : x)) })} />
+                  <textarea className="input" aria-label={`Answer ${i + 1}`} rows={2} placeholder="Answer" maxLength={1000} value={f.answer} onChange={(e) => patch({ faqs: (k.faqs ?? []).map((x, j) => (j === i ? { ...x, answer: e.target.value } : x)) })} />
                 </div>
               ))}
               <div><button type="button" className="btn soft sm" disabled={(k.faqs ?? []).length >= 40} onClick={() => patch({ faqs: [...(k.faqs ?? []), { question: "", answer: "" }] })}><Icon name="plus" size={14} /> Add question</button></div>
@@ -172,10 +176,10 @@ export function KnowledgeTab() {
               {(k.objections ?? []).map((o, i) => (
                 <div className="ai-rep-product wtp-box" key={i}>
                   <div className="ai-rep-row">
-                    <input aria-label={`Objection ${i + 1}`} placeholder="For example: too expensive" maxLength={300} value={o.objection} onChange={(e) => patch({ objections: (k.objections ?? []).map((x, j) => (j === i ? { ...x, objection: e.target.value } : x)) })} />
+                    <input className="input" aria-label={`Objection ${i + 1}`} placeholder="For example: too expensive" maxLength={300} value={o.objection} onChange={(e) => patch({ objections: (k.objections ?? []).map((x, j) => (j === i ? { ...x, objection: e.target.value } : x)) })} />
                     <RemoveButton label={`Remove objection ${i + 1}`} onClick={() => patch({ objections: (k.objections ?? []).filter((_, j) => j !== i) })} />
                   </div>
-                  <textarea aria-label={`Objection answer ${i + 1}`} rows={2} placeholder="Your answer" maxLength={1000} value={o.answer} onChange={(e) => patch({ objections: (k.objections ?? []).map((x, j) => (j === i ? { ...x, answer: e.target.value } : x)) })} />
+                  <textarea className="input" aria-label={`Objection answer ${i + 1}`} rows={2} placeholder="Your answer" maxLength={1000} value={o.answer} onChange={(e) => patch({ objections: (k.objections ?? []).map((x, j) => (j === i ? { ...x, answer: e.target.value } : x)) })} />
                 </div>
               ))}
               <div><button type="button" className="btn soft sm" disabled={(k.objections ?? []).length >= 20} onClick={() => patch({ objections: [...(k.objections ?? []), { objection: "", answer: "" }] })}><Icon name="plus" size={14} /> Add objection</button></div>
@@ -185,7 +189,7 @@ export function KnowledgeTab() {
           <StringList label="Never answer these" hint="Topics the AI must hand to a person, up to 15. For example: legal advice" items={k.neverSay ?? []} max={15} maxLength={200} onChange={(neverSay) => patch({ neverSay })} placeholder="A topic" />
         </fieldset>
         {!readOnly ? (
-          <div className="wtp-pad wtp-row">
+          <div className="wtp-pad wtp-row ai-rep-save">
             <button type="button" className="btn accent" disabled={save.isPending || incomplete.length > 0} onClick={() => save.mutate(cleanKnowledge(k), { onSuccess: showSaved })}>{save.isPending ? "Saving…" : "Save knowledge"}</button>
             {incomplete.length ? <span className="wtp-muted" role="alert">Finish or remove these rows to save: {incomplete.join(", ")}.</span> : null}
             {missing.length ? <span className="wtp-muted">{missingText(missing)}</span> : null}

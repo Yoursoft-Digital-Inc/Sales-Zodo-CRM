@@ -7,7 +7,7 @@ import { useAiRepAction } from "./useAiRep";
 
 /** The switch that lets the AI Sales Rep offer and book meeting times. Off until the owner turns it on, and it cannot be turned on before booking hours are on. */
 export function MeetingsSettings({ settings, readOnly }: { settings: AiRepSettings; readOnly: boolean }) {
-  const save = useAiRepAction((bookingEnabled: boolean) => aiRepApi.updateSettings({ bookingEnabled }), "Settings saved");
+  const save = useAiRepAction((bookingEnabled: boolean) => aiRepApi.updateSettings({ bookingEnabled }), "Settings saved", { failed: "Could not save the settings" });
   const hours = useAvailability();
   const on = settings.bookingEnabled === true;
   const hoursOn = hours.data?.availability.enabled === true || hours.data?.workspaceHoursOn === true;
@@ -17,7 +17,7 @@ export function MeetingsSettings({ settings, readOnly }: { settings: AiRepSettin
     <Card d={380}>
       <CardHead title="Meetings" sub="Let the AI Sales Rep book a time with interested leads" />
       <div className="wtp-pad ai-rep-form">
-        <div className="ai-rep-switch">
+        <div className="ai-rep-switch" aria-busy={save.isPending}>
           <div>
             <strong>Book meetings automatically</strong>
             <small>
@@ -32,7 +32,7 @@ export function MeetingsSettings({ settings, readOnly }: { settings: AiRepSettin
                   : "Off. Interested leads are handed to you, as before."}
             </small>
           </div>
-          <Toggle on={on} onChange={(next: boolean) => !readOnly && !(next && blocked) && save.mutate(next)} disabled={readOnly || save.isPending || blocked} label="Book meetings automatically" />
+          <Toggle on={on} onChange={(next: boolean) => !readOnly && !save.isPending && !(next && blocked) && save.mutate(next)} disabled={readOnly || blocked} label="Book meetings automatically" />
         </div>
         <div className="wtp-row">
           <Link className="btn outline sm" to="/booking-pages?tab=availability">Set your booking hours and link</Link>

@@ -57,7 +57,7 @@ function PricesModal({ open, onClose }: { open: boolean; onClose: () => void }) 
 
   const price = (key: keyof ReportSettings["prices"], label: string, unit: string) => (
     <Field label={`${label} (${unit})`} hint="Leave empty if you do not want it counted">
-      <input
+      <input className="input"
         inputMode="decimal"
         value={draft?.prices[key] === null || draft?.prices[key] === undefined ? "" : String(draft.prices[key])}
         aria-label={`${label} price`}
@@ -91,7 +91,7 @@ function PricesModal({ open, onClose }: { open: boolean; onClose: () => void }) 
       {draft ? (
         <div className="ai-rep-form">
           <Field label="Currency" hint="A 3-letter code, for example USD">
-            <input value={draft.currency} maxLength={3} aria-label="Currency" onChange={(e) => setDraft({ ...draft, currency: e.target.value.toUpperCase() })} />
+            <input className="input" value={draft.currency} maxLength={3} aria-label="Currency" onChange={(e) => setDraft({ ...draft, currency: e.target.value.toUpperCase() })} />
           </Field>
           <div className="ai-rep-grid">
             {price("email", "Email", "per email")}
@@ -101,10 +101,10 @@ function PricesModal({ open, onClose }: { open: boolean; onClose: () => void }) 
           </div>
           <div className="ai-rep-grid">
             <Field label="Warn when email opt-outs pass (%)" hint="Default 2">
-              <input inputMode="decimal" aria-label="Email warning level" value={String(Math.round(draft.warn.email * 1000) / 10)} onChange={(e) => setDraft({ ...draft, warn: { ...draft.warn, email: Number(e.target.value) / 100 } })} />
+              <input className="input" inputMode="decimal" aria-label="Email warning level" value={String(Math.round(draft.warn.email * 1000) / 10)} onChange={(e) => setDraft({ ...draft, warn: { ...draft.warn, email: Number(e.target.value) / 100 } })} />
             </Field>
             <Field label="Warn when call and message opt-outs pass (%)" hint="Default 3">
-              <input inputMode="decimal" aria-label="Message warning level" value={String(Math.round(draft.warn.message * 1000) / 10)} onChange={(e) => setDraft({ ...draft, warn: { ...draft.warn, message: Number(e.target.value) / 100 } })} />
+              <input className="input" inputMode="decimal" aria-label="Message warning level" value={String(Math.round(draft.warn.message * 1000) / 10)} onChange={(e) => setDraft({ ...draft, warn: { ...draft.warn, message: Number(e.target.value) / 100 } })} />
             </Field>
           </div>
         </div>
@@ -158,10 +158,10 @@ export function ResultsTab() {
         {preset === "custom" ? (
           <>
             <Field label="From">
-              <input type="date" aria-label="From date" value={from} max={to || undefined} min={to ? shiftDay(to, -365) : undefined} onChange={(e) => setFrom(e.target.value)} />
+              <input className="input" type="date" aria-label="From date" value={from} max={to || undefined} min={to ? shiftDay(to, -365) : undefined} onChange={(e) => setFrom(e.target.value)} />
             </Field>
             <Field label="To" hint={from && to && from > to ? "Must not be before the start" : tooLong ? "The period can be at most 366 days. Choose a shorter one." : undefined}>
-              <input type="date" aria-label="To date" value={to} min={from || undefined} max={from ? shiftDay(from, 365) : undefined} onChange={(e) => setTo(e.target.value)} />
+              <input className="input" type="date" aria-label="To date" value={to} min={from || undefined} max={from ? shiftDay(from, 365) : undefined} onChange={(e) => setTo(e.target.value)} />
             </Field>
           </>
         ) : null}
@@ -211,7 +211,7 @@ function BestTimeCard({ b }: { b: BestTime }) {
         <Chip tone={!b.enabled ? "muted" : b.ready ? "green" : "amber"}>{status}</Chip>
       </CardHead>
       <div className="wtp-pad">
-        <p className="lp-muted">
+        <p className="lp-muted ai-rep-explain">
           {!b.enabled
             ? "After a missed call the next try alternates morning and afternoon. Switch on Best time to call in Settings, Phone calls, to use the hours below."
             : b.ready && best
@@ -219,7 +219,7 @@ function BestTimeCard({ b }: { b: BestTime }) {
               : `Retries alternate morning and afternoon until there are ${b.minimumAnswered} answered calls and an hour with at least ${b.minimumPerHour} calls inside the calling hours.`}
         </p>
         <div className="ai-rep-metrics">
-          <Metric label="Answered calls" value={`${countText(b.answeredCalls)} of ${b.minimumAnswered} needed`} note={`${countText(b.placedCalls)} placed`} />
+          <Metric label="Answered calls" value={`${countText(b.answeredCalls)} (${b.minimumAnswered} needed)`} note={`${countText(b.placedCalls)} placed`} />
           <Metric label="Retries at the best hour" value={countText(b.retries.bestHour)} note="in this period" />
           <Metric label="Retries alternating" value={countText(b.retries.alternate)} note="in this period" />
         </div>
@@ -246,7 +246,7 @@ function IntroTestCard({ t }: { t: IntroTestReport }) {
       toast({ title: variant ? `Version ${variant} is now used for every new lead` : "Leads are split between both versions again" });
       void client.invalidateQueries({ queryKey: ["ai-rep"] });
     },
-    onError: (e) => toast({ title: "Could not do that", description: errorText(e), variant: "destructive" }),
+    onError: (e) => toast({ title: "Could not pick the version", description: errorText(e), variant: "destructive" }),
   });
   const onPick = async (variant: IntroVariant) => {
     const v = t.variants.find((x) => x.variant === variant);
@@ -264,7 +264,7 @@ function IntroTestCard({ t }: { t: IntroTestReport }) {
         <Chip tone={!t.enabled ? "muted" : t.winner ? "green" : t.ready ? "accent" : "amber"}>{status}</Chip>
       </CardHead>
       <div className="wtp-pad">
-        <p className="lp-muted">
+        <p className="lp-muted ai-rep-explain">
           {!t.enabled
             ? "Off. Every first email is written the same way. Write two versions and switch the test on in Settings, First email test."
             : t.winner
@@ -281,7 +281,7 @@ function IntroTestCard({ t }: { t: IntroTestReport }) {
             {t.variants.map((v) => (
               <tr key={v.variant}>
                 <td><strong>{v.variant}</strong>{t.leader === v.variant ? <> <Chip tone="green">Leading</Chip></> : null}{t.winner === v.variant ? <> <Chip tone="accent">Picked</Chip></> : null}</td>
-                <td>{v.text || "Not written yet"}</td>
+                <td className="ai-rep-wrap">{v.text || "Not written yet"}</td>
                 <td>{countText(v.sends)}{v.sends < t.minimumSends ? <small> of {t.minimumSends} needed</small> : null}</td>
                 <td>{countText(v.replied)}</td>
                 <td>{pctText(v.replyRate)}</td>
@@ -304,14 +304,14 @@ function IntroTestCard({ t }: { t: IntroTestReport }) {
 function ThreadMatchCard({ m }: { m: ThreadMatch }) {
   return (
     <Card d={330} data-testid="results-thread-match">
-      <CardHead title="Replies matched by thread" sub="Replies from another address (a colleague, a personal account) that answer an AI email">
+      <CardHead title="Recognise replies from other addresses" sub="Replies from another address (a colleague, a personal account) that answer an AI email">
         <Chip tone={m.enabled ? "green" : "muted"}>{m.enabled ? "On" : "Off"}</Chip>
       </CardHead>
       <div className="wtp-pad">
-        <p className="lp-muted">
+        <p className="lp-muted ai-rep-explain">
           {m.enabled
             ? "A reply that answers an AI email is linked to its lead by the email thread, even from another address. The AI never answers those by itself: they go to you."
-            : "Only replies from the lead's own address are picked up. Switch on Match replies by thread in Settings, Limits and leads, to also catch replies from colleagues or personal accounts."}
+            : "Only replies from the lead's own address are picked up. Switch on Recognise replies from other addresses in Settings, Limits and leads, to also catch replies from colleagues or personal accounts."}
         </p>
         <div className="ai-rep-metrics">
           <Metric label="Email replies" value={countText(m.emailReplies)} note="in this period" />
@@ -331,7 +331,7 @@ function ReengageCard({ e }: { e: ReengageReport }) {
         <Chip tone={e.enabled ? "green" : "muted"}>{e.enabled ? "On" : "Off"}</Chip>
       </CardHead>
       <div className="wtp-pad">
-        <p className="lp-muted">
+        <p className="lp-muted ai-rep-explain">
           {!e.enabled
             ? "No new lead is started again. Switch on Write again to quiet leads in Settings, Limits and leads."
             : e.reengaged === 0
@@ -346,7 +346,7 @@ function ReengageCard({ e }: { e: ReengageReport }) {
           <Metric label="Meetings" value={countText(e.meetings)} />
           <Metric label="Waiting for their date" value={countText(e.waiting)} note="today" />
         </div>
-        <small>A lead has one row, so a lead who is started again moves to the new period in the funnel.</small>
+        <small>A lead started again is counted in the funnel on its new start date.</small>
       </div>
     </Card>
   );
@@ -363,7 +363,7 @@ function GapsCard({ g }: { g: GapsReport }) {
         <Chip tone={g.enabled ? "green" : "muted"}>{g.enabled ? "On" : "Off"}</Chip>
       </CardHead>
       <div className="wtp-pad">
-        <p className="lp-muted">
+        <p className="lp-muted ai-rep-explain">
           {!g.measured
             ? g.enabled
               ? "Not measured yet."
@@ -385,7 +385,7 @@ function GapsCard({ g }: { g: GapsReport }) {
           <div className="ai-rep-scroll"><table className="ai-rep-table">
             <thead><tr><th>Most asked</th><th>Times</th><th>Leads</th><th>Now</th></tr></thead>
             <tbody>
-              {g.top.map((q) => <tr key={q.id}><td>{q.question}</td><td>{q.timesAsked}</td><td>{q.leadCount}</td><td>{GAP_STATUS_TEXT[q.status]}</td></tr>)}
+              {g.top.map((q) => <tr key={q.id}><td className="ai-rep-wrap">{q.question}</td><td>{q.timesAsked}</td><td>{q.leadCount}</td><td>{GAP_STATUS_TEXT[q.status]}</td></tr>)}
             </tbody>
           </table></div>
         ) : null}
@@ -484,7 +484,7 @@ function ResultsBody({ r }: { r: ResultsReport }) {
               <tbody>
                 {r.products.map((p, i) => (
                   <tr key={`${p.product ?? "none"}-${i}`}>
-                    <td>{p.product ?? "No product chosen"}</td><td>{p.enrolled}</td><td>{p.contacted}</td><td>{pctText(p.replyRate)}</td><td>{p.interested} ({pctText(p.interestedRate)})</td><td>{p.meetings}</td>
+                    <td className="ai-rep-wrap">{p.product ?? "No product chosen"}</td><td>{p.enrolled}</td><td>{p.contacted}</td><td>{pctText(p.replyRate)}</td><td>{p.interested} ({pctText(p.interestedRate)})</td><td>{p.meetings}</td>
                   </tr>
                 ))}
               </tbody>

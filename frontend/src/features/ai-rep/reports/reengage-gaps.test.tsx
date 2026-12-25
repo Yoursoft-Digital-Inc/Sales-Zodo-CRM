@@ -44,7 +44,7 @@ describe("D4 and D5 on Results", () => {
   it("shows both cards with the report's numbers", async () => {
     await render(sampleReport({ reengage, gaps }));
     expect(card("results-reengage")?.textContent).toContain("Started again7");
-    expect(card("results-reengage")?.textContent).toContain("moves to the new period in the funnel");
+    expect(card("results-reengage")?.textContent).toContain("is counted in the funnel on its new start date");
     expect(card("results-gaps")?.textContent).toContain("Passed to you5");
     expect(card("results-gaps")?.textContent).toContain('=HYPERLINK("x")');
   });

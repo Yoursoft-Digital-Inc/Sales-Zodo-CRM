@@ -46,7 +46,7 @@ describe("Best time to call card", () => {
     const t = card();
     expect(t).toContain("In use");
     expect(t).toContain("next try goes to 2pm (60% of 50 calls answered)");
-    expect(t).toContain("64 of 50 needed");
+    expect(t).toContain("64 (50 needed)");
     expect(t).toContain("10am");
     expect(t).toContain("46.7%");
     expect(t).toMatch(/Retries at the best hour5/);
@@ -59,7 +59,7 @@ describe("Best time to call card", () => {
     api.results.mockResolvedValue(r);
     await mount();
     expect(card()).toContain("Not enough data yet");
-    expect(card()).toContain("12 of 50 needed");
+    expect(card()).toContain("12 (50 needed)");
     expect(card()).toContain("until there are 50 answered calls");
   });
 
