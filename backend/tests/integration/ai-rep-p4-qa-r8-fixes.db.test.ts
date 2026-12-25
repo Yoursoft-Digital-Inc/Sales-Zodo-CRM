@@ -2,7 +2,7 @@
  * QA 2 (round 8): re-check of the round 6 and 7 fixes and of the D4/D5 shared base (bf9d1b6b). Real database, engine,
  * services, classifier, writer and reports; only the model, the mail transport and the guard's verdict are stubbed.
  * Expected values come from the rules. Tests named P4-R8-BUG-* are findings and fail until fixed. Tests named LIMIT-*
- * record what happens today in a case the developer listed as a known limit: they pass, and are not an approval.
+ * are the three cases the developer once listed as limits, closed by the check before every contact.
  * Runs only when AI_REP_QA_DATABASE_URL equals DATABASE_URL (a THROWAWAY database).
  */
 import { randomUUID } from 'crypto';
@@ -211,38 +211,40 @@ d('QA R8: fixes re-check and D4/D5 base', () => {
     expect((await w.row()).nextActionAt).toEqual(asked30);
   });
 
-  // ── Developer 1's three limits ───────────────────────────────────────────────
-  it('LIMIT-1: a person stops the lead with a "stop" unread; adding the lead again writes to them', async () => {
+  // ── Developer 1's three former limits, now covered by the check before every contact (995618fc) ─
+  const stoppedNothingSent = async (w: Awaited<ReturnType<typeof world>>, addresses: string[]) => {
+    expect(await w.row()).toMatchObject({ status: 'STOPPED', outcome: 'OPTED_OUT' });
+    expect(await w.dne()).toEqual(addresses.slice().sort());
+    expect(outbox).toEqual([]);
+  };
+  const addAgain = async (w: Awaited<ReturnType<typeof world>>) => {
+    expect((await aiRepService.enroll(w.o.tenantId, [w.lead.id], w.actor))[0].enrolled).toBe(true);
+    await w.run(new Date(Date.now() + 60_000));
+  };
+
+  it('LIMIT-1: a person stops the lead with a "stop" unread; added again, the lead is not written to', async () => {
     const w = await world();
     await w.receive(w.lead.email, 'STOPNOW');
     await aiRepService.stop(w.o.tenantId, w.enrollment.id, w.actor);
     await w.run();
-    expect(await w.dne()).toEqual([]);
-    const [again] = await aiRepService.enroll(w.o.tenantId, [w.lead.id], w.actor);
-    expect(again.enrolled).toBe(true);
-    await w.run(new Date(Date.now() + 60_000));
-    expect(outbox).toEqual([w.lead.email]);
+    await addAgain(w);
+    await stoppedNothingSent(w, [w.lead.email]);
   });
 
-  it('LIMIT-2: a "stop" that arrives after the run ended is not read; adding the lead again writes to them', async () => {
+  it('LIMIT-2: a "stop" that arrives after the run ended is noticed when the lead is added again', async () => {
     const w = await world({}, { enrollment: { status: 'COMPLETED', outcome: 'NO_RESPONSE', endedAt: NOW, nextActionAt: null } });
     await w.receive(w.lead.email, 'STOPNOW');
     expect((await w.run()).outcome).toBe('finished');
-    expect(await w.dne()).toEqual([]);
-    const [again] = await aiRepService.enroll(w.o.tenantId, [w.lead.id], w.actor);
-    expect(again.enrolled).toBe(true);
-    await w.run(new Date(Date.now() + 60_000));
-    expect(outbox).toEqual([w.lead.email]);
+    await addAgain(w);
+    await stoppedNothingSent(w, [w.lead.email]);
   });
 
-  it('LIMIT-3: with more than 20 messages from others, an older "stop" is dropped; if the newest is an away message the plan goes on', async () => {
+  it('LIMIT-3: an older "stop" behind more than 20 newer messages from others is still found before the next contact', async () => {
     const w = await world();
     await w.receive(w.colleague, 'STOPNOW');
     for (let i = 0; i < 20; i++) await w.receive(w.colleague, `AWAY ${i}`);
-    await w.run();
-    await w.run(new Date(DUE.getTime() + 3_600_000));
-    expect(await w.dne()).toEqual([]);
-    expect(outbox).toEqual([w.lead.email]);
+    for (let i = 0; i < 6; i++) await w.run(new Date(DUE.getTime() + i * 3_600_000));
+    await stoppedNothingSent(w, [w.lead.email, w.colleague]);
   });
 
   // ── Round 6 fixes ────────────────────────────────────────────────────────────
