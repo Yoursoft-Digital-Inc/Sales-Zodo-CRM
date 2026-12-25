@@ -319,38 +319,49 @@ worth it.
 
 ### Requests to stop as built
 
-Code `ai-rep.stop-gate.ts`, tests `ai-rep-p4-stops.db.test.ts`, table `AiRepMailCheck` (migration `20261226120000_add_ai_rep_mail_check`).
+Code `ai-rep.stop-gate.ts` and `ai-rep.quotes.ts`, tests `ai-rep-p4-stops.db.test.ts`, table `AiRepMailCheck` (migrations
+`20261226120000_add_ai_rep_mail_check` and `20261226130000_add_ai_rep_mail_check_keys`; search indexes in
+`20261226140000_add_ai_rep_reply_search_indexes`). It has no switch of its own.
 
-- The check runs right before the AI contacts a lead: a planned email, call or message, an answer, a meeting offer, a meeting
-  reminder, an approval. Whatever ended an earlier run (a person, a booking, no response), a lead added again is checked at its
-  first contact. Confirmations, moves and cancellations are not checked. Messages a person sends are not checked.
-- What is read: received mail from the lead's address and from every address the AI wrote to them at (no switch, moved to the
-  trash included), and mail from others in the AI's email threads while thread matching is on. A colleague who is also a lead
-  the AI is working counts in the thread even with matching off; who answers them does not change. Bounces, our own mail and
-  our own people are left out before any limit.
-- Our own quoted email and unsubscribe footer are taken out before a reply is classified (`ai-rep.quotes.ts`).
-- Up to 20,000 characters of an email are read. A longer one is never "clear": it holds contact until a person, told about it,
-  resumes the run or adds the lead again. A message the model provider refuses (400, 413, 422) goes to a person; only an
-  outage is retried. An owner hears once per lead when a reply has waited over an hour in an outage.
-- At most 30 earlier emails of a business are read in one worker minute; the other leads wait their turn.
-- An email a person decided about is still read once more right before every contact; the decision counts when that fails.
-- Only a notice naming a lead counts as telling the owner about it (at most one a day per owner, one per lead for the same
-  emails). Three different emails refused in a row with a 400 are treated as a wrong setting, so as an outage.
-- A quoted line that could be a request to stop is taken out only together with a neighbouring line of ours.
-- Each email is read by the model once. The verdict (stop, clear, unreadable) is kept, and the reply handling writes the same
-  record, so it is not read again. A reply already classified before this release is taken as read.
+**When.** Right before the AI contacts a lead: a planned email, call or message, an answer, a meeting offer, a meeting reminder,
+an approval. Whatever ended an earlier run (a person, a booking, no response), a lead added again is checked at its first
+contact. Confirmations, moves and cancellations are not checked. Messages a person sends are not checked.
+
+**What is read.**
+- Received mail from the lead's address and from every address the AI wrote to them at, the trash included, and mail from others
+  in the AI's email threads while thread matching is on. A colleague who is also a lead the AI is working counts in the thread
+  even with matching off; who answers them does not change. Bounces, our own mail and our own people are left out before any
+  limit.
+- Nothing older than 90 days before the AI first worked on the lead. Newest first, at most 10 a lead and 30 a business in one
+  worker minute; the lead waits until all of it has been read.
+- Our own quoted email and unsubscribe footer are taken out first. A quoted line that could be a request to stop is taken out
+  only together with a neighbouring line of ours.
+- Up to 20,000 characters of an email. Of a longer one only the start and the end are read, and it is never "clear".
+
+**Verdicts.** Stop, clear, unreadable or too long, kept for each email. A stop or clear email is not read again; a reply already
+classified before this release is taken as read, unless it is longer than 3,000 characters.
 - A stop puts the address (and the other sender) on the do-not-email list; the run stops as `OPTED_OUT`. If a person takes the
   address off the list, that same email does not block again.
-- Old mail: nothing older than 90 days before the AI first worked on the lead is looked at. Newer unread mail is read, never
-  assumed clear, newest first, at most 10 a lead a pass; the lead waits until all of it has been read.
-- A failed read holds the contact and is tried again after 5, 15, 60, then every 180 minutes. The lead's timeline (or activity)
-  says why, and the owner gets at most one notice a day. A reply that arrives while the model is down is kept unread and handled
-  later, not handed to a person. A reply the model answers but not usably still goes to a person, as before.
+- A failed read holds the contact and is tried again after 5, 15, 60, then every 180 minutes. A reply that arrives while the
+  model is down is kept unread and handled later. A message the provider refuses (400, 413, 422) goes to a person, as does an
+  unusable answer. Three different emails of a business refused with a 400 in a row are treated as a wrong setting, so as an
+  outage (counted in each server process).
+
+**What the owner sees.** A note on the lead's timeline (or activity), at most once a day. A notification naming a held lead, at
+most one a day for an owner and one for a lead about the same emails. A notification when a reply has waited over an hour in an
+outage, once for a lead.
+
+**A person's decision.** Only for an email a notification naming that lead told the owner about: resuming the run or adding the
+lead again records who decided, for that email only. It is still read once more right before every contact; the decision
+counts when that read fails, and a stop read in it always counts.
+
+**Also.**
 - Inside one batch of replies, each earlier email is read on its own, so a stop behind a newer message is seen at once. A call
   result that ends a run reads the unread emails after the webhook has been answered.
 - With the AI Sales Rep off for a business nothing is read; a stop found earlier still holds its reminders.
-- Limits: an email that can never be read holds that lead until a person deletes it or marks the lead do not contact. Only mail
-  synced into the CRM is seen. An away message older than a newer text never brings the next contact forward.
+- Limits: only mail synced into the CRM is seen. An email that can never be read holds its lead until a person who was told
+  about it decides, so with many held leads some wait days to be named. An away message older than a newer text never brings
+  the next contact forward. The engine's search for new replies does not use the sender index (about 40 ms at 300,000 emails).
 
 ### D4 as built (questions the AI could not answer)
 
@@ -393,7 +404,7 @@ Code `ai-rep.reengage.ts`, tests `ai-rep-p4-reengage.db.test.ts`.
 - The rules are about the person: every lead record of the business with the same email address or phone number.
 - Never again: do not contact, do-not-email list, any opt-out of a number, a "no" (also one a person logged), a meeting they
   booked, anything received from or about them since the AI last wrote (a reply, a colleague's answer, a bounce, a message, a
-  call), already written to again.
+  call), already written to again. A reply to any email the AI sent, meeting emails included, counts.
 - Not now (looked at again later): another open run, no email, no active owner, a status a person moved on, a personal address
   when those are not allowed, an upcoming meeting or call.
 - The waiting time counts from the later of the end of the run and the last email, message, call or held meeting with them. A lead
@@ -468,3 +479,5 @@ Notice caps (per address 4 a day, per link 150 bookings a day, per address 12 bo
   - B4 (real test calls to the owner's phone) waits for a live platform server and a tenant Twilio number.
 - Part C: - [x] C1 - [x] C2 - [x] C3
 - Part D: - [x] D1 - [x] D2 - [x] D3 - [x] D4 - [x] D5 - [x] D6 (measured, no change needed)
+  - The check for a request to stop (above) was added with D. Not yet done with a real model: the owner's
+    [reply check](OWNER_CHECKLIST.md#release-of-phase-4) before the AI sends by itself.

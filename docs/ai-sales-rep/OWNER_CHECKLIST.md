@@ -79,6 +79,58 @@ Tick items as they are done.
 - [ ] The **prices you pay** (per call minute, per message, per AI usage) for
   the cost estimate.
 
+## Release of Phase 4
+
+This release changes the database (9 changes, called "migrations"). In testing they took under 2 seconds with 300,000 emails.
+Nothing goes live until you say so.
+
+### Before the release
+
+- [ ] **A checked backup.** Ask for a backup of the live database made just before the release, and for proof that it can be
+  restored: the developer restores it into a separate, empty database and shows you that your leads and emails are there. A
+  backup nobody has restored is not enough.
+- [ ] **Press "Pause everything"** (AI Sales Rep, Settings) in each business that already has the AI switched on. Some changes
+  have no switch and work as soon as the release is live (see below).
+- [ ] **Time in British Columbia.** Ask the developer to check, on the live server itself, what time the AI would use for
+  Vancouver on a December date. It must be 7 hours behind world time (UTC-7). An out-of-date server says 8 hours behind (the
+  Mac used for building does). Until it is right, do not let the AI call, text or book meetings with British Columbia leads:
+  in winter it could be an hour later for them than the AI thinks.
+
+### What changes without any switch
+
+- Before contacting a lead, the AI now reads that lead's earlier replies for a request to stop, up to 90 days back. Expect some
+  leads to be stopped that would have been written to before, and a little extra AI cost in the first days.
+- If the AI cannot read an email, it sends nothing to that lead and tells you. Read the email yourself (look in the trash too).
+  If they ask to stop, mark the lead "do not contact". If not, pause and resume the lead, and the AI carries on.
+
+### After the release
+
+The new features are **all off** until you turn them on. Check that each one is off, then turn on only one at a time:
+
+| Switch (AI Sales Rep) | What it does |
+|---|---|
+| Test two first emails | Tries two openings of the first email and compares replies |
+| Recognise replies from other addresses | Links a reply sent from a colleague's or personal address to the lead |
+| Write again to quiet leads | Writes once more to a lead who never answered |
+| Collect unanswered questions | Keeps the questions the AI could not answer, so you can answer them once |
+| Best time to call (in the call settings) | Retries a missed call at the hour your leads most often answer |
+
+Switches you already had (the AI itself, calls, text messages, WhatsApp, meeting booking) stay as you set them.
+
+- [ ] **The real reply check, before the AI sends by itself.** Make a separate test business with a test lead whose mailbox you
+  control. Send it the 13 replies listed in `ai-rep-team/REAL_REPLY_CHECK.md` (also from Outlook and from a phone for replies
+  1 and 3) and note what happened to each. Testing so far used a stand-in for the AI model, so this is the first check of how
+  the real one reads people.
+  - A missed request to stop (replies 1, 2, 9, 10 or 13) means **do not switch automatic sending on**.
+  - A lead stopped by mistake (replies 3 or 11) loses a lead but sends nothing unwanted. Report it.
+  - "Approve first" does not hold everything: you approve the first email to each lead and the email answers the AI writes,
+    but planned follow-ups and meeting messages go by themselves. So do this check before you un-pause real leads, in either
+    mode.
+- [ ] **Test calls with your own Twilio number.** Connect your own Twilio account in Settings, add a test lead with your own
+  phone number, and let the AI call you. Listen for the voice, the delay, whether it gives only facts you wrote down, and
+  whether "do not call me again" stops further calls. This needs the calling platform to be running on a server.
+- [ ] **Then un-pause**, with low daily limits, and read what it sends for the first week.
+
 ## Legal (not legal advice: confirm with a lawyer)
 
 The rules depend on the country of the person you contact.
