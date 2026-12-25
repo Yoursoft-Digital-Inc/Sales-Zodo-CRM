@@ -80,7 +80,10 @@ export interface AiRepPlanStep {
   onlyIf?: "LAST_CALL_UNANSWERED";
 }
 
-export type AiRepSettingsPatch = Partial<Omit<AiRepSettings, "id" | "tenantId">>;
+export type AiRepSettingsPatch = Partial<Omit<AiRepSettings, "id" | "tenantId">> & {
+  /** Sent with "knowledge", not a setting: the FAQ questions the form was opened with. FAQs added since then are kept. */
+  knowledgeFaqsSeen?: string[];
+};
 
 export interface SettingsResponse {
   settings: AiRepSettings;

@@ -10,6 +10,7 @@ import { downloadCsv } from "./reports-csv";
 import { channelName, countText, isEmptyReport, resultsKeys, durationText, hourText, moneyText, NOT_MEASURED, outcomeName, pctText, sourceName, toolName, WEEKDAYS } from "./reports-format";
 import { reportsApi, type BestTime, type IntroTestReport, type IntroVariant, type ReportSettings, type ResultsReport, type ThreadMatch } from "./reports-service";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
+import type { GapsReport, ReengageReport } from "../types";
 
 type Preset = "7" | "30" | "90" | "custom";
 const PRESETS = [
@@ -322,6 +323,75 @@ function ThreadMatchCard({ m }: { m: ThreadMatch }) {
   );
 }
 
+/** D5: leads written to again after a quiet period. Counted from the leads started again in the period. */
+function ReengageCard({ e }: { e: ReengageReport }) {
+  return (
+    <Card d={330} data-testid="results-reengage">
+      <CardHead title="Written to again" sub="Leads who never responded and were started again in this period">
+        <Chip tone={e.enabled ? "green" : "muted"}>{e.enabled ? "On" : "Off"}</Chip>
+      </CardHead>
+      <div className="wtp-pad">
+        <p className="lp-muted">
+          {!e.enabled
+            ? "No new lead is started again. Switch on Write again to quiet leads in Settings, Limits and leads."
+            : e.reengaged === 0
+              ? "No lead was started again in this period."
+              : "One new email with a new opening after the quiet period, then the usual plan."}
+        </p>
+        <div className="ai-rep-metrics">
+          <Metric label="Started again" value={countText(e.reengaged)} note="in this period" />
+          <Metric label="First emails sent" value={countText(e.firstEmails)} />
+          <Metric label="Replied or answered" value={countText(e.replied)} />
+          <Metric label="Interested" value={countText(e.interested)} />
+          <Metric label="Meetings" value={countText(e.meetings)} />
+          <Metric label="Waiting for their date" value={countText(e.waiting)} note="today" />
+        </div>
+        <small>A lead has one row, so a lead who is started again moves to the new period in the funnel.</small>
+      </div>
+    </Card>
+  );
+}
+
+const GAP_STATUS_TEXT = { OPEN: "Open", ANSWERED: "Answered", DISMISSED: "Dismissed" };
+
+/** D4: questions passed to a person because the business knowledge had no answer. Null numbers mean never measured. */
+function GapsCard({ g }: { g: GapsReport }) {
+  const count = (v: number | null) => (v === null ? NOT_MEASURED : countText(v));
+  return (
+    <Card d={330} data-testid="results-gaps">
+      <CardHead title="Questions the AI could not answer" sub="Email, SMS and WhatsApp. Questions raised on calls are not included">
+        <Chip tone={g.enabled ? "green" : "muted"}>{g.enabled ? "On" : "Off"}</Chip>
+      </CardHead>
+      <div className="wtp-pad">
+        <p className="lp-muted">
+          {!g.measured
+            ? g.enabled
+              ? "Not measured yet."
+              : "Not measured. Switch on Collect unanswered questions in Settings, Limits and leads."
+            : g.handovers === 0
+              ? "No question was passed to you for a missing answer in this period."
+              : "Answer them on the Knowledge tab, and the AI can answer the next lead itself."}
+        </p>
+        <div className="ai-rep-metrics">
+          <Metric label="Passed to you" value={count(g.handovers)} note="for a missing answer" />
+          <Metric label="Different questions" value={count(g.questions)} />
+          <Metric label="Leads" value={count(g.leads)} />
+          <Metric label="Open now" value={count(g.openNow)} note="today" />
+          <Metric label="Answered" value={count(g.answered)} note="in this period" />
+        </div>
+        {g.top.length ? (
+          <div className="ai-rep-scroll"><table className="ai-rep-table">
+            <thead><tr><th>Most asked</th><th>Times</th><th>Leads</th><th>Now</th></tr></thead>
+            <tbody>
+              {g.top.map((q) => <tr key={q.id}><td>{q.question}</td><td>{q.timesAsked}</td><td>{q.leadCount}</td><td>{GAP_STATUS_TEXT[q.status]}</td></tr>)}
+            </tbody>
+          </table></div>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
 function ResultsBody({ r }: { r: ResultsReport }) {
   const c = r.channels;
   const stages = r.funnel.stages;
@@ -461,6 +531,10 @@ function ResultsBody({ r }: { r: ResultsReport }) {
       {r.bestTime ? <BestTimeCard b={r.bestTime} /> : null}
 
       {r.threadMatch ? <ThreadMatchCard m={r.threadMatch} /> : null}
+
+      {r.reengage ? <ReengageCard e={r.reengage} /> : null}
+
+      {r.gaps ? <GapsCard g={r.gaps} /> : null}
 
       <Card d={340} data-testid="results-optouts">
         <CardHead title="Opt-outs" sub="Leads who asked to stop, as a share of the leads contacted" />

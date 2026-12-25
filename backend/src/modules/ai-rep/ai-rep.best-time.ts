@@ -67,10 +67,13 @@ export async function answerStatsByHour(tenantId: string, now: Date = new Date()
       SELECT c.status,
         (c."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE COALESCE(CASE WHEN l.tz ~ ${REGION_ZONE.source} THEN z.name END, k.zone, z.name, ${zone}) AS local_at
       FROM "AiRepCall" c
+      -- OFFSET 0 keeps the lookup on the lead's primary key: with out-of-date table statistics the planner would otherwise
+      -- read every lead of the business once per call.
       LEFT JOIN LATERAL (
         SELECT btrim(regexp_replace(x.timezone, '[[:space:]]+', ' ', 'g')) AS tz,
           lower(btrim(regexp_replace(x.country, '[[:space:]]+', ' ', 'g'))) AS country
-        FROM "Lead" x WHERE x.id = c."leadId" AND x."tenantId" = ${tenantId}
+        FROM (SELECT y."tenantId", y.timezone, y.country FROM "Lead" y WHERE y.id = c."leadId" OFFSET 0) x
+        WHERE x."tenantId" = ${tenantId}
       ) l ON true
       LEFT JOIN zones z ON lower(z.name) = lower(l.tz)
       LEFT JOIN countries k ON k.country = l.country

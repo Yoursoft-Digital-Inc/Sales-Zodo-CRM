@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Card, CardHead, Field, Segmented } from "@/components/planora/tpl/ui";
 import { Icon, TplAlert, TplLoading } from "@/pages/workspace-tpl/parts";
 import { usePermissionSnapshot } from "@/hooks/usePermissionAccess";
@@ -7,6 +7,8 @@ import { cleanKnowledge, errorText, knowledgeIncomplete, knowledgeMissing, missi
 import type { AiRepKnowledge, AiRepProduct } from "../types";
 import { useAiRepAction, useAiRepSettings } from "./useAiRep";
 import { FieldGroup } from "./FieldGroup";
+import { KnowledgeGapsCard } from "./KnowledgeGapsCard";
+import { keepTyping } from "./keep-typing";
 
 const EMPTY_PRODUCT: AiRepProduct = { name: "", description: "" };
 
@@ -43,11 +45,27 @@ export function KnowledgeTab() {
   const { isOwnerOrAdmin } = usePermissionSnapshot();
   const [k, setK] = useState<AiRepKnowledge | null>(null);
   const settings = query.data?.settings;
+  // The stored knowledge the form is based on. Answering a question below adds an FAQ and reads the settings again:
+  // that must not throw away what is typed here and not saved.
+  const base = useRef<AiRepKnowledge | null>(null);
   useEffect(() => {
-    if (settings) setK(settings.knowledge);
+    if (!settings) return;
+    const before = base.current;
+    base.current = settings.knowledge;
+    setK((current) => (current && before ? keepTyping(current, before, settings.knowledge) : settings.knowledge));
   }, [settings]);
 
-  const save = useAiRepAction((knowledge: AiRepKnowledge) => aiRepApi.updateSettings({ knowledge }), "Knowledge saved");
+  // After a save the form shows what was stored.
+  const showSaved = (saved?: { knowledge: AiRepKnowledge }) => {
+    if (!saved?.knowledge) return;
+    base.current = saved.knowledge;
+    setK(saved.knowledge);
+  };
+
+  const save = useAiRepAction(
+    (knowledge: AiRepKnowledge) => aiRepApi.updateSettings({ knowledge, knowledgeFaqsSeen: (base.current?.faqs ?? []).map((f) => f.question) }),
+    "Knowledge saved",
+  );
 
   if (query.isLoading || !k) {
     return query.isError ? (
@@ -71,6 +89,8 @@ export function KnowledgeTab() {
     <div className="wtp-stack ai-rep-knowledge">
       {readOnly ? <TplAlert tone="accent">Only an owner or admin can change the business knowledge. You can read it here.</TplAlert> : null}
       {missing.length ? <TplAlert tone="amber">{missingText(missing)} AI Sales Rep cannot be switched on until these are filled in.</TplAlert> : <TplAlert tone="green">The business knowledge is ready.</TplAlert>}
+
+      {settings?.knowledgeGapsEnabled !== undefined ? <KnowledgeGapsCard isAdmin={isOwnerOrAdmin} /> : null}
 
       <Card d={200}>
         <CardHead title="Your business" sub="The AI states only what is written here and in your CRM" />
@@ -166,7 +186,7 @@ export function KnowledgeTab() {
         </fieldset>
         {!readOnly ? (
           <div className="wtp-pad wtp-row">
-            <button type="button" className="btn accent" disabled={save.isPending || incomplete.length > 0} onClick={() => save.mutate(cleanKnowledge(k))}>{save.isPending ? "Saving…" : "Save knowledge"}</button>
+            <button type="button" className="btn accent" disabled={save.isPending || incomplete.length > 0} onClick={() => save.mutate(cleanKnowledge(k), { onSuccess: showSaved })}>{save.isPending ? "Saving…" : "Save knowledge"}</button>
             {incomplete.length ? <span className="wtp-muted" role="alert">Finish or remove these rows to save: {incomplete.join(", ")}.</span> : null}
             {missing.length ? <span className="wtp-muted">{missingText(missing)}</span> : null}
           </div>

@@ -38,6 +38,7 @@ function DraftCard({ row }: { row: AiRepEnrollment }) {
       <CardHead title={row.lead?.name || "Lead removed"} sub={[row.lead?.companyName, row.lead?.email].filter(Boolean).join(" · ")}>
         <Chip tone={statusTone(row.status)} dot>{statusLabel(row.status)}</Chip>
         <Chip tone="muted">{isReply ? "Reply to their message" : "Email"}</Chip>
+        {row.reengaged ? <Chip tone="accent">Re-engaged</Chip> : null}
       </CardHead>
       <div className="wtp-pad ai-rep-form">
         <Field label="Subject">
