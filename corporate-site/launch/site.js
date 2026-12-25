@@ -3,13 +3,7 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const press = (list, on) => list.forEach((b) => b.setAttribute("aria-pressed", b === on));
 
-/* phone menu */
-const menu = $(".zs-top .menu"), nav = $("#zs-nav");
-const shut = () => { nav.classList.remove("open"); menu.setAttribute("aria-expanded", "false"); };
-menu.addEventListener("click", () => menu.setAttribute("aria-expanded", nav.classList.toggle("open")));
-addEventListener("click", (e) => { if (!e.target.closest(".zs-top") || e.target.closest("#zs-nav a")) shut(); });
-$(".zs-top").addEventListener("focusout", (e) => { if (e.relatedTarget && !e.relatedTarget.closest(".zs-top")) shut(); });
-addEventListener("keydown", (e) => { if (e.key === "Escape" && nav.classList.contains("open")) { shut(); menu.focus(); } });
+document.documentElement.classList.add("js");
 
 /* follow one customer: a native sideways scroller with step buttons */
 $$(".story").forEach((root) => {
@@ -35,10 +29,10 @@ $$(".story").forEach((root) => {
 });
 
 /* players: .wait dims the steps until the player is on screen, .run plays them once, then they rest on the finished state */
-const PLAYERS = ".flow,.chat,.play";
+const PLAYERS = ".flow,.chat,.play,.crm";
 const play = (el) => { if (calm) return; el.classList.remove("wait", "run"); void el.offsetWidth; el.classList.add("run"); };
 if (!calm && "IntersectionObserver" in window) {
-  const see = new IntersectionObserver((list) => list.forEach((e) => { if (e.isIntersecting) { see.unobserve(e.target); play(e.target); } }), { threshold: 0.3 });
+  const see = new IntersectionObserver((list) => list.forEach((e) => { if (e.isIntersecting) { see.unobserve(e.target); play(e.target); } }), { threshold: 0.35 });
   $$(PLAYERS).forEach((el) => { el.classList.add("wait"); see.observe(el); });
 }
 $$("[data-show]").forEach((b) => b.addEventListener("click", () => {
@@ -88,4 +82,41 @@ $$(".pricing").forEach((root) => {
   const buttons = $$("[data-bill]", root);
   buttons.forEach((b) => b.addEventListener("click", () => { press(buttons, b); $$("[data-month]", root).forEach((x) => (x.textContent = x.dataset[b.dataset.bill])); }));
 });
+
+/* features: pointing at a name, or moving to it with the keyboard, shows its screen */
+$$("[data-jobs]").forEach((root) => {
+  const names = $$("li", root), peeks = $$("[data-peek]", root);
+  const pick = (i) => {
+    if (!peeks[i].hidden) return;
+    names.forEach((n, k) => n.classList.toggle("on", k === i));
+    peeks.forEach((p, k) => (p.hidden = k !== i));
+    play($(".crm", peeks[i]));
+  };
+  names.forEach((n, i) => { n.addEventListener("pointerenter", () => pick(i)); n.addEventListener("focusin", () => pick(i)); });
+});
+
+/* one history: a channel button picks out its part */
+$$("[data-history]").forEach((root) => {
+  const buttons = $$("[data-channel]", root);
+  buttons.forEach((b) => b.addEventListener("click", () => {
+    press(buttons, b);
+    $("ol", root).classList.remove("wait", "run");
+    $$("[data-part]", root).forEach((li) => { const all = b.dataset.channel === "all", on = li.dataset.part === b.dataset.channel; li.classList.toggle("dim", !all && !on); li.classList.toggle("lit", on); });
+  }));
+});
+
+/* contact: buying or help fills in the subject */
+$$("[data-topic]").forEach((b) => b.addEventListener("click", () => {
+  press($$("[data-topic]"), b);
+  $('[name="topic"]').value = b.dataset.topic; $('[name="firstName"]').focus();
+}));
+
+/* the first screen turns to face you as you scroll */
+const stage = $(".hero .stage");
+if (stage && !calm && matchMedia("(min-width: 981px)").matches) {
+  let queued = false;
+  const turn = () => { queued = false; stage.style.setProperty("--turn", Math.max(0, 1 - scrollY / 320).toFixed(3)); };
+  turn();
+  addEventListener("scroll", () => { if (!queued && scrollY < 900) { queued = true; requestAnimationFrame(turn); } }, { passive: true });
+}
 }

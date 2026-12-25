@@ -1,6 +1,6 @@
 # Sales launch website
 
-The new public website for sales.zodo.ca: 13 pages, in the look shared with zodo.ca, roofing.zodo.ca and salon.zodo.ca.
+The new public website for sales.zodo.ca: 14 pages in the look of the live site, with the same header and footer.
 
 ## Warning: merging publishes it
 
@@ -11,9 +11,9 @@ Any push to `main` that changes `corporate-site/**`, `deploy/install-public-site
 | Address | What happens |
 | --- | --- |
 | `/`, `/pricing`, `/book-demo`, `/contact` | New page. Demo booking and the contact form use the same server calls as before |
-| `/features` and 8 pages under `/features/` | New |
+| `/features`, 8 pages under `/features/`, `/security` | New |
 | `/product`, `/solutions`, `/demo` and the 5 `/product/...` pages | Permanent redirect to the matching new page |
-| `/about`, `/blog`, `/whats-new`, `/privacy-policy`, `/terms-of-service` | Same text, new header and footer |
+| `/about`, `/blog`, `/whats-new`, `/privacy-policy`, `/terms-of-service` | Same pages. Links go to the new addresses, and the old drawn dashboard on About and Blog is now a real screen |
 | `/login`, `/signup`, every CRM screen and customer link | Not touched |
 
 The older pages are still in `corporate-site/reference/`, so going back means reverting one merge.
@@ -22,9 +22,10 @@ The older pages are still in `corporate-site/reference/`, so going back means re
 
 - `pages.mjs`: all the text, titles and descriptions
 - `demos.mjs`: the interactive examples
-- `base.css`, `sales.css`, `chrome.css`: the look (`chrome.css` is the header and footer)
-- `site.js`: the animations, with no libraries
-- `img/`: real CRM screens filled with made-up customers
+- `screen.mjs` and `screens.json`: the CRM screens that play. `screens.json` says where the parts of each picture are and what happens on it
+- `theme.css`: the look. The header and footer styles are copied from the site's own stylesheet during the build
+- `site.js`: the animations, with no libraries. Each plays once. People who switch off motion on their device see the finished picture
+- `img/`: real CRM screens filled with made-up customers. A name ending in `-after` is the same screen once the change is made
 - `icons/`: Phosphor Icons, MIT licence
 
 ## Build and check

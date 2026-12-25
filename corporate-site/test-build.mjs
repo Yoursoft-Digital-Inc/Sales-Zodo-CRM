@@ -100,9 +100,9 @@ const appLinks = new Set(["/login", "/signup"]);
 const kept = ["/whats-new", "/about", "/blog", "/privacy-policy", "/terms-of-service"];
 for (const page of [...launchPages, ...kept]) {
   const html = launchHtml.get(page) ?? await readFile(path.join(dist, publicFileForPath(page)), "utf8");
-  assert.equal((html.match(/<header class="zs-top"/g) || []).length, 1, `${page} needs one header`);
-  assert.equal((html.match(/<footer class="zs-foot"/g) || []).length, 1, `${page} needs one footer`);
-  assert.doesNotMatch(html, /class="navbar-container"|class="section-footer"/, `${page} still has the older header or footer`);
+  assert.equal((html.match(/class="navbar-container"/g) || []).length, 1, `${page} needs the site's header, once`);
+  assert.equal((html.match(/class="section-footer"/g) || []).length, 1, `${page} needs the site's footer, once`);
+  assert.doesNotMatch(html, /href="\/(?:product|solutions)\/?"/, `${page} links to an address that has moved`);
 }
 for (const [page, html] of launchHtml) {
   assert.equal((html.match(/<h1\b/g) || []).length, 1, `${page} needs one main heading`);
@@ -128,7 +128,6 @@ const primaryPagesHtml = (
   await Promise.all(primaryPageRoutes.map((route) => readFile(path.join(dist, route), "utf8")))
 ).join("\n");
 const visiblePublicCopy = primaryPagesHtml
-  .replace(/<footer class="zs-foot"[\s\S]*?<\/footer>/g, " ") // it links to the other ZODO products
   .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
   .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
   .replace(/<[^>]+>/g, " ")
