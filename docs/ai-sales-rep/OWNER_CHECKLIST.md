@@ -172,9 +172,10 @@ daily maximum in the settings and a spending limit in each provider's account.
 
 ## Servers
 
-- The current server has 3.8 GB of memory and runs four products. On
-  6 December it ran out of memory during a deploy, and earlier that day the
-  disk was full.
+- The server was upgraded on 24 December 2026 to 6 GB of memory, 4 CPUs and
+  58 GB of disk. It runs several products. Before the upgrade (3.8 GB) it ran
+  out of memory during a deploy on 6 December, and earlier that day the disk
+  was full. Check free memory and disk before every release.
 - The AI agent platform is **stopped** there for now (files and code are kept).
 - For Phase 1 the current server is enough: the engine's background work is
   light.
