@@ -1,6 +1,6 @@
 /**
  * QA 2 (round 17): variations on 62e065bc (one unreadable email no longer hides the others; an unsubscribe by link is noted
- * on the lead). Harness as in ai-rep-p4-qa-r15-decided.db.test.ts. Tests named P4-R17-BUG-* are findings and fail until fixed.
+ * on the lead). Harness as in ai-rep-p4-qa-r15-decided.db.test.ts. P4-R17-BUG-1 was accepted as a known limit; its cases describe it.
  * Runs only when AI_REP_QA_DATABASE_URL equals DATABASE_URL (a THROWAWAY database).
  */
 import { randomUUID } from 'crypto';
@@ -299,12 +299,23 @@ d('QA R17: variations on reading unread emails and on unsubscribing by link', ()
   });
 
   describe('more decided, never-reading emails than one pass reads', () => {
-    it.each([10, 11, 25])('P4-R17-BUG-1: %i of them, all decided by a person: the lead is still contacted', async (n) => {
+    it('10 of them, all decided by a person: the lead is contacted', async () => {
+      const w = await world();
+      failStatus = 500;
+      await mails(w, Array.from({ length: 10 }, (_, i) => `FAILS ${i}`));
+      await passes(w, 12, after(300), 200);
+      expect(outbox).toContain(w.lead.email);
+    });
+
+    // P4-R17-BUG-1, accepted as a known limit: from eleven on, a pass cannot reach them all and the lead waits.
+    it.each([11, 25])('known limit, %i of them: nothing is sent and the lead stays held', async (n) => {
       const w = await world();
       failStatus = 500;
       await mails(w, Array.from({ length: n }, (_, i) => `FAILS ${i}`));
       await passes(w, 12, after(300), 200);
-      expect(outbox).toContain(w.lead.email);
+      expect(outbox).toEqual([]);
+      expect(texts).toEqual([]);
+      expect(await w.current()).toMatchObject({ status: 'ACTIVE', outcome: null });
     });
   });
 

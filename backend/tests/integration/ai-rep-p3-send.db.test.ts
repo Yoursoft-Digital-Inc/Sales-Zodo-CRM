@@ -296,7 +296,7 @@ d('send pipeline (M4)', () => {
       const leads = await Promise.all(
         Array.from({ length: 10 }, (_, i) => prisma.lead.create({ data: { tenantId: s.tenantId, firstName: `L${i}`, lastName: 'C', phone: `+1647557${String(3000 + i).padStart(4, '0')}`, country: 'Canada', timezone: 'America/Toronto', smsConsent: true } })),
       );
-      const results = await Promise.all(leads.map((lead, i) => sendGuarded({ tenantId: s.tenantId, settings: baseSettings({ maxMessagesPerDay: 3 }), lead, enrollment: null, channel: 'SMS', purpose: 'PLAN', body: `Hi. ${STOP}`, idempotencyKey: `k-t${i}`, now })));
+      const results = await Promise.all(leads.map((lead, i) => sendGuarded({ tenantId: s.tenantId, settings: baseSettings({ maxMessagesPerDay: 3 }), lead, enrollment: null, channel: 'SMS', purpose: 'PLAN', body: `Hi. ${STOP}`, idempotencyKey: `k-lim${i}`, now })));
       expect(results.filter((r: any) => r.status === 'sent').length).toBe(3);
       expect(posts()).toHaveLength(3);
     });
