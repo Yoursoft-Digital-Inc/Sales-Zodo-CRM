@@ -22,3 +22,22 @@ jobs:
         run: |
           set -euo pipefail
           ssh -T -i "$HOME/.ssh/zodo_deploy_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=zodo-sales-production -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=.github/zodo-sales-production-known-hosts -o ConnectTimeout=20 "$VPS_USER@salesapi.zodo.ca" '/var/www/sales-zodo-crm/.runtime/node-v22.23.3-linux-x64/bin/node --input-type=module - 2026-12-26T18:00:00Z 2026-12-26T20:09:07Z' < deploy/inspect-crm-warnings.mjs
+      - name: Is the running process the new release?
+        env:
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh -T -i "$HOME/.ssh/zodo_deploy_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=zodo-sales-production -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=.github/zodo-sales-production-known-hosts -o ConnectTimeout=20 "$VPS_USER@salesapi.zodo.ca" 'bash -s' <<'REMOTE'
+          readlink -f /var/www/sales-zodo-crm/backend/dist; readlink -f /var/www/sales-zodo-crm/frontend/dist
+          pm2 jlist | /var/www/sales-zodo-crm/.runtime/node-v22.23.3-linux-x64/bin/node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{for(const p of JSON.parse(s))if(p.name==="sales-zodo-crm-api"){const e=p.pm2_env;console.log("API",e.status,"restarts",e.restart_time,"unstable",e.unstable_restarts,"stop time allowed",e.kill_timeout,"memory MB",Math.round(p.monit.memory/1048576),"started",new Date(e.pm_uptime).toISOString())}})'
+          grep -cE '^(REDIS_URL|ADDITIONAL_CORS_ORIGINS)=.' /var/www/sales-zodo-crm/backend/.env | sed 's/^/Redis or extra origins set: /' || true
+          free -m | sed -n 2p; df -h /var/www | tail -1
+          REMOTE
+      - name: Ask the live API a few harmless questions
+        run: |
+          set -uo pipefail
+          api=https://salesapi.zodo.ca/api/v1
+          ask() { curl -sS --max-time 15 -o /dev/null -D - "$@" | tr -d '\r' | grep -iE '^(HTTP/|access-control-allow-origin|ratelimit-limit|ratelimit-policy|x-ratelimit-limit|strict-transport|content-security-policy|content-encoding)' | cut -c1-90; }
+          for path in leads projects/pipeline/deals ai-rep/settings crew/time/clock-in copilot/ask; do echo "== browser check $path"; ask -X OPTIONS -H 'Origin: https://sales.zodo.ca' -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: authorization,content-type,idempotency-key' "$api/$path"; done
+          for path in leads analytics/overview crew/time/entries; do echo "== without login $path (401 expected)"; ask -H 'Origin: https://sales.zodo.ca' "$api/$path"; done
+          echo '== a form that does not exist (404 expected)'; ask "$api/public/forms/check-that-does-not-exist"
+          echo '== health'; curl -sS --max-time 15 https://salesapi.zodo.ca/api/health | cut -c1-200
