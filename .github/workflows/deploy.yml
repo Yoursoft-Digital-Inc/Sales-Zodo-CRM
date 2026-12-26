@@ -103,7 +103,11 @@ jobs:
           npm run prisma:generate
           npm run prisma:migrate:prod
           npm run prisma:verify-schema
-          NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=4096' npm test -- --runInBand
+          # One process for every suite runs out of memory, so the suites run in four parts, one after another.
+          # jest is started directly, because the npm script sets NODE_OPTIONS itself and drops the memory limit given here.
+          for part in 1 2 3 4; do
+            NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=4096' npx jest --runInBand --shard="$part/4"
+          done
           npm run build
       - name: Validate isolated Agents SDK runtime
         working-directory: agent-runtime
