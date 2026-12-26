@@ -1,5 +1,6 @@
 import http from 'http';
-import { assertPublicUrl, privateAddress, robotsTxtAllows, safeGet } from '../../src/modules/ai-agent/lead-finder/safe-fetch';
+import { brotliCompressSync, gzipSync } from 'zlib';
+import { assertPublicUrl, privateAddress, readPage, robotsTxtAllows, safeGet } from '../../src/modules/ai-agent/lead-finder/safe-fetch';
 import { pageText } from '../../src/modules/ai-rep/ai-rep.research';
 
 describe('reading a page from outside', () => {
@@ -16,6 +17,29 @@ describe('reading a page from outside', () => {
     await expect(safeGet(`http://[::ffff:127.0.0.1]:${(server.address() as { port: number }).port}/`)).rejects.toThrow();
     await new Promise((done) => { server.close(done); });
     expect(hit).not.toHaveBeenCalled();
+  });
+
+  it('unpacks a normal page, cuts a long one, and gives up on one that unpacks to a huge size', async () => {
+    const pages: Record<string, [string, Buffer]> = {
+      '/gzip': ['gzip', gzipSync('<p>Hello</p>')],
+      '/br': ['br', brotliCompressSync('<p>Hello</p>')],
+      '/bomb': ['br', brotliCompressSync(Buffer.alloc(60_000_000, 97))],
+      '/long': ['', Buffer.alloc(2_000_000, 97)],
+    };
+    const server = http.createServer((q, r) => {
+      const [coding, body] = pages[q.url as string];
+      r.writeHead(200, { 'Content-Type': 'text/html', ...(coding ? { 'Content-Encoding': coding } : {}) });
+      r.end(body);
+    });
+    await new Promise<void>((done) => { server.listen(0, '127.0.0.1', done); });
+    const page = (path: string) => readPage(new URL(`http://127.0.0.1:${(server.address() as { port: number }).port}${path}`), 5000);
+    const start = Date.now();
+    expect((await page('/gzip')).text).toBe('<p>Hello</p>');
+    expect((await page('/br')).text).toBe('<p>Hello</p>');
+    expect((await page('/long')).text).toHaveLength(600_000);
+    await expect(page('/bomb')).rejects.toThrow();
+    expect(Date.now() - start).toBeLessThan(2000);
+    await new Promise((done) => { server.close(done); });
   });
 
   it('reads the words, without scripts and markup', () => {

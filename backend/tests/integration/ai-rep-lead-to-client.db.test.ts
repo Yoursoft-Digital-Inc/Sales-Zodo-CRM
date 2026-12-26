@@ -336,7 +336,7 @@ d('AI Sales Rep: from lead to client', () => {
 
     it('a quote that already has a client never makes a second one: the owner is asked', async () => {
       const w = await seed({ settings: { convertMode: 'AUTO' } });
-      const client = await prisma.client.create({ data: { tenantId: w.owner.tenantId, clientCode: `C-${randomUUID().slice(0, 8)}`, clientName: 'Another Name Inc', primaryEmail: 'office@another-name-qa.com' } as any });
+      const client = await prisma.client.create({ data: { tenantId: w.owner.tenantId, clientName: 'Another Name Inc', primaryEmail: 'office@another-name-qa.com', primaryPhone: '+14165550111' } as any });
       await accepted(w, { clientId: client.id });
       await sweepWon(NOW);
       expect(await clients(w)).toBe(1);

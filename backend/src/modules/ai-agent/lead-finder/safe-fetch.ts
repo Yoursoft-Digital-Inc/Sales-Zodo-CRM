@@ -6,10 +6,14 @@ import { lookup } from 'dns/promises';
 import http from 'http';
 import https from 'https';
 import { BlockList, isIP, LookupFunction } from 'net';
-import { createBrotliDecompress, createGunzip, createInflate } from 'zlib';
+import { promisify } from 'util';
+import { brotliDecompress, gunzip, inflate } from 'zlib';
+
+const UNPACK: Record<string, ((body: Buffer, options: { maxOutputLength: number }) => Promise<Buffer>) | undefined> = { gzip: promisify(gunzip), br: promisify(brotliDecompress), deflate: promisify(inflate) };
 
 const USER_AGENT = 'ZodoCRM-LeadFinder/1.0 (business contact lookup)';
 const MAX_BYTES = 600_000;
+const MAX_UNPACKED = 3_000_000;
 
 // Everything that is not a public address. An IPv4 rule also covers the same address written as IPv6 (::ffff:7f00:1).
 const NOT_PUBLIC = new BlockList();
@@ -51,7 +55,8 @@ const publicLookup = ((host, options, callback) => {
 
 interface Page { status: number; location: string; type: string; text: string }
 
-function get(url: URL, timeoutMs: number): Promise<Page> {
+/** One request, without following redirects. Only for an address that assertPublicUrl let through. */
+export function readPage(url: URL, timeoutMs: number): Promise<Page> {
     return new Promise((resolve, reject) => {
         const request = (url.protocol === 'https:' ? https : http).request(url, {
             agent: false,
@@ -64,18 +69,26 @@ function get(url: URL, timeoutMs: number): Promise<Page> {
             const type = String(response.headers['content-type'] ?? '');
             const finish = (text: string) => { resolve({ status, location, type, text }); request.destroy(); };
             if ((status >= 300 && status < 400 && location) || (type && !/text|html|xml/.test(type))) return finish('');
-            const coding = response.headers['content-encoding'];
-            const unpack = coding === 'gzip' ? createGunzip() : coding === 'br' ? createBrotliDecompress() : coding === 'deflate' ? createInflate() : null;
-            const body = unpack ? response.pipe(unpack) : response;
+            const unpack = UNPACK[String(response.headers['content-encoding'] ?? '').toLowerCase()];
             const chunks: Buffer[] = [];
             let total = 0;
-            body.on('data', (chunk: Buffer) => {
+            response.on('data', (chunk: Buffer) => {
+                if (total >= MAX_BYTES) return;
                 chunks.push(chunk);
                 total += chunk.length;
-                if (total >= MAX_BYTES) finish(Buffer.concat(chunks).subarray(0, MAX_BYTES).toString('utf8'));
+                if (total < MAX_BYTES) return;
+                if (unpack) {
+                    reject(new Error('The page is too large.'));
+                    request.destroy();
+                } else finish(Buffer.concat(chunks).subarray(0, MAX_BYTES).toString('utf8'));
             });
-            body.on('end', () => finish(Buffer.concat(chunks).toString('utf8')));
-            body.on('error', reject);
+            response.on('end', () => {
+                if (total >= MAX_BYTES) return;
+                const body = Buffer.concat(chunks);
+                if (!unpack) return finish(body.toString('utf8'));
+                // A few bytes can unpack to gigabytes: past the limit it stops with an error.
+                unpack(body, { maxOutputLength: MAX_UNPACKED }).then((out) => finish(out.subarray(0, MAX_BYTES).toString('utf8')), reject);
+            });
             response.on('error', reject);
         });
         request.on('error', reject);
@@ -87,7 +100,7 @@ function get(url: URL, timeoutMs: number): Promise<Page> {
 export async function safeGet(raw: string, timeoutMs = 6000): Promise<{ url: URL; status: number; text: string; type: string }> {
     let url = await assertPublicUrl(raw);
     for (let hop = 0; hop < 4; hop++) {
-        const page = await get(url, timeoutMs);
+        const page = await readPage(url, timeoutMs);
         if (page.status >= 300 && page.status < 400 && page.location) {
             url = await assertPublicUrl(new URL(page.location, url).toString());
             continue;
