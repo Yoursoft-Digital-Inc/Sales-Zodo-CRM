@@ -1,7 +1,9 @@
+import { posts, tutorials } from "./launch/articles.mjs";
+
 // Only marketing routes belong here; CRM, authentication and customer links stay in the SPA.
 export const publicRoutes = new Map([
   ["/", "index.html"],
-  ...["product", "whats-new", "contact", "about", "blog", "pricing", "book-demo", "privacy-policy", "terms-of-service", "about-us", "contact-us", "features", "solutions", "demo", "security"].flatMap((route) => [
+  ...["product", "whats-new", "contact", "about", "blog", "pricing", "book-demo", "privacy-policy", "terms-of-service", "about-us", "contact-us", "features", "solutions", "demo", "security", "tutorials"].flatMap((route) => [
     [`/${route}`, `${route}/index.html`],
     [`/${route}/`, `${route}/index.html`],
   ]),
@@ -12,6 +14,11 @@ export const publicRoutes = new Map([
       [`/${route}`, `${route}/index.html`],
       [`/${route}/`, `${route}/index.html`],
     ]),
+  // Articles and tutorials get their addresses from the list of texts.
+  ...[...posts.map((post) => `blog/${post.slug}`), ...tutorials.map((tutorial) => `tutorials/${tutorial.slug}`)].flatMap((route) => [
+    [`/${route}`, `${route}/index.html`],
+    [`/${route}/`, `${route}/index.html`],
+  ]),
   ["/robots.txt", "robots.txt"],
   ["/sitemap.xml", "sitemap.xml"],
   ["/zodo-site/favicon.png", "favicon.png"],
@@ -20,10 +27,10 @@ export const publicRoutes = new Map([
 
 // Moved addresses answer with a permanent redirect. The pages built for them are only a fallback.
 export const publicRedirects = new Map([
-  ["/product", "/features/"], ["/product.html", "/features/"], ["/solutions", "/features/"],
+  ["/product.html", "/product/"], ["/solutions", "/features/"],
   ["/product/job-management", "/features/deals/"], ["/product/customer-crm", "/features/leads/"],
   ["/product/proposals", "/features/proposals/"], ["/product/invoicing", "/features/invoices/"],
-  ["/product/mobile-app", "/features/"], ["/demo", "/book-demo/"],
+  ["/product/mobile-app", "/product/"], ["/demo", "/book-demo/"],
 ]);
 
 export function publicFileForPath(pathname) {

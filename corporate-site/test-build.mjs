@@ -9,11 +9,13 @@ const siteDir = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.join(siteDir, "dist");
 const expectedRoutes = [
   "index.html",
+  "product/index.html",
   "features/index.html",
   "whats-new/index.html",
   "contact/index.html",
   "about/index.html",
   "blog/index.html",
+  "tutorials/index.html",
   "pricing/index.html",
   "book-demo/index.html",
   "privacy-policy/index.html",
@@ -31,11 +33,13 @@ const expectedRoutes = [
 ];
 const primaryPageRoutes = [
   "index.html",
+  "product/index.html",
   "features/index.html",
   "whats-new/index.html",
   "contact/index.html",
   "about/index.html",
   "blog/index.html",
+  "tutorials/index.html",
   "pricing/index.html",
   "book-demo/index.html",
   "privacy-policy/index.html",
@@ -46,7 +50,7 @@ for (const route of expectedRoutes) await access(path.join(dist, route));
 await assert.rejects(access(path.join(dist, "blog/roofing-crm/index.html")));
 assert.equal(publicRoutes.has("/blog/roofing-crm"), false);
 assert.equal(publicRoutes.has("/blog/roofing-crm/"), false);
-for (const route of ["whats-new", "about", "blog", "privacy-policy", "terms-of-service"]) {
+for (const route of ["privacy-policy", "terms-of-service"]) {
   const html = await readFile(path.join(dist, route, "index.html"), "utf8");
   assert.match(html, new RegExp(`<link rel="canonical" href="https://www\\.zodo\\.ca/${route}/">`));
   assert.match(html, new RegExp(`<meta property="og:url" content="https://sales\\.zodo\\.ca/${route}/">`));
@@ -64,7 +68,7 @@ for (const [from, to] of movedPages) {
   assert.match(await readFile(path.join(dist, publicFileForPath(from)), "utf8"), new RegExp(`http-equiv="refresh" content="0;url=${to}"`));
   await access(path.join(dist, publicFileForPath(to)));
 }
-assert.doesNotMatch(sitemap, /sales\.zodo\.ca\/(?:about|blog|whats-new|privacy-policy|terms-of-service)\//);
+assert.doesNotMatch(sitemap, /sales\.zodo\.ca\/(?:privacy-policy|terms-of-service)\//);
 
 const favicon = await readFile(path.join(dist, "favicon.ico"));
 assert.equal(favicon.readUInt16LE(0), 0);
@@ -97,12 +101,12 @@ for (const file of htmlFiles) {
 const launchHtml = new Map();
 for (const page of launchPages) launchHtml.set(page, await readFile(path.join(dist, publicFileForPath(page)), "utf8"));
 const appLinks = new Set(["/login", "/signup"]);
-const kept = ["/whats-new", "/about", "/blog", "/privacy-policy", "/terms-of-service"];
+const kept = ["/privacy-policy", "/terms-of-service"];
 for (const page of [...launchPages, ...kept]) {
   const html = launchHtml.get(page) ?? await readFile(path.join(dist, publicFileForPath(page)), "utf8");
   assert.equal((html.match(/class="navbar-container"/g) || []).length, 1, `${page} needs the site's header, once`);
   assert.equal((html.match(/class="section-footer"/g) || []).length, 1, `${page} needs the site's footer, once`);
-  assert.doesNotMatch(html, /href="\/(?:product|solutions)\/?"/, `${page} links to an address that has moved`);
+  assert.doesNotMatch(html, /href="\/solutions\/?"/, `${page} links to an address that has moved`);
 }
 for (const [page, html] of launchHtml) {
   assert.equal((html.match(/<h1\b/g) || []).length, 1, `${page} needs one main heading`);

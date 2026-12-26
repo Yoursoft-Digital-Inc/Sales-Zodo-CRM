@@ -75,7 +75,7 @@
     ["pricing", "/pricing"],
     ["privacy policy", "/privacy-policy"],
     ["terms of service", "/terms-of-service"],
-    ["careers", "/contact?intent=careers"],
+    ["careers", "/contact/?intent=careers"],
     ["view all industries", "/#solutions"],
     ["all industries", "/#solutions"],
   ]);

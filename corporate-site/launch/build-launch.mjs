@@ -4,6 +4,7 @@ import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { tuneHero } from "./home.mjs";
 import { pages, FEATURE_NAMES, COLOURS } from "./pages.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -14,36 +15,35 @@ const fonts = '<link rel="preconnect" href="https://fonts.googleapis.com"><link 
 
 // Older addresses that people and search engines may still have.
 export const movedPages = new Map([
-  ["/product", "/features"],
   ["/solutions", "/features"],
   ["/demo", "/book-demo"],
   ["/product/job-management", "/features/deals"],
   ["/product/customer-crm", "/features/leads"],
   ["/product/proposals", "/features/proposals"],
   ["/product/invoicing", "/features/invoices"],
-  ["/product/mobile-app", "/features"],
+  ["/product/mobile-app", "/product"],
 ]);
 export const launchPages = [...pages.map((page) => page.route), "/book-demo", "/contact"];
-// The rest of the site (About, Blog, What's New, legal) stays as it is. Only links to moved pages change,
-// and the old drawn dashboard gives way to the real one.
-const keptPages = ["/whats-new", "/about", "/blog", "/privacy-policy", "/terms-of-service"];
+// The two legal pages keep their text. Only links to moved pages change.
+const keptPages = ["/privacy-policy", "/terms-of-service"];
 const relink = (html) => html
-  .replace(/href="\/(?:product|solutions)\/?"/g, 'href="/features/"')
+  .replace(/href="\/solutions\/?"/g, 'href="/features/"')
   .replace(/href="\/#integrations"/g, 'href="/features/#integrations"')
-  .replace(/src="\/zodo-site\/assets\/zododashboard\.svg"/g, `src="${ASSETS}/dashboard.webp"`);
+;
 
 const escape = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 const strip = (html) => html.replace(/<[^>]+>/g, "").trim();
-const structuredData = ({ route, title, body }) => {
+const structuredData = ({ route, title, body, trail: ownTrail, article }) => {
   const graph = [];
   if (route === "/") {
     graph.push({ "@type": "Organization", "@id": "https://www.zodo.ca/#organization", name: "ZODO", url: "https://www.zodo.ca/", logo: `${SITE}/zodo-site/assets/zodofavicon512by512gg.svg`, email: "support@zodo.ca" });
     graph.push({ "@type": "WebSite", name: "ZODO Sales", url: `${SITE}/`, publisher: { "@id": "https://www.zodo.ca/#organization" } });
     graph.push({ "@type": "SoftwareApplication", name: "ZODO Sales CRM", applicationCategory: "BusinessApplication", operatingSystem: "Web browser", url: `${SITE}/`, publisher: { "@id": "https://www.zodo.ca/#organization" } });
   } else {
-    const trail = [["ZODO Sales", "/"], ...(FEATURE_NAMES.has(route) ? [["Features", "/features"], [FEATURE_NAMES.get(route), route]] : [[title.split(" | ")[0], route]])];
+    const trail = [["ZODO Sales", "/"], ...(ownTrail ?? (FEATURE_NAMES.has(route) ? [["Features", "/features"], [FEATURE_NAMES.get(route), route]] : [[title.split(" | ")[0], route]]))];
     graph.push({ "@type": "BreadcrumbList", itemListElement: trail.map(([name, href], index) => ({ "@type": "ListItem", position: index + 1, name, item: SITE + (href === "/" ? "/" : `${href}/`) })) });
   }
+  if (article) graph.push({ "@type": "BlogPosting", headline: article.title, description: article.desc, datePublished: article.date, dateModified: article.date, inLanguage: "en-CA", mainEntityOfPage: `${SITE}${route}/`, image: `${SITE}${ASSETS}/share.jpg`, author: { "@type": "Organization", name: "ZODO", url: "https://www.zodo.ca/" }, publisher: { "@id": "https://www.zodo.ca/#organization" } });
   const questions = [...body.matchAll(/<summary>([\s\S]*?)<\/summary><p>([\s\S]*?)<\/p>/g)];
   if (questions.length) graph.push({ "@type": "FAQPage", mainEntity: questions.map(([, q, a]) => ({ "@type": "Question", name: strip(q), acceptedAnswer: { "@type": "Answer", text: strip(a) } })) });
   return `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replace(/</g, "\\u003c")}</script>`;
@@ -76,15 +76,15 @@ const frameCss = (css, names) => {
 const FRAME = ".navbar-container,.section-hero,.section-footer,.zodo-mobile-menu";
 const FRAME_RESET = `:where(${FRAME}),:where(${FRAME}) :where(*){box-sizing:border-box;margin:0;padding:0}:where(${FRAME}){font:400 16px/normal Effra,sans-serif;color:#1f2937}:where(${FRAME}) :where(a){text-decoration:none;color:inherit}:where(${FRAME}) :where(button){cursor:pointer;border:none;font-family:inherit}:where(${FRAME}) :where(img){display:block;max-width:100%}\n.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}\n`;
 
-const document = ({ route, title, desc, body, scripts = "" }, { version, header, footer, runtime }) => {
+const document = ({ route, title, desc, body, trail, article, scripts = "" }, { version, header, footer, runtime }) => {
   const url = SITE + (route === "/" ? "/" : `${route}/`);
   return `<!doctype html>
 <html lang="en-CA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escape(title)}</title><meta name="description" content="${escape(desc)}">
 <link rel="canonical" href="${url}"><link rel="icon" type="image/png" href="/zodo-site/favicon.png">
-<meta property="og:type" content="website"><meta property="og:site_name" content="ZODO Sales"><meta property="og:locale" content="en_CA"><meta property="og:title" content="${escape(title)}"><meta property="og:description" content="${escape(desc)}"><meta property="og:url" content="${url}"><meta property="og:image" content="${SITE}${ASSETS}/share.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="ZODO Sales, with the sales pipeline on screen"><meta name="twitter:card" content="summary_large_image">
+<meta property="og:type" content="${article ? "article" : "website"}"><meta property="og:site_name" content="ZODO Sales"><meta property="og:locale" content="en_CA"><meta property="og:title" content="${escape(title)}"><meta property="og:description" content="${escape(desc)}"><meta property="og:url" content="${url}"><meta property="og:image" content="${SITE}${ASSETS}/share.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="ZODO Sales, with the sales pipeline on screen"><meta name="twitter:card" content="summary_large_image">
 ${fonts}<link rel="stylesheet" href="${ASSETS}/launch.css?v=${version}">${noScript}
-${structuredData({ route, title, body })}
+${structuredData({ route, title, body, trail, article })}
 </head><body class="${route === "/" ? "home a-blue" : COLOURS[route.replace("/features/", "")] ?? "a-blue"}"><a class="skip" href="#main">Skip to content</a>
 ${route === "/" ? header : header.replace(`href="${route}"`, `href="${route}" class="active-nav" aria-current="page"`)}
 <main id="main">${body}</main>
@@ -146,7 +146,7 @@ export async function buildLaunchSite({ outputDir, writeRedirect, runtimeVersion
     const file = path.join(outputDir, route === "/" ? "index.html" : `${route.slice(1)}/index.html`);
     await mkdir(path.dirname(file), { recursive: true });
     // The same address form as the canonical links and the sitemap.
-    await writeFile(file, html.replace(/href="(\/(?:features(?:\/[a-z-]+)?|pricing|book-demo|contact|security|privacy-policy|terms-of-service))"/g, 'href="$1/"'));
+    await writeFile(file, html.replace(/href="(\/(?:(?:features|blog|tutorials)(?:\/[a-z-]+)?|product|whats-new|about|pricing|book-demo|contact|security|privacy-policy|terms-of-service))"/g, 'href="$1/"'));
   };
 
   const page = { version, header, footer, runtime: "" };
@@ -157,14 +157,14 @@ export async function buildLaunchSite({ outputDir, writeRedirect, runtimeVersion
     { route: "/contact", title: "Contact us | ZODO Sales", desc: "Ask about ZODO Sales, get help with your account or talk about a partnership. Send a message or write to support@zodo.ca.", body: contact },
   ];
   page.runtime = runtime;
-  for (const item of [...pages, ...forms]) await write(item.route, document(item.route === "/" ? { ...item, body: homeHero + item.body } : item, page));
+  for (const item of [...pages, ...forms]) await write(item.route, document(item.route === "/" ? { ...item, body: tuneHero(homeHero) + item.body } : item, page));
 
   for (const route of keptPages) {
     const file = path.join(outputDir, route.slice(1), "index.html");
     await writeFile(file, relink(await readFile(file, "utf8")));
   }
   for (const [from, to] of movedPages) await writeRedirect(`${from.slice(1)}/index.html`, to, "ZODO Sales");
-  await writeRedirect("product.html", "/features", "ZODO Sales");
+  await writeRedirect("product.html", "/product", "ZODO Sales");
 
   await writeFile(path.join(outputDir, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${launchPages.map((route) => `  <url><loc>${SITE}${route === "/" ? "/" : `${route}/`}</loc><lastmod>${LASTMOD}</lastmod></url>`).join("\n")}\n</urlset>\n`);
   await writeFile(path.join(outputDir, "404.html"), document({ route: "/404", title: "Page not found | ZODO Sales", desc: "This page isn’t here.", body: '<section class="lost"><div class="wrap"><h1>This page isn’t here</h1><p class="lead">It may have moved, or the address may have a typo.</p><p><a class="btn" href="/features">See the features</a></p></div></section>' }, page).replace(/<link rel="canonical"[^>]*>/, '<meta name="robots" content="noindex">').replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, ""));

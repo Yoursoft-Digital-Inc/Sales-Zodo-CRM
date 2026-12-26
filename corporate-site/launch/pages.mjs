@@ -3,6 +3,8 @@
 import { readFileSync } from "node:fs";
 import { flows, router, mover, replies, talks, booking, signing, chasing, history, importer, icon } from "./demos.mjs";
 import { screen } from "./screen.mjs";
+import { homeMiddle, canada } from "./home.mjs";
+import { libraryPages } from "./library.mjs";
 
 // Real width and height on every picture, so pages don't jump while loading.
 const size = (name) => {
@@ -24,19 +26,6 @@ const swap = (h, before, after, us = "What ZODO does", them = "What you do by ha
 const fact = (text, who, href, meaning) => `<section class="fact"><div class="wrap"><div class="box"><p class="big">${text}</p><div><p>${meaning}</p><p class="small"><a href="${href}" rel="noopener">${who}</a></p></div></div></div></section>`;
 const faq = (rows) => `<section class="band"><div class="wrap index"><h2>Questions people ask</h2><div class="faqs">${rows.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join("")}</div></div></section>`;
 const close = (h, p) => `<section class="close"><div class="wrap"><div class="box"><div><h2>${h}</h2><p class="lead">${p}</p><p><a class="more" href="/pricing">See plans and prices</a></p></div><div class="btns">${TRY}${DEMO}</div></div></div></section>`;
-
-/* ---------- home ---------- */
-const STEPS = [
-  ["Lead", "Maya fills in your form.", "Leads arrive from your web forms, a CSV file, another tool or by hand. Each one gets an owner, a score and a follow-up task.", "leads", "Lead list in ZODO: Maya Chen of Birchwood Dental has just arrived at the top"],
-  ["First reply", "The AI writes. You approve.", "The AI Sales Rep drafts a reply from the facts and prices you gave it. If it doesn’t know an answer, it asks you.", "ai-approve", "Email to Maya drafted by the AI, with an Approve and send button"],
-  ["Deal", "Her project joins the pipeline.", "Each deal shows its value, its next step and how many days are left. Move it along and the forecast updates.", "pipeline", "Sales pipeline in ZODO: the reception refit moves to Demo completed"],
-  ["Proposal", "She opens it and signs online.", "Send a link. See when it’s viewed, and get it signed without printing anything.", "proposals", "Proposal list in ZODO: a sent proposal changes to accepted"],
-  ["Paid", "The invoice follows itself up.", "Reminders go out before and after the due date, and stop when the payment is recorded.", "invoices", "Invoice list in ZODO: an overdue invoice changes to paid"],
-];
-const STEP_COLOURS = ["a-teal", "a-violet", "a-blue", "a-orange", "a-green"];
-const story = `<section class="dots story"><div class="wrap"><header class="head"><span class="pill">How it works</span><h2>Follow one lead from hello to paid</h2><p class="lead">Maya manages a dental office and wants a new reception area. Here is what happens to her request.</p></header>
-<div class="steps" role="group" aria-label="Steps">${STEPS.map((s, i) => `<button type="button"${i ? "" : ' aria-current="step"'}>${s[0]}</button>`).join("")}</div>
-<div class="track" tabindex="0" role="region" aria-label="Follow one lead">${STEPS.map((s, i) => `<article class="slide ${STEP_COLOURS[i]}"><div><h3>${s[1]}</h3><p>${s[2]}</p>${i < STEPS.length - 1 ? `<button class="next" type="button">Next: ${STEPS[i + 1][0].toLowerCase()}</button>` : ""}</div>${screen(s[3], s[4])}</article>`).join("")}</div></div></section>`;
 
 const FEATURES = [
   ["automation", "Automation", "Ready-made rules create the tasks, reminders and alerts your team forgets."],
@@ -70,20 +59,14 @@ const PEEKS = {
 export const COLOURS = { automation: "a-indigo", "ai-sales-rep": "a-violet", "whatsapp-sms-calls": "a-sky", leads: "a-teal", deals: "a-blue", "meeting-booking": "a-rose", proposals: "a-orange", invoices: "a-green" };
 const others = (here) => `<nav class="wrap others" aria-label="More features"><p>More features</p>${FEATURES.filter(([slug]) => slug !== here).map(([slug, name]) => `<a href="/features/${slug}">${name}</a>`).join("")}</nav>`;
 
-const home = `${flows("What slips when you’re busy?", "Choose the one you know best and watch what ZODO does about it.", ["lead", "deal", "quote", "bill"], '<a class="more" href="/features/automation">See all the automations</a>', "Automation")}
-${story}
-<div class="a-violet">${show("An AI rep that *asks before it guesses*".replace(/\*([^*]+)\*/, "<em>$1</em>"), `<p class="lead">Write down what you sell and what it costs. The AI Sales Rep follows up your leads by email, WhatsApp, text and phone, using only what you told it.</p><ul><li>Reads every reply and decides what comes next</li><li>Books meetings in free times on your ZODO calendar</li><li>Hands the lead to you when a person is needed</li></ul><p><a class="more" href="/features/ai-sales-rep">Meet the AI Sales Rep</a></p>`, "ai-overview", "AI Sales Rep overview with leads being worked, replies and the latest activity", true)}</div>
-${swap("Still using a spreadsheet?", ["Someone has to remember to call back", "Two people can answer the same lead", "You find out about a late invoice when you look", "The sheet knows what you typed, not what was said", "A proposal is a file in somebody’s email"],
-  ["Every new lead gets a follow-up task with a due date", "Each lead has one owner", "Reminders go out before and after the due date", "Emails, notes, calls and tasks sit on the lead", "You see when it’s opened and when it’s signed"], "ZODO", "A spreadsheet")}
-${index("Everything in ZODO Sales", featureRows, "solutions")}
-${close("See it with your own leads in it.", "Try it free for 14 days, or let us show you around.")}`;
+const TRUST = "Free 14-day trial. No credit card. We move your data in for free.";
+const home = `${homeMiddle}
+${close("See it with your own leads in it.", TRUST)}`;
 
 /* ---------- features ---------- */
-const features = `<section class="hero short"><div class="wrap"><div class="say"><span class="label">Our product</span><h1>Sales CRM features, <em>from first enquiry to paid invoice</em></h1><p class="lead">Eight jobs ZODO takes off your list. Each page shows how one of them works.</p></div></div></section>
+const features = `<section class="hero short"><div class="wrap"><div class="say"><span class="label">Features</span><h1>Sales CRM features, <em>from first enquiry to paid invoice</em></h1><p class="lead">Eight jobs ZODO takes off your list. Each page shows how one of them works.</p></div></div></section>
 <section class="band jobs-band" data-jobs><div class="wrap jobs"><ul>${FEATURES.map(([slug, name, text], i) => `<li class="${COLOURS[slug]}${i ? "" : " on"}"><a href="/features/${slug}"><h2>${name}</h2><p>${text}</p>${icon("arrow-right")}</a></li>`).join("")}</ul>
 <div class="peek">${FEATURES.map(([slug], i) => `<div class="${COLOURS[slug]}" data-peek${i ? " hidden" : ""}>${screen(...PEEKS[slug])}</div>`).join("")}</div></div></section>
-<div class="a-orange">${show("And your day in one place", `<p class="lead">Tasks, calls and meetings from every lead and deal land on the same list, so you start the morning knowing who to call. Finish one and move it to Done.</p>`, "tasks", "Task board in ZODO: a task moves from In progress to Done")}</div>
-<section class="band grey a-grape"><div class="wrap"><header class="head"><h2>The same work <em>on your phone</em></h2><p class="lead">ZODO runs in your phone’s browser. There’s nothing to install.</p></header><div class="fan play">${[["phone-leads", "The lead list on a phone"], ["phone-deals", "The sales pipeline on a phone"], ["phone-tasks", "The task list on a phone"]].map(([name, alt], i) => `<div class="phone" style="--i:${i}">${img(name, alt)}</div>`).join("")}</div></div></section>
 ${index("Also included", EVERYDAY)}
 ${index("Connects with", [
   ["Your mailbox", "Connect it with IMAP and SMTP. Emails leave from your own address and replies come back to it."],
@@ -119,7 +102,7 @@ const ai = `${hero("AI Sales Rep", "The AI sales rep follows up. *You close.*", 
 ${replies}
 ${show("You decide how much it does alone", `<p class="lead">Start with approval switched on. You approve the first email and the answers it writes by email. Follow-ups go out on the schedule you set.</p><ul><li>Working hours and a daily limit that you set</li><li>Take over any lead, or pause everything, at any time</li><li>A list of people it must never contact</li><li>If a price isn’t in your notes, it won’t quote one</li></ul>`, "ai-approve", "Email drafted by the AI in ZODO: a pointer presses Approve and send", true)}
 ${three}
-<section class="band grey way-band"><div class="wrap"><header class="head"><h2>Ready in four steps</h2></header><ol class="way play" style="--n:4">
+<section class="band grey way-band"><div class="wrap"><header class="head"><h2>Ready in four steps</h2></header><ol class="way">
 <li style="--i:0"><h3>Connect your mailbox</h3><p>Emails come from your address, and replies land in your inbox.</p></li><li style="--i:1"><h3>Tell it about your business</h3><p>What you sell, what it costs and the questions people ask.</p></li><li style="--i:2"><h3>Set the limits</h3><p>Hours, daily limit, and what needs your approval.</p></li><li style="--i:3"><h3>Choose the leads</h3><p>Pick them yourself, or let new leads join by themselves.</p></li></ol></div></section>
 ${index("What it does with your leads", [
   ["Follows up politely", "Four emails unless you choose otherwise: on day 0, 3, 7 and 12. It stops when they answer."],
@@ -141,7 +124,6 @@ ${index("What customers can do from their phone", [
   ["Get a reminder", "A day before and an hour before, on the channel they agreed to."],
   ["Reach a person", "When they ask for one, or the AI isn’t sure, you’re told right away."]])}
 ${history}
-${show("The next person sees all of it", `<p class="lead">WhatsApp, text, email and call transcripts sit together on the lead, so anyone on your team can pick up where the last message ended.</p><ul><li>Calls come with a summary and a transcript</li><li>Agreed times go straight to the calendar</li><li>What the customer told you is saved on the lead</li></ul>`, "inbox", "Lead list in ZODO: a new lead arrives at the top with its status and owner", true)}
 <section class="show band grey"><div class="wrap even"><div class="txt"><h2>Only people who said yes</h2><p class="lead">Canada’s anti-spam law asks for consent before you send business messages. You ask for it, and ZODO keeps the record for each person.</p><p><a class="more" href="https://crtc.gc.ca/eng/com500/faq500.htm" rel="noopener">Read the CRTC’s answers about the law</a></p></div>
 <ul class="ticks"><li>${icon("check", "tick")}Consent for WhatsApp and text is saved for each person</li><li>${icon("check", "tick")}STOP ends the messages for good</li><li>${icon("check", "tick")}Messages go out in your working hours</li><li>${icon("check", "tick")}There’s a limit on how many a person gets in a day</li></ul></div></section>
 ${faq([["Do I need my own WhatsApp number?", "You connect a WhatsApp Business number to ZODO. We help you set it up."], ["Who pays for the messages and calls?", "WhatsApp, text and phone providers charge for use. You connect your own provider account, so you see those costs directly."], ["Can I answer a customer myself?", "Yes. Open the lead, take over, and the AI steps back."], ["Will it call people at night?", "No. It keeps to the working hours you set."]])}
@@ -163,7 +145,7 @@ ${index("Bring them in from anywhere", [
   ["Going quiet", "Leads nobody has touched for a while are brought back to their owner by an <a href=\"/features/automation\">automation rule</a>."]])}
 ${faq([["How does the lead score work?", "ZODO adds points for facts such as budget, source and how complete the details are. A lead with 75 or more gets a priority task."], ["Can I choose the owner myself?", "Yes. You can change the owner of any lead."], ["Can I import my old list?", "Yes, as a CSV, Excel, JSON or PDF file, with up to 1,000 leads or 10 MB in each. You match the columns and review the rows before you save them. The import brings in leads. Deals, invoices and past emails don’t come across with it."]])}
 ${others("leads")}
-${close("Bring your list. We’ll keep it moving.", "Import your list and start today.")}`;
+${close("Bring your list. We’ll keep it moving.", "Import it yourself in ten minutes, or let us move your data in for free.")}`;
 
 /* ---------- deals ---------- */
 const deals = `${hero("Deals and forecast", "A sales pipeline that shows *what each deal needs next*", "See your whole pipeline on one board. When a deal moves, ZODO prepares the meeting, the task or the follow-up that comes after.", "pipeline", "Sales pipeline in ZODO: a deal moves from Qualification to Demo Completed", "phone-deals", "The pipeline on a phone")}
@@ -195,7 +177,7 @@ const proposals = `${signing}
 ${wide("Every proposal, and where it stands", `<p class="lead">Draft, sent, viewed, accepted or declined. You can see at a glance who is thinking about it and who hasn’t opened it yet.</p>`, "proposals", "Proposal list in ZODO: a sent proposal changes to accepted")}
 ${flows("And if she doesn’t answer?", "ZODO keeps an eye on it, so you don’t have to remember.", ["quote", "won"])}
 ${index("From price to signature", [
-  ["Your own services", "Build a proposal from the services and prices you already saved."],
+  ["Line by line", "Add what you’re selling, with quantities and prices. ZODO adds up the total."],
   ["Tax", "Set your tax rate and ZODO adds it to the total."],
   ["Contracts too", "Send a contract the same way. The customer gets a reminder after one day, and you get an alert after three."],
   ["Signed copies", "Everyone gets the final PDF, and yours stays with the deal."],
@@ -220,28 +202,30 @@ ${faq([["How do customers pay?", "They pay you the way they do now. ZODO doesn�
 ${others("invoices")}
 ${close("Send the next invoice from ZODO.", "Then stop thinking about it.")}`;
 
-/* ---------- pricing: same prices as the site before this one ---------- */
+/* ---------- pricing: change the prices here, and in the two places the checklist names ---------- */
 const PLANS = [
   ["Starter", "For small sales teams", "$149", "$1,609", "Up to 2 users", ["Lead management", "Deal pipeline", "Proposals and contracts", "Calendar and booking", "Basic reports", "Email support"]],
-  ["Growth", "For growing teams", "$249", "$2,689", "Up to 5 users", ["Everything in Starter", "Automated follow-ups", "Custom pipelines", "Invoices and payments", "File manager", "Advanced reports"]],
+  ["Growth", "For growing teams", "$249", "$2,689", "Up to 5 users", ["Everything in Starter", "Automated follow-ups", "Sales forecast", "Invoices and payments", "File manager", "Advanced reports"]],
   ["Pro", "For established sales teams", "$399", "$4,309", "Up to 10 users", ["Everything in Growth", "AI Sales Rep", "WhatsApp, text and calls", "Workflow automation", "Advanced permissions", "Dedicated account manager"]],
 ];
-const pricing = `${hero("Pricing", "Sales CRM pricing. *Try it for 14 days.*", "Choose the plan that fits your team today. You can move up, move down or cancel.", "dashboard", "ZODO dashboard with revenue, new leads, deals won, assignments and the calendar")}
+const pricing = `<section class="hero short"><div class="wrap"><div class="say"><span class="label">Pricing</span><h1>Sales CRM pricing. <em>Try it for 14 days.</em></h1><p class="lead">Choose the plan that fits your team today. You can move up, move down or cancel.</p></div></div></section>
 <section class="pricing band"><div class="wrap"><header class="head"><h2>Three plans</h2><p class="lead">Prices are in Canadian dollars, before tax.</p></header>
 <div class="pick"><div class="switch" role="group" aria-label="Billing"><button type="button" data-bill="month" aria-pressed="true">Monthly</button><button type="button" data-bill="year" aria-pressed="false">Yearly</button></div></div>
 <div class="plans">${PLANS.map(([name, who, month, year, users, list], i) => `<div class="plan${i === 2 ? " best" : ""}"><h3>${name}</h3><p>${who}</p><p class="price"><span data-month="${month}" data-year="${year}">${month}</span> <small data-month="a month" data-year="a year">a month</small></p><p><strong>${users}</strong></p><ul>${list.map((x) => `<li>${x}</li>`).join("")}</ul><a class="btn${i === 2 ? "" : " line"}" href="/signup">Start free</a></div>`).join("")}</div>
-<p class="more-users">More than 10 people, or a process of your own? <a class="more" href="/book-demo">Talk to us about Enterprise</a></p></div></section>
-${faq([["Can I change my plan later?", "Yes. You can move up, move down or cancel."], ["Is there a setup fee?", "No."], ["What happens after 14 days?", "You choose a plan to carry on. If you don’t, you aren’t charged."], ["Are WhatsApp, text and call costs included?", "The feature is included in Pro. The provider’s charge for each message or minute goes to your own provider account."]])}
+<p class="more-users">More than 10 people, or a process of your own? <a class="more" href="/book-demo">Talk to us about Enterprise</a></p><p class="more-users">${TRUST}</p></div></section>
+${faq([["Can I change my plan later?", "Yes. You can move up, move down or cancel."], ["Do I need a credit card for the trial?", "No. You only pay when you choose a plan."], ["Can you move our data in for us?", "Yes, and moving your data in is free. If you’d like more help setting ZODO up for your team, ask us first and we’ll tell you what it costs."], ["Do you give refunds?", "Yes. Write to <a href=\"mailto:support@zodo.ca\">support@zodo.ca</a> and we’ll go through it with you."], ["What happens after 14 days?", "You choose a plan to carry on. If you don’t, you aren’t charged."], ["Are WhatsApp, text and call costs included?", "The feature is included in Pro. The provider’s charge for each message or minute goes to your own provider account."]])}
 ${close("Not sure which one?", "Tell us how your team works and we’ll suggest a plan.")}`;
 
 /* ---------- security: every line was checked in the code ---------- */
-const security = `${hero("Security", "How ZODO looks after *your data*", "What we do to protect your customer records, in plain words.", "roles", "Team roles in ZODO: admin, employee, manager, owner and viewer, each with its own access")}
+const security = `${hero("Security", "How ZODO looks after *your data*", "Stored in Canada, and open only to the people you choose.", "roles", "Team roles in ZODO: admin, employee, manager, owner and viewer, each with its own access")}
 ${index("What’s in place", [
+  ["Stored in Canada", "Your customer records are kept on servers in Canada."],
   ["Passwords", "Your password is stored as a one-way hash (bcrypt). Nobody at ZODO can read it."],
   ["Connected accounts", "The passwords and keys for your mailbox and message providers are encrypted before they’re saved."],
   ["Roles", "Give each person a role. They see and change only what that role allows."],
   ["Activity log", "See who changed what, and export the log when you need it."],
   ["Nightly copies", "Every night the database and files are copied to separate storage and checked. We keep the newest 30 copies."],
+  ["Companies we work with", "The AI features use OpenAI. WhatsApp, texts and calls go through Meta and Twilio. What you send through them is processed on their systems, which can be outside Canada."],
   ["Your data stays yours", "Export your leads to a CSV file, up to 5,000 at a time."]])}
 <section class="show band grey"><div class="wrap even"><div class="txt"><h2>What you can do</h2><p class="lead">Most problems start with a shared password. These four habits help.</p><p>Something looks wrong? Write to <a href="mailto:support@zodo.ca">support@zodo.ca</a>.</p></div>
 <ul class="ticks"><li>${icon("check", "tick")}Give everyone their own login</li><li>${icon("check", "tick")}Use a password you don’t use anywhere else</li><li>${icon("check", "tick")}Remove people on the day they leave</li><li>${icon("check", "tick")}Look at the activity log now and then</li></ul></div></section>
@@ -259,6 +243,7 @@ export const pages = [
   { route: "/features/meeting-booking", title: "Meeting booking page with reminders | ZODO Sales", desc: "Share one link. Customers choose a free time, get a confirmation and two reminders, and can move the meeting themselves. No double bookings.", body: meetings },
   { route: "/features/proposals", title: "Online proposals and e-signatures | ZODO Sales", desc: "Send proposals and contracts by link, see when they’re opened and get them signed online. ZODO follows up when a customer goes quiet.", body: proposals },
   { route: "/features/invoices", title: "Invoicing software with reminders | ZODO Sales", desc: "Send invoices, remind customers before and after the due date, record payments and keep your books in step, with Canadian taxes added up.", body: invoices },
-  { route: "/security", title: "Security and your data | ZODO Sales", desc: "How ZODO Sales protects your customer records: hashed passwords, encrypted mailbox keys, roles, an activity log and nightly copies.", body: security },
+  { route: "/security", title: "Security and your data | ZODO Sales", desc: "How ZODO Sales protects your customer records: stored in Canada, hashed passwords, encrypted mailbox keys, roles, an activity log and nightly copies.", body: security },
+  ...libraryPages({ img, close, canada, trust: TRUST }),
   { route: "/pricing", title: "Sales CRM pricing in Canadian dollars | ZODO Sales", desc: "ZODO Sales plans start at $149 a month. Compare Starter, Growth and Pro, monthly or yearly, and try it free for 14 days.", body: pricing },
 ];

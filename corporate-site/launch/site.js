@@ -11,6 +11,7 @@ $$(".story").forEach((root) => {
   let at = 0, aim = 0; // aim: the step we are scrolling to, so quick key presses add up
   const mark = (i) => {
     at = i;
+    root.style.setProperty("--at", i);
     steps.forEach((s, k) => { s.classList.toggle("done", k < i); k === i ? s.setAttribute("aria-current", "step") : s.removeAttribute("aria-current"); });
     const bar = steps[0].parentNode, s = steps[i];
     if (bar.scrollWidth > bar.clientWidth) bar.scrollTo({ left: s.offsetLeft - bar.offsetLeft - 20, behavior: calm ? "auto" : "smooth" });
@@ -29,7 +30,7 @@ $$(".story").forEach((root) => {
 });
 
 /* players: .wait dims the steps until the player is on screen, .run plays them once, then they rest on the finished state */
-const PLAYERS = ".flow,.chat,.play,.crm";
+const PLAYERS = ".flow,.chat,.play:not(.rest),.crm";
 const play = (el) => { if (calm) return; el.classList.remove("wait", "run"); void el.offsetWidth; el.classList.add("run"); };
 if (!calm && "IntersectionObserver" in window) {
   const see = new IntersectionObserver((list) => list.forEach((e) => { if (e.isIntersecting) { see.unobserve(e.target); play(e.target); } }), { threshold: 0.35 });
@@ -105,18 +106,10 @@ $$("[data-history]").forEach((root) => {
   }));
 });
 
-/* contact: buying or help fills in the subject */
+/* contact: the Careers link starts on "Something else"; buying or help fills in the subject */
+if ($(".cp-form") && new URLSearchParams(location.search).get("intent") === "careers") $('[name="topic"]').value = "other";
 $$("[data-topic]").forEach((b) => b.addEventListener("click", () => {
   press($$("[data-topic]"), b);
   $('[name="topic"]').value = b.dataset.topic; $('[name="firstName"]').focus();
 }));
-
-/* the first screen turns to face you as you scroll */
-const stage = $(".hero .stage");
-if (stage && !calm && matchMedia("(min-width: 981px)").matches) {
-  let queued = false;
-  const turn = () => { queued = false; stage.style.setProperty("--turn", Math.max(0, 1 - scrollY / 320).toFixed(3)); };
-  turn();
-  addEventListener("scroll", () => { if (!queued && scrollY < 900) { queued = true; requestAnimationFrame(turn); } }, { passive: true });
-}
 }
