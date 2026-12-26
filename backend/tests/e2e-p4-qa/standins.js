@@ -5,6 +5,13 @@
  * Any request to a host that is not this machine is rewritten to the stand-in and written down; the sandbox around the
  * process (run-server.sh) refuses outbound connections anyway.
  */
+// The app's own server listens on all interfaces; for this run it is kept to this machine.
+const netListen = require('net').Server.prototype.listen;
+require('net').Server.prototype.listen = function (...args) {
+  if (Number(args[0]) === Number(process.env.PORT) && typeof args[1] !== 'string') args.splice(1, 0, '127.0.0.1');
+  return netListen.apply(this, args);
+};
+
 const Module = require('module');
 const http = require('http');
 const net = require('net');
