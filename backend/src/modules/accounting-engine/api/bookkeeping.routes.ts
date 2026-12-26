@@ -1,3 +1,4 @@
+import { aiRateLimiter } from '../../../common/middleware/rateLimiter.middleware';
 import { Router } from 'express';
 import { z } from 'zod';
 import { PERMISSIONS } from '../../../common/constants/permissions';
@@ -46,7 +47,7 @@ const canExportBookkeeping = requireAnyPermission([PERMISSIONS.BOOKKEEPING_EXPOR
 router.post('/setup', canCreateBookkeeping, bookkeepingController.setup);
 router.post('/sync', canCreateBookkeeping, bookkeepingController.sync);
 router.get('/dashboard', requirePermission(PERMISSIONS.BOOKKEEPING_VIEW), validate(reportQuerySchema), bookkeepingController.dashboard);
-router.post('/chat', requirePermission(PERMISSIONS.BOOKKEEPING_VIEW), bookkeepingController.askAiAccountant);
+router.post('/chat', requirePermission(PERMISSIONS.BOOKKEEPING_VIEW), aiRateLimiter, bookkeepingController.askAiAccountant);
 
 router.get('/accounts', requirePermission(PERMISSIONS.BOOKKEEPING_VIEW), validate(listQuerySchema), bookkeepingController.listAccounts);
 router.post('/accounts', canCreateBookkeeping, validate(createAccountSchema), bookkeepingController.createAccount);

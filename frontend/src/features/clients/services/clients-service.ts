@@ -1,3 +1,4 @@
+import { PARALLEL_PAGES } from "@/lib/load-all-pages";
 import api from "@/lib/axios";
 import { API_ORIGIN } from "@/services/api/config";
 import { extractApiArray } from "@/types/api";
@@ -94,16 +95,28 @@ function pageItems<T>(payload: unknown): T[] {
  * the cap. Used by pages whose search, filters and totals run client-side over the full list.
  */
 export async function loadAllPages<T>(path: string, { params, cap = DEFAULT_LOAD_CAP }: LoadAllOptions = {}): Promise<LoadAllResult<T>> {
-  const items: T[] = [];
-  for (let page = 1; ; page += 1) {
+  const readPage = async (page: number) => {
     const response = await api.get(path, { params: { ...params, page, limit: API_PAGE_SIZE } });
     const batch = pageItems<T>(response.data);
-    items.push(...batch);
-
     const meta = response.data?.meta || response.data?.data?.meta;
     const hasNextPage = typeof meta?.hasNextPage === "boolean" ? meta.hasNextPage : batch.length === API_PAGE_SIZE;
-    if (!hasNextPage || batch.length === 0) return { items, capped: false };
+    return { batch, totalPages: typeof meta?.totalPages === "number" ? meta.totalPages : undefined, isLast: !hasNextPage || batch.length === 0 };
+  };
+
+  const items: T[] = [];
+  let read = 0;
+  let count = 1;
+  for (;;) {
+    const results = await Promise.all(Array.from({ length: count }, (_, i) => readPage(read + 1 + i)));
+    read += count;
+    for (const { batch, isLast } of results) {
+      items.push(...batch);
+      if (isLast) return { items, capped: false };
+    }
     if (items.length >= cap) return { items: items.slice(0, cap), capped: true };
+    // Several pages at a time once the server has said how many there are; otherwise one by one.
+    const remaining = Math.min(results[0].totalPages ?? 0, Math.ceil(cap / API_PAGE_SIZE)) - read;
+    count = Math.max(1, Math.min(PARALLEL_PAGES, remaining));
   }
 }
 

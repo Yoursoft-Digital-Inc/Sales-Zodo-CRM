@@ -5,6 +5,8 @@ import rrwebPlayer from "rrweb-player";
 import "rrweb-player/dist/style.css";
 import { Globe2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { getSharedWebsiteRecording, getSharedWebsiteRecordingChunks } from "@/features/website-analytics";
 import { prepareReplayEvents } from "@/features/website-analytics/utils/replay-events";
 
@@ -42,6 +44,11 @@ export default function SharedRecordingPage() {
   }, [events]);
 
   const recording = recordingQuery.data;
+  const failed = recordingQuery.isError || chunksQuery.isError;
+  const retry = () => {
+    void recordingQuery.refetch();
+    void chunksQuery.refetch();
+  };
 
   return (
     <div className="min-h-full">
@@ -56,7 +63,14 @@ export default function SharedRecordingPage() {
       </header>
       <main className="mx-auto grid max-w-6xl gap-5 px-4 py-6 lg:grid-cols-[minmax(0,1fr)_300px]">
         <section className="overflow-hidden rounded-card border border-border bg-card">
-          {events.length >= 2 ? <div ref={playerRef} className="min-h-[560px]" /> : <div className="p-12 text-center text-muted-foreground">This recording does not have enough replay data yet.</div>}
+          {events.length >= 2 ? <div ref={playerRef} className="min-h-[560px]" /> : failed ? (
+            <div role="alert" className="p-12 text-center text-muted-foreground">
+              <p>The recording could not be loaded. The link may have expired.</p>
+              <Button className="mt-4" onClick={retry}>Try again</Button>
+            </div>
+          ) : chunksQuery.isPending ? (
+            <div role="status" className="p-5"><span className="sr-only">Loading recording</span><Skeleton className="h-[520px]" /></div>
+          ) : <div className="p-12 text-center text-muted-foreground">This recording does not have enough replay data yet.</div>}
         </section>
         <aside className="rounded-card border border-border bg-card p-5 text-sm text-muted-foreground">
           {recording ? (
@@ -70,7 +84,7 @@ export default function SharedRecordingPage() {
               <p><span className="font-medium">Country:</span> {recording.session?.country || "-"}</p>
               <p><span className="font-medium">Duration:</span> {formatDuration(recording.durationMs)}</p>
             </div>
-          ) : <p>Loading metadata...</p>}
+          ) : failed ? <p>Details are not available.</p> : <div className="space-y-3" aria-hidden="true">{[0, 1, 2, 3].map((row) => <Skeleton key={row} className="h-4" />)}</div>}
         </aside>
       </main>
     </div>

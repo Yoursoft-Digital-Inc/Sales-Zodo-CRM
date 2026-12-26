@@ -49,7 +49,7 @@ export function LinkRecordSearch({ type, selectedId, onSelect }: { type: string;
       {enabled ? (
         <div className="max-h-48 overflow-y-auto rounded-md border" role="listbox" aria-label="Matching records">
           {results.isLoading ? <p className="px-3 py-2 text-sm text-muted-foreground">Searching...</p>
-            : results.isError ? <p className="px-3 py-2 text-sm text-destructive">Search failed. You can still paste the record ID below.</p>
+            : results.isError ? <p className="px-3 py-2 text-sm text-destructive">Search failed. <button type="button" className="font-medium underline" onClick={() => void results.refetch()}>Try again</button> or paste the record ID below.</p>
               : !results.data?.length ? <p className="px-3 py-2 text-sm text-muted-foreground">No matching records.</p>
                 : results.data.map((option) => (
                   <button

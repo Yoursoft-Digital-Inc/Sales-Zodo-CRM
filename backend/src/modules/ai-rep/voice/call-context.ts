@@ -116,6 +116,7 @@ export async function buildStartCallRequest(input: {
   timeZone: string;
   agentId: string;
   idempotencyKey: string;
+  announceRecording?: boolean;
 }): Promise<VoiceStartCallRequest> {
   const { enrollment, lead, knowledge, product } = input;
   const chosen = (knowledge.products || []).find((p) => p.name === product);
@@ -163,6 +164,7 @@ export async function buildStartCallRequest(input: {
       history: about ? clip(`${history} About this lead: ${about}`, MAX_TEXT) : history,
       ...(never.length ? { neverSay: never.map((t) => clip(t, 200)).slice(0, 15) } : {}),
       callerName: await callerName(enrollment),
+      ...(input.announceRecording ? { announceRecording: true as const } : {}),
     },
   };
 }

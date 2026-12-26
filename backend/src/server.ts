@@ -7,8 +7,9 @@ import { permissionSyncService } from './common/services/permission-sync.service
 import { adminAuthService } from './modules/super-admin/admin-auth.service';
 import { domainEventOutbox } from './common/events/domain-event-outbox.service';
 import { registerEventHandlers, startBackgroundJobs, stopBackgroundJobs } from './background-jobs';
-// Registers the write hooks that publish live change signals and clear the auth cache.
-import './common/realtime/live-events';
+// Importing this also registers the write hooks that publish live change signals and clear the auth cache.
+import { closeLiveStreams } from './common/realtime/live-events';
+import { supportTicketsRealtimeService } from './modules/support-tickets/support-tickets.realtime';
 
 // ============================================================================
 // SERVER STARTUP
@@ -48,7 +49,10 @@ async function startServer(): Promise<void> {
     // GRACEFUL SHUTDOWN
     // ========================================================================
 
+    let shuttingDown = false;
     const gracefulShutdown = async (signal: string): Promise<void> => {
+      if (shuttingDown) return;
+      shuttingDown = true;
       logger.info(`${signal} received. Starting graceful shutdown...`);
 
       // Stop IMAP poller
@@ -75,11 +79,21 @@ async function startServer(): Promise<void> {
         }
       });
 
-      // Force shutdown after timeout
+      // Live streams and idle keep-alive connections never end by themselves, so close
+      // them now; requests that are still working get time to finish.
+      closeLiveStreams();
+      supportTicketsRealtimeService.closeAll();
+      server.closeIdleConnections();
+      setTimeout(() => {
+        logger.warn('Closing requests that are still open');
+        server.closeAllConnections();
+      }, 15_000).unref();
+
+      // Last resort. Keep this below the --kill-timeout in deploy/sales-deploy.sh.
       setTimeout(() => {
         logger.error('Forced shutdown due to timeout');
         process.exit(1);
-      }, 30000); // 30 seconds timeout
+      }, 20_000).unref();
     };
 
     // Listen for shutdown signals

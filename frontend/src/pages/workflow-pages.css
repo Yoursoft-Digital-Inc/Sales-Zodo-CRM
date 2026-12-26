@@ -15,7 +15,7 @@
   font-weight: 600;
 }
 .pl-tpl .wf-notice > svg {
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   flex-shrink: 0;
 }
 .pl-tpl .wf-notice > span {

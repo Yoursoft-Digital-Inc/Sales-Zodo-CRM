@@ -77,6 +77,17 @@ describe("From lead to client settings", () => {
     expect(api.updateSettings).toHaveBeenLastCalledWith({ senderAddress: "12 King Street" });
   });
 
+  it("the address switch is off until switched on, a missing address is shown, and the recording switch is not offered yet", async () => {
+    await show();
+    expect(host.textContent).not.toContain("AI emails are waiting");
+    expect(toggle("Say that the call may be recorded")).toBeNull();
+    expect(toggle("No AI emails without a business address")?.getAttribute("aria-checked")).toBe("false");
+    await press(toggle("No AI emails without a business address"));
+    expect(api.updateSettings).toHaveBeenLastCalledWith({ requireSenderAddress: true });
+    await show({ requireSenderAddress: true, senderAddress: null });
+    expect(host.textContent).toContain("AI emails are waiting");
+  });
+
   it("warns when calls are on without the consent rule, and a reader can change nothing", async () => {
     await show({ callsEnabled: true }, true);
     expect(host.textContent).toContain("without recorded consent");

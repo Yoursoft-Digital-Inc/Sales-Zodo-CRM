@@ -40,6 +40,8 @@ export interface GuardSettings {
    * email of the day would otherwise block every answer). Answers have their own daily limit instead.
    */
   answeringLead?: boolean;
+  /** The owner wants a business address under every AI email and none is filled in: AI emails wait. */
+  addressMissing?: boolean;
 }
 
 export interface GuardEnrollment {
@@ -337,6 +339,12 @@ export async function check(
       reason: 'Personal email address: AI outreach is off for these',
       outcome: 'UNREACHABLE',
     };
+  }
+
+  // No business address while the owner requires one: the email waits and goes on by itself once it is filled in.
+  // A notice about a meeting the guest asked for (skipTenantLimit) is not outreach and still goes.
+  if (settings.addressMissing && !settings.skipTenantLimit) {
+    return { ok: false, retryAt: new Date(now.getTime() + RETRY_DISABLED_MINUTES * MINUTE) };
   }
 
   // 5. Owner mailbox.

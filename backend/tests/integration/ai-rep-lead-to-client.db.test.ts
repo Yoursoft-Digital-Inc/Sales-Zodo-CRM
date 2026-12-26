@@ -464,6 +464,24 @@ d('AI Sales Rep: from lead to client', () => {
       }
     });
 
+    it('with the address switch on, the email waits until the address is filled in', async () => {
+      const w = await first({ requireSenderAddress: true, senderAddress: null });
+      expect(sentEmails).toHaveLength(0);
+      const waiting = await prisma.aiRepEnrollment.findFirst({ where: { id: w.enrollment.id, tenantId: w.owner.tenantId } });
+      expect(waiting).toMatchObject({ status: 'ACTIVE', step: 0 });
+      expect(waiting!.nextActionAt!.getTime()).toBeGreaterThan(NOW.getTime());
+      const ok = await first({ requireSenderAddress: true, senderAddress: '12 King Street' });
+      expect(sentEmails).toHaveLength(1);
+      expect(JSON.stringify(sentEmails)).toContain('12 King Street');
+      expect(ok.enrollment.id).not.toBe(w.enrollment.id);
+    });
+
+    it('the recording switch cannot be turned on before the calling server knows it', () => {
+      const { settingsUpdateSchema } = require('../../src/modules/ai-rep/ai-rep.settings');
+      expect(settingsUpdateSchema.safeParse({ announceRecording: true }).success).toBe(false);
+      expect(settingsUpdateSchema.safeParse({ announceRecording: false }).success).toBe(true);
+    });
+
     it('with the consent switch on, only the email goes out', async () => {
       const w = await first({ requireCallConsent: true });
       expect(sentEmails).toHaveLength(1);

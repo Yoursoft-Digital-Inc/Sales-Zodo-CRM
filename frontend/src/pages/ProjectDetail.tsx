@@ -33,7 +33,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getFiles, type FileResponse } from "@/features/files/services/files-service";
 import { getProjectById, updateProject, type ProjectEntity } from "@/features/projects/services/projects-service";
 import { RoofingStageRail } from "@/features/projects/components/RoofingStageRail";
-import { Icon, TplCard, TplEmpty, TplKpis, TplLoading, TplPage } from "@/pages/field/TplPage";
+import { Icon, TplCard, TplEmpty, TplError, TplKpis, TplLoading, TplPage } from "@/pages/field/TplPage";
 import {
   ROOFING_TASK_SUGGESTIONS,
   buildRoofingFileBuckets,
@@ -281,14 +281,17 @@ export default function ProjectDetailPage() {
   const filesRef = useRef<HTMLDivElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
   const fetchProject = useCallback(async () => {
     if (!id) return;
     try {
       setIsLoading(true);
+      setLoadFailed(false);
       const data = await getProjectById(id);
       setProject(data);
     } catch (error) {
       console.error("Error fetching project:", error);
+      setLoadFailed((error as { response?: { status?: number } })?.response?.status !== 404);
     } finally {
       setIsLoading(false);
     }
@@ -448,6 +451,14 @@ export default function ProjectDetailPage() {
     return (
       <TplPage page="/projects" eyebrow="Deals" title="Deal">
         <TplCard><TplLoading label="Loading deal…" /></TplCard>
+      </TplPage>
+    );
+  }
+
+  if (!project && loadFailed) {
+    return (
+      <TplPage page="/projects" eyebrow="Deals" title="Deal">
+        <TplCard><TplError onRetry={() => void fetchProject()}>This deal could not be loaded.</TplError></TplCard>
       </TplPage>
     );
   }

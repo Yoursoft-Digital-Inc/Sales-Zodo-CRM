@@ -5,7 +5,7 @@
 // template PageHead, and the KPI strip is the Contacts page's `.ct-kpis`
 // (template pages/Contacts.jsx › PeopleKpis).
 /* eslint-disable react-refresh/only-export-components */
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { useInRouterContext, useLocation } from "react-router-dom";
 import { resolveCrmPage } from "@/config/crm-pages";
 import { Card, CountUp, PageHead, Ring } from "@/components/planora/tpl/ui";
@@ -151,13 +151,14 @@ export function TplEmpty({ icon = "search", title, body, action }: { icon?: stri
   );
 }
 
-export function TplLoading({ label = "Loading…" }: { label?: string }) {
+/** Outline of the list that is loading; the label is read out to screen readers. */
+export function TplLoading({ label = "Loading…", rows = 3 }: { label?: string; rows?: number }) {
   return (
-    <div className="empty wtp-loading" role="status" aria-live="polite">
-      <span className="empty-ic">
-        <Icon name="refresh" size={22} className="wtp-spin" />
-      </span>
-      <strong>{label}</strong>
+    <div className="tpl-skel" role="status" aria-live="polite">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: rows }, (_, i) => (
+        <i key={i} aria-hidden="true" style={{ "--i": i } as CSSProperties} />
+      ))}
     </div>
   );
 }

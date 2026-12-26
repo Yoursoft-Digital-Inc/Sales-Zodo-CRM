@@ -254,8 +254,9 @@ describe("Sales dashboard deal KPIs", () => {
 
     await act(async () => root.render(<Index />));
 
-    expect(getTasks).toHaveBeenCalledTimes(6);
-    expect(getTasks).toHaveBeenLastCalledWith({ page: 6, limit: 100 });
+    // Later pages load four at a time, so up to three requests past the end are fine.
+    for (const page of [1, 2, 3, 4, 5, 6]) expect(getTasks).toHaveBeenCalledWith({ page, limit: 100 });
+    expect(getTasks.mock.calls.length).toBeLessThanOrEqual(9);
     expect(container.textContent).not.toContain("Based on the latest");
   });
 });

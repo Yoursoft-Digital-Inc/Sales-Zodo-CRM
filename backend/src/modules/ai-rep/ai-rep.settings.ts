@@ -74,6 +74,12 @@ const followUpFields = {
   knowledgeGapsEnabled: z.boolean(),
 };
 
+/**
+ * The calling server refuses fields it does not know, so the switch cannot be turned on before that server can say it.
+ * When it can: set this to true and add the switch to LeadToClientSettings.tsx.
+ */
+const RECORDING_NOTICE_READY = false;
+
 /** From lead to client: research, the step after a call, feedback, and making the client. All off by default. */
 const closeFields = {
   researchEnabled: z.boolean(),
@@ -84,6 +90,10 @@ const closeFields = {
   requireCallConsent: z.boolean(),
   /** The business address under every AI email. */
   senderAddress: z.string().trim().max(200).nullable().transform((v) => v || null),
+  /** Hold every AI email while there is no business address. */
+  requireSenderAddress: z.boolean(),
+  /** The AI says at the start of each call that it may be recorded. */
+  announceRecording: z.boolean().refine((on) => !on || RECORDING_NOTICE_READY, 'is not available yet: the calling server cannot say it'),
 };
 
 type CrossFields = { emailSteps: number; stepGapDays: number[]; quietStart: string; quietEnd: string; sendDays: number[] };
@@ -325,6 +335,8 @@ async function saveOnce(tenantId: string, userId: string | null, input: AiRepSet
     convertMode: current.convertMode,
     requireCallConsent: current.requireCallConsent,
     senderAddress: current.senderAddress,
+    requireSenderAddress: current.requireSenderAddress,
+    announceRecording: current.announceRecording,
     ...patch,
   };
 

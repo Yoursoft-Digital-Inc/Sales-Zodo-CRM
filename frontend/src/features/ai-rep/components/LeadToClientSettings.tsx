@@ -10,7 +10,7 @@ import { useAiRepAction } from "./useAiRep";
 import { useReportDirty } from "./dirty";
 import { FieldGroup } from "./FieldGroup";
 
-type SwitchKey = "researchEnabled" | "continueAfterCallEnabled" | "feedbackEnabled" | "requireCallConsent";
+type SwitchKey = "researchEnabled" | "continueAfterCallEnabled" | "feedbackEnabled" | "requireCallConsent" | "requireSenderAddress";
 
 const SWITCHES: Array<{ key: SwitchKey; name: string; text: string; ask?: string }> = [
   {
@@ -34,6 +34,11 @@ const SWITCHES: Array<{ key: SwitchKey; name: string; text: string; ask?: string
     key: "requireCallConsent",
     name: "Call only leads who agreed to AI calls",
     text: "A lead is phoned only when their consent is recorded on the lead page, or when they asked for the call. Many places, Canada and the US among them, require this for AI calls. Check the rules with a lawyer before you start calling.",
+  },
+  {
+    key: "requireSenderAddress",
+    name: "No AI emails without a business address",
+    text: "AI emails wait until the business address below is filled in, then go on by themselves. Messages about a booked meeting still go.",
   },
 ];
 
@@ -84,6 +89,9 @@ export function LeadToClientSettings({ settings, readOnly }: { settings: AiRepSe
         ))}
         {settings.callsEnabled && !settings.requireCallConsent ? (
           <TplAlert tone="amber">Calls are on and leads are phoned without recorded consent. Turn on "Call only leads who agreed to AI calls" unless you are sure you do not need it.</TplAlert>
+        ) : null}
+        {settings.requireSenderAddress && !stored ? (
+          <TplAlert tone="amber">AI emails are waiting: fill in the business address below.</TplAlert>
         ) : null}
         <FieldGroup label="Make a lead a client" hint={MODES.find((m) => m.value === mode)?.text}>
           <Segmented items={MODES.map(({ value, label }) => ({ value, label }))} value={mode} onChange={(v: AiRepConvertMode) => void chooseMode(v)} label="Make a lead a client" />

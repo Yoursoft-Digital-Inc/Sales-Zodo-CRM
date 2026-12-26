@@ -57,6 +57,7 @@ import { useCanPerformAction } from "@/hooks/usePermissionAccess";
 import api from "@/lib/axios";
 import { isValidEmailAddress } from "@contracts/contact";
 import { buildLinkedDealDraft, type LinkedDealContact } from "./deal-create-context";
+import { GrowingList } from "@/components/GrowingList";
 import { loadAllDeals } from "./deal-list";
 import { getDealMeetings } from "./deal-meetings";
 import "./Deals.css";
@@ -1979,7 +1980,7 @@ export default function DealsPage() {
                       <b>{compact(sum(items.map(dealValue)))}</b>
                     </header>
                     <div className="lane-body">
-                      {items.map((deal, i) => (
+                      <GrowingList items={items}>{(deal, i) => (
                         <DealCard
                           key={deal.id}
                           deal={deal}
@@ -1993,7 +1994,7 @@ export default function DealsPage() {
                           onDragStart={setDrag}
                           onDragEnd={endDrag}
                         />
-                      ))}
+                      )}</GrowingList>
                       {!items.length ? (
                         <div className="lane-empty">
                           <Icon name={status.name === "Won" ? "trophy" : "board"} size={18} />
@@ -2170,7 +2171,7 @@ export default function DealsPage() {
                         <b>{money(sum(items.map(dealValue)))}</b>
                       </header>
                       <ul className="dr-deals">
-                        {items.map((deal) => (
+                        <GrowingList items={items} as="li">{(deal) => (
                           <li key={deal.id}>
                             <button type="button" onClick={() => setDetailDeal(deal)}>
                               <Logo item={logoOf(accountName(deal))} size={34} />
@@ -2187,7 +2188,7 @@ export default function DealsPage() {
                               <Icon name="chevRight" size={16} />
                             </button>
                           </li>
-                        ))}
+                        )}</GrowingList>
                       </ul>
                     </Card>
                   );

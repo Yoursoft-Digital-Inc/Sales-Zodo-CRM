@@ -20,7 +20,7 @@
 }
 .pl-tpl .dl-next svg {
   flex-shrink: 0;
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .dl-next.is-empty {
   color: var(--muted);

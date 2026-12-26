@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { contractsService } from './contracts.service';
 import { publicContractSignatureSchema } from './contract-signature.schema';
-import { strictRateLimiter } from '../../common/middleware/rateLimiter.middleware';
+import { publicReadRateLimiter, strictRateLimiter } from '../../common/middleware/rateLimiter.middleware';
 import { getRequestIp } from '../../common/utils/request-ip';
 import { z } from 'zod';
 
@@ -14,13 +14,13 @@ router.use((_req, res, next) => {
     next();
 });
 
-router.get('/contracts/:token', async (req, res, next) => {
+router.get('/contracts/:token', publicReadRateLimiter, async (req, res, next) => {
     try {
         res.json(await contractsService.getPublicSigning(req.params.token));
     } catch (error) { next(error); }
 });
 
-router.get('/contracts/:token/pdf', async (req, res, next) => {
+router.get('/contracts/:token/pdf', publicReadRateLimiter, async (req, res, next) => {
     try {
         const { buffer, fileName } = await contractsService.getPublicSigningPdf(req.params.token);
         res.setHeader('Content-Type', 'application/pdf');

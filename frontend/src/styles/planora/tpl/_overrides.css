@@ -161,3 +161,27 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Loading outline for lists (TplLoading). Shared by every page, so it lives here. */
+.pl-tpl .tpl-skel {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 0;
+}
+.pl-tpl .tpl-skel i {
+  display: block;
+  height: 48px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, var(--soft) 0%, var(--soft-2) 50%, var(--soft) 100%);
+  background-size: 200% 100%;
+  animation: tpl-shimmer 1.4s linear infinite;
+  animation-delay: calc(var(--i, 0) * 90ms);
+}
+/* On a phone the inbox can hold hundreds of rows; the browser skips drawing those off screen. */
+@media (max-width: 980px) {
+  .pl-tpl .ib-items > li {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 96px;
+  }
+}

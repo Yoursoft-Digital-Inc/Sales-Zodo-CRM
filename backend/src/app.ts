@@ -14,6 +14,7 @@ import {
   requestLocalization,
   defaultRateLimiter,
   protectedPreAuthRateLimiter,
+  loadShed,
   errorHandler,
   notFoundHandler,
 } from './common/middleware';
@@ -51,6 +52,10 @@ export function createApp(): Application {
   // CORS
   app.use(corsMiddleware);
   app.use(corsErrorHandler);
+
+  // Refuse new work quickly when too much is already open (after CORS, so the
+  // browser can read the answer; before bodies are parsed, so it stays cheap).
+  app.use(loadShed(config.app.maxOpenRequests));
 
   // =========================================================================
   // PARSING MIDDLEWARE

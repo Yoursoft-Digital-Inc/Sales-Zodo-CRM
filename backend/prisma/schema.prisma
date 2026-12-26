@@ -7463,6 +7463,8 @@ model AiRepSettings {
   feedbackEnabled          Boolean @default(false) // write after a meeting, and ask for feedback once after a win or a no
   requireCallConsent       Boolean @default(false) // the AI phones only a lead whose consent to AI calls is recorded, or who asked for the call
   senderAddress            String? // the business address under AI emails
+  requireSenderAddress     Boolean @default(false) // no AI email goes out while senderAddress is empty (notices about a booked meeting still do)
+  announceRecording        Boolean @default(false) // the AI says at the start of a call that it may be recorded (the calling platform must know the field)
   convertMode              String  @default("OFF") // OFF | ASK (the owner confirms) | AUTO: a lead who agreed to buy becomes a client
   updatedByUserId     String?
   createdAt           DateTime @default(now())

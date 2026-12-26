@@ -309,7 +309,9 @@ async function approve(
   if (claim.count === 0) throw new ConflictError('This lead is being processed. Try again in a moment.');
 
   try {
-    const guard = await check(guardSettings(settings), enrollment, lead, now);
+    const guardCfg = guardSettings(settings);
+    if (guardCfg.addressMissing) throw new BadRequestError('Cannot send: fill in the business address in the AI Sales Rep settings first.');
+    const guard = await check(guardCfg, enrollment, lead, now);
     if (!guard.ok) {
       if ('block' in guard) throw new BadRequestError(`Cannot send: ${guard.reason}`);
       throw new BadRequestError('Cannot send right now: the AI Sales Rep is paused, outside sending hours, or at its daily limit. Try again later.');

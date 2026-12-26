@@ -29,6 +29,8 @@ export interface VoiceStartCallRequest {
     history?: string;
     neverSay?: string[];
     callerName?: string;
+    /** Say at the start that the call may be recorded. Sent only when on: an older platform refuses fields it does not know. */
+    announceRecording?: true;
   };
 }
 

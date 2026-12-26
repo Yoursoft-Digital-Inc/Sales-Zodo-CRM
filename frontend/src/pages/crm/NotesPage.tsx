@@ -20,6 +20,7 @@ import {
   type ProjectNoteEntity,
 } from "@/features/projects/services/projects-service";
 import { useCanPerformAction } from "@/hooks/usePermissionAccess";
+import { loadAllPages } from "@/lib/load-all-pages";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 
 const DEAL_PAGE_SIZE = 100;
@@ -27,13 +28,11 @@ const DEAL_LOAD_CAP = 2000;
 
 /** Page through every deal (the API caps a page at 100) so later deals can still be picked. */
 async function loadAllProjects(): Promise<ProjectEntity[]> {
-  const all: ProjectEntity[] = [];
-  for (let page = 1; all.length < DEAL_LOAD_CAP; page += 1) {
-    const batch = await getProjects({ page, limit: DEAL_PAGE_SIZE });
-    all.push(...batch);
-    if (batch.length < DEAL_PAGE_SIZE) break;
-  }
-  return all;
+  const { items } = await loadAllPages<ProjectEntity>(
+    (page, limit) => getProjects({ page, limit }),
+    { pageSize: DEAL_PAGE_SIZE, cap: DEAL_LOAD_CAP },
+  );
+  return items;
 }
 
 function readError(error: unknown, fallback: string) {

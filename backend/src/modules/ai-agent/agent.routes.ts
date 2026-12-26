@@ -7,6 +7,7 @@ import { loadEmployee } from '../../common/middleware/auth.middleware';
 import { loadDataAccess } from '../../common/middleware/data-access.middleware';
 import { requirePermission } from '../../common/middleware/permission.middleware';
 import { PERMISSIONS } from '../../common/constants/permissions';
+import { aiRateLimiter } from '../../common/middleware/rateLimiter.middleware';
 import { agentController } from './agent.controller';
 
 const router = Router();
@@ -15,14 +16,14 @@ router.use(loadDataAccess);
 router.use(requirePermission(PERMISSIONS.SALES_ASSISTANT_VIEW));
 
 router.get('/status', agentController.status);
-router.post('/chat', agentController.chat);
+router.post('/chat', aiRateLimiter, agentController.chat);
 router.post('/decide', agentController.decide);
 router.get('/conversations', agentController.list);
 router.get('/conversations/:id', agentController.get);
 router.patch('/conversations/:id', agentController.update);
 router.delete('/conversations/:id', agentController.discard);
 router.get('/briefing', agentController.briefing);
-router.post('/finder/search', agentController.finderSearch);
+router.post('/finder/search', aiRateLimiter, agentController.finderSearch);
 router.post('/finder/import', agentController.finderImport);
 
 export default router;

@@ -155,6 +155,7 @@ export function guardSettings(settings: Settings): GuardSettings {
     maxPerLeadPerDay: settings.maxPerLeadPerDay,
     maxPerTenantPerDay: settings.maxPerTenantPerDay,
     allowPersonalEmails: settings.allowPersonalEmails,
+    addressMissing: settings.requireSenderAddress === true && !settings.senderAddress?.trim(),
   };
 }
 

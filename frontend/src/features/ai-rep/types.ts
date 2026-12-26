@@ -80,6 +80,8 @@ export interface AiRepSettings {
   requireCallConsent?: boolean;
   convertMode?: AiRepConvertMode;
   senderAddress?: string | null;
+  requireSenderAddress?: boolean;
+  announceRecording?: boolean;
 }
 
 export type AiRepConvertMode = "OFF" | "ASK" | "AUTO";

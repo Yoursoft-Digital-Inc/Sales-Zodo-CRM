@@ -113,3 +113,56 @@ export const uploadRateLimiter = rateLimiter({
   windowMs: 60 * 60 * 1000, // 1 hour
   max: 50, // 50 uploads per hour
 });
+
+const ipKey = (req: Request) => getRequestIp(req);
+
+/**
+ * Public pages opened from a link (forms, quotes, proposals, contracts): plenty for
+ * people, far too little for a bot walking through links.
+ */
+export const publicReadRateLimiter = rateLimiter({
+  windowMs: 60 * 1000,
+  max: 120,
+  keyGenerator: ipKey,
+});
+
+/**
+ * Public actions that write data or notify the team (form submissions, signing,
+ * declining). An office behind one address can still send several.
+ */
+export const publicWriteRateLimiter = rateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  keyGenerator: ipKey,
+});
+
+/**
+ * Lead webhooks: counted per lead source and sender, so one noisy sender
+ * cannot use up another workspace's allowance.
+ */
+export const leadWebhookRateLimiter = rateLimiter({
+  windowMs: 60 * 1000,
+  max: 300,
+  keyGenerator: (req: Request) => `${req.params.sourceId}:${getRequestIp(req)}`,
+});
+
+/**
+ * Requests that call a paid AI model, per signed-in user. Reading saved
+ * results (GET) is not counted. Use after authentication.
+ */
+export const aiRateLimiter = rateLimiter({
+  windowMs: 60 * 1000,
+  max: 30,
+  keyGenerator: protectedRateLimitKey,
+  skip: (req: Request) => req.method === 'GET' || req.method === 'DELETE',
+});
+
+/**
+ * Paid map, address and roof lookups, per signed-in user. Address suggestions
+ * are requested while typing, so this is higher than the AI limit.
+ */
+export const paidLookupRateLimiter = rateLimiter({
+  windowMs: 60 * 1000,
+  max: 120,
+  keyGenerator: protectedRateLimitKey,
+});

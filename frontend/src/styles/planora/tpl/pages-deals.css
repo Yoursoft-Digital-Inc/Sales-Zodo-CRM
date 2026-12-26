@@ -254,7 +254,7 @@
 }
 .pl-tpl .lane-add:hover {
   background: var(--soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 
 /* deal card */
