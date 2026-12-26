@@ -5,10 +5,10 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
-import { Enrollment, leadName, notifyOwner } from './ai-rep.actions';
+import { Enrollment, leadName, NOT_STOPPED_BY_USER, notifyOwner } from './ai-rep.actions';
 import { receivedText } from './ai-rep.email-text';
 import { logEvent } from './ai-rep.events';
-import { check } from './ai-rep.guard';
+import { check, resolveTimeZone } from './ai-rep.guard';
 import { getSettings } from './ai-rep.settings';
 import { stopGate } from './ai-rep.stop-gate';
 import { sendAsOwner } from './ai-rep.writer';
@@ -17,6 +17,8 @@ const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 const MAX_PER_PASS = 20;
 const ANSWER_DAYS = 45;
+const READ_EVERY_MS = 10 * 60_000;
+const lastRead = new Map<string, number>();
 /** The next action of a run that only waits for an answer to the message after the meeting. */
 export const MEETING_WAIT = 'MEETING_WAIT';
 
@@ -25,9 +27,15 @@ type FeedbackLead = Prisma.LeadGetPayload<{ select: typeof LEAD }>;
 
 const hello = (lead: { firstName: string | null }) => `Hi${lead.firstName?.trim() ? ` ${lead.firstName.trim()}` : ''},`;
 
-export const afterMeetingText = (lead: { firstName: string | null }) =>
-  `${hello(lead)}\n\nWe had a meeting planned yesterday. How was it for you, and is there anything you would still like to know?\n\n` +
+export const afterMeetingText = (lead: { firstName: string | null }, day: string) =>
+  `${hello(lead)}\n\nWe had a meeting planned on ${day}. How was it for you, and is there anything you would still like to know?\n\n` +
   'If it suits you, tell me what you would like as the next step. If we missed each other, just reply with a day and time that works for you.';
+
+/** After the meeting they asked to be contacted later: the message for that day, so the promise is kept. */
+export const laterDraft = (enrollment: Enrollment, lead: { firstName: string | null }) =>
+  enrollment.nextActionType === MEETING_WAIT
+    ? { pendingDraft: { kind: 'ANSWER_LATER', subject: 'Following up as you asked', bodyText: `${hello(lead)}\n\nYou asked me to get back to you around now. Is this a good time to continue, and what would you like as the next step?`, thinking: 'got back to them on the day they asked for' } }
+    : {};
 
 export const feedbackText = (lead: { firstName: string | null }, won: boolean) =>
   won
@@ -47,6 +55,7 @@ async function afterMeetings(tenantId: string, now: Date): Promise<void> {
     const lead = meeting.leadId ? await prisma.lead.findFirst({ where: { id: meeting.leadId, tenantId }, select: LEAD }) : null;
     if (!lead?.email?.trim() || lead.doNotContact || lead.converted || ['WON', 'LOST', 'DUPLICATE', 'UNQUALIFIED', 'OUT_OF_SERVICE_AREA'].includes(lead.status)) continue;
     if (await prisma.aiRepMeeting.count({ where: { tenantId, leadId: lead.id, status: 'BOOKED', startsAt: { gt: now } } })) continue; // they meet again soon
+    const day = meeting.startsAt.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: await resolveTimeZone(tenantId, lead) });
     await prisma.aiRepEnrollment.updateMany({
       // Only a run that ended with this booking: a person's take-over or stop is respected.
       where: { id: meeting.enrollmentId as string, tenantId, status: 'COMPLETED', outcome: 'MEETING_BOOKED' },
@@ -57,7 +66,7 @@ async function afterMeetings(tenantId: string, now: Date): Promise<void> {
         nextActionAt: now,
         offeredSlots: Prisma.DbNull,
         bookingAttempts: 0,
-        pendingDraft: { kind: 'ANSWER_LATER', subject: 'How was our meeting?', bodyText: afterMeetingText(lead), thinking: 'asked how the meeting went and what the next step should be' },
+        pendingDraft: { kind: 'ANSWER_LATER', subject: 'How was our meeting?', bodyText: afterMeetingText(lead, day), thinking: 'asked how the meeting went and what the next step should be' },
       },
     });
   }
@@ -74,7 +83,7 @@ async function askFeedback(tenantId: string, now: Date): Promise<void> {
   const lostLeads = await prisma.lead.findMany({ where: { tenantId, id: { in: lost.map((l) => l.leadId) }, doNotContact: false, converted: false, email: { not: null } }, select: LEAD });
   const leads = new Map<string, FeedbackLead>([...lostLeads, ...won].map((l) => [l.id, l]));
   const runs = await prisma.aiRepEnrollment.findMany({
-    where: { tenantId, leadId: { in: [...leads.keys()] }, feedbackAskedAt: null, OR: [{ outcome: null }, { outcome: { not: 'OPTED_OUT' } }] },
+    where: { tenantId, leadId: { in: [...leads.keys()] }, feedbackAskedAt: null, OR: [{ outcome: null }, { outcome: { notIn: ['OPTED_OUT', 'TAKEN_OVER'] } }], AND: [NOT_STOPPED_BY_USER] },
     take: MAX_PER_PASS,
     orderBy: { updatedAt: 'asc' },
   });
@@ -94,7 +103,9 @@ async function askFeedback(tenantId: string, now: Date): Promise<void> {
       );
       const gate = go.ok ? await stopGate({ tenantId, lead, enrollment: run, settings, now }) : go;
       if (!gate.ok) {
-        if ('retryAt' in gate) await giveBack(); // not now; anything else means never
+        if ('retryAt' in gate) await giveBack(); // not now
+        // Never: closed here, so that a later email of theirs is not taken for an answer.
+        else await prisma.aiRepEnrollment.updateMany({ where: { id: run.id, tenantId, feedbackAskedAt: now }, data: { feedbackAt: now } });
         continue;
       }
     } catch (error) {
@@ -109,6 +120,10 @@ async function askFeedback(tenantId: string, now: Date): Promise<void> {
 
 /** Answers to the feedback questions: kept on the lead, the owner is told, nothing is answered. */
 async function readFeedback(tenantId: string, now: Date): Promise<void> {
+  // Each lead costs a search through the emails, and nothing here is urgent.
+  const last = lastRead.get(tenantId);
+  if (last !== undefined && now.getTime() >= last && now.getTime() - last < READ_EVERY_MS) return;
+  lastRead.set(tenantId, now.getTime());
   const waiting = await prisma.aiRepEnrollment.findMany({
     where: { tenantId, feedbackAskedAt: { gte: new Date(now.getTime() - ANSWER_DAYS * DAY) }, feedbackAt: null },
     take: 200,
@@ -118,13 +133,17 @@ async function readFeedback(tenantId: string, now: Date): Promise<void> {
     const lead = await prisma.lead.findFirst({ where: { id: run.leadId, tenantId }, select: LEAD });
     if (!lead?.email?.trim()) continue;
     const { findNewReplies } = await import('./ai-rep.replies');
-    const [reply] = await findNewReplies({ ...run, lastInboundAt: run.feedbackAskedAt } as Enrollment, lead);
-    if (!reply) continue;
+    const replies = await findNewReplies({ ...run, lastInboundAt: run.feedbackAskedAt } as Enrollment, lead);
+    if (!replies.length) continue;
     // The usual reading of a finished run first: an answer that asks to stop blocks further email.
     const { readEmailsAfterEnd } = await import('./ai-rep.engine');
     await readEmailsAfterEnd(tenantId, run.id);
-    const read = await prisma.aiRepEvent.findFirst({ where: { tenantId, enrollmentId: run.id, emailId: reply.id, type: 'REPLY_RECEIVED' }, select: { metadata: true } });
-    if ((read?.metadata as { category?: string } | null)?.category === 'out_of_office') {
+    const read = await prisma.aiRepEvent.findMany({ where: { tenantId, enrollmentId: run.id, emailId: { in: replies.map((r) => r.id) }, type: 'REPLY_RECEIVED' }, select: { emailId: true, metadata: true } });
+    const away = new Set(read.filter((e) => (e.metadata as { category?: string } | null)?.category === 'out_of_office').map((e) => e.emailId));
+    const reply = replies.filter((r) => !away.has(r.id)).pop();
+    if (!reply) {
+      // Only an away message: read once, then the wait goes on from there.
+      await prisma.aiRepEnrollment.updateMany({ where: { id: run.id, tenantId, feedbackAt: null }, data: { feedbackAskedAt: replies[replies.length - 1].at } });
       continue;
     }
     const claim = await prisma.aiRepEnrollment.updateMany({ where: { id: run.id, tenantId, feedbackAt: null }, data: { feedbackAt: now } });

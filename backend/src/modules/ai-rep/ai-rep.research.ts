@@ -71,14 +71,42 @@ const list = (value: unknown, count: number, max: number) => (Array.isArray(valu
 
 const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '-', mdash: '-', rsquo: "'", lsquo: "'" };
 
+const MAX_HTML = 300_000;
+const HIDDEN = ['script', 'style', 'noscript', 'svg', 'template', 'iframe'];
+
+/** The text between the tags. One pass from left to right: a broken or hostile page can never hold the server up. */
+function withoutMarkup(html: string): string {
+  const lower = html.toLowerCase();
+  const out: string[] = [];
+  let at = 0;
+  while (at < html.length) {
+    const open = html.indexOf('<', at);
+    if (open < 0) {
+      out.push(html.slice(at));
+      break;
+    }
+    out.push(html.slice(at, open), ' ');
+    let end: number;
+    if (lower.startsWith('<!--', open)) {
+      end = html.indexOf('-->', open + 4);
+      at = end + 3;
+    } else {
+      const name = HIDDEN.find((tag) => lower.startsWith(tag, open + 1) && !/[a-z0-9-]/.test(lower[open + 1 + tag.length] ?? ''));
+      const from = name ? lower.indexOf(`</${name}`, open + 1) : open;
+      end = from < 0 ? -1 : html.indexOf('>', from);
+      at = end + 1;
+    }
+    if (end < 0) break; // never closed: nothing readable follows
+  }
+  return out.join('');
+}
+
 /** The words a visitor reads, without scripts, styles or markup. */
-export function pageText(html: string): string {
-  const meta = [...html.matchAll(/<meta[^>]+name=["']description["'][^>]*content=["']([^"']{1,500})/gi)].map((m) => m[1]);
-  const title = /<title[^>]*>([^<]{1,300})/i.exec(html)?.[1] ?? '';
-  const body = html
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(script|style|noscript|svg|template|iframe)\b[\s\S]*?<\/\1\s*>/gi, ' ')
-    .replace(/<[^>]*>/g, ' ');
+export function pageText(page: string): string {
+  const html = page.slice(0, MAX_HTML);
+  const meta = [...html.matchAll(/<meta[^<>]{1,200}?name=["']description["'][^<>]{0,200}?content=["']([^"']{1,500})/gi)].map((m) => m[1]);
+  const title = /<title[^<>]{0,200}>([^<]{1,300})/i.exec(html)?.[1] ?? '';
+  const body = withoutMarkup(html);
   return [title, ...meta, body]
     .join(' ')
     .replace(/&#(x?)([0-9a-f]{1,6});/gi, (_m, hex: string, code: string) => {
@@ -110,7 +138,7 @@ export async function readWebsite(website: string): Promise<Array<{ url: string;
   const home = await safeGet(website, PAGE_TIMEOUT_MS);
   if (home.status >= 400) return pages;
   const links = new Set<string>();
-  for (const m of home.text.matchAll(/href\s*=\s*["']([^"'#]+)["']/gi)) {
+  for (const m of home.text.slice(0, MAX_HTML).matchAll(/href\s{0,5}=\s{0,5}["']([^"'#]{1,500})["']/gi)) {
     try {
       const url = new URL(m[1], home.url);
       if (url.hostname === home.url.hostname && url.pathname !== home.url.pathname && USEFUL_PATH.test(url.pathname) && !/\.(pdf|jpe?g|png|webp|zip)$/i.test(url.pathname)) links.add(url.pathname);

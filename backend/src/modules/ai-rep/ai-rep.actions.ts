@@ -118,3 +118,6 @@ export async function handOver(
   await notifyOwner(enrollment, `${leadName(lead)} needs you`, reason);
 }
 
+export const STOPPED_BY_USER = 'Stopped by a user';
+/** A person stopped the AI for this lead: later work on its own leaves that lead alone too. */
+export const NOT_STOPPED_BY_USER: Prisma.AiRepEnrollmentWhereInput = { OR: [{ stopReason: null }, { stopReason: { not: STOPPED_BY_USER } }] };

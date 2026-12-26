@@ -88,6 +88,7 @@ export async function fillLeadDetails(enrollment: Enrollment, lead: DetailsLead,
 
 /** What a lead may tell about themselves, and how it is named to the AI. */
 export const KNOWN_FIELDS = [
+  ['firstName', 'First name'],
   ['lastName', 'Last name'],
   ['companyName', 'Company'],
   ['jobTitle', 'Role'],
@@ -104,7 +105,7 @@ export const KNOWN_FIELDS = [
   ['email', 'Email'],
 ] as const;
 type KnownField = (typeof KNOWN_FIELDS)[number][0];
-const NEVER_NULL: readonly string[] = ['lastName'];
+const NEVER_NULL: readonly string[] = ['firstName', 'lastName'];
 
 /** The extra answer of the thinking step: details the lead gave, each with the words that say it. */
 export const DETAILS_SCHEMA = {
@@ -126,7 +127,7 @@ export async function keepDetails(enrollment: Enrollment, lead: NamedLead & { id
   const text = plainWords(reply);
   const row = lead as unknown as Record<string, unknown>;
   const saved: Record<string, unknown> = {};
-  for (const raw of (Array.isArray(details) ? details : []).slice(0, 14)) {
+  for (const raw of (Array.isArray(details) ? details : []).slice(0, KNOWN_FIELDS.length)) {
     const { field, value: given, words } = (raw ?? {}) as { field?: string; value?: unknown; words?: unknown };
     const known = KNOWN_FIELDS.find(([f]) => f === field)?.[0] as KnownField | undefined;
     const quote = plainWords(String(words ?? ''));
@@ -134,7 +135,10 @@ export async function keepDetails(enrollment: Enrollment, lead: NamedLead & { id
     if (!known || !said || !quote || saved[known] !== undefined || !text.includes(quote)) continue;
     let value: string | number = said;
     // A name, an address or a number must itself be in what they wrote; the rest may be put in other words.
-    if (['lastName', 'companyName', 'website', 'city', 'email'].includes(known) && !text.includes(plainWords(said.replace(/^https?:\/\//i, '')))) continue;
+    if (['firstName', 'lastName', 'companyName', 'website', 'city', 'email'].includes(known) && !text.includes(plainWords(said.replace(/^https?:\/\//i, '')))) continue;
+    // The quote must carry the value: more than one stray word, and every number of the value.
+    if (!quote.includes(' ') && !` ${plainWords(said)} `.includes(` ${quote} `)) continue;
+    if ((said.match(/\d+/g) ?? []).some((d) => !quote.replace(/ /g, '').includes(d))) continue;
     if (known === 'email' && !/^[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}$/i.test(said)) continue;
     if (known === 'isDecisionMaker' && !/^(yes|no)$/i.test(said)) continue;
     if (known === 'isDecisionMaker') value = /^yes$/i.test(said) ? 'Yes' : 'No';
@@ -142,7 +146,7 @@ export async function keepDetails(enrollment: Enrollment, lead: NamedLead & { id
       value = Number(said.replace(/[^\d]/g, ''));
       if (!value || value > 1_000_000 || !text.split(' ').join('').includes(String(value))) continue;
     }
-    const empty = known === 'numberOfUsers' ? [{ [known]: null }] : NEVER_NULL.includes(known) ? [{ [known]: '' }] : [{ [known]: null }, { [known]: '' }];
+    const empty = known === 'numberOfUsers' ? [{ [known]: null }] : NEVER_NULL.includes(known) ? [{ [known]: '' }, ...(known === 'firstName' && row.companyName ? [{ firstName: String(row.companyName) }] : [])] : [{ [known]: null }, { [known]: '' }];
     const { count } = await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId, OR: empty }, data: { [known]: value } });
     if (!count) continue;
     saved[known] = value;

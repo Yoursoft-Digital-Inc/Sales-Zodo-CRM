@@ -55,12 +55,12 @@ export async function summariseHistory(enrollment: CallEnrollment): Promise<stri
       type: { in: ['EMAIL_SENT', 'AUTO_REPLIED', 'REPLY_RECEIVED', 'CALL_FINISHED', 'RESCHEDULED', 'MESSAGE_SENT', 'MESSAGE_RECEIVED'] },
       createdAt: { gte: enrollment.startedAt },
     },
-    orderBy: { createdAt: 'asc' },
+    orderBy: { createdAt: 'desc' }, // the newest ones, put back in order below
     take: MAX_HISTORY_EVENTS,
     select: { summary: true, createdAt: true },
   });
   if (!events.length) return 'No earlier contact with this lead.';
-  const lines = events.map((e) => `${e.createdAt.toISOString().slice(0, 10)}: ${clip(e.summary, 240)}`);
+  const lines = events.reverse().map((e) => `${e.createdAt.toISOString().slice(0, 10)}: ${clip(e.summary, 240)}`);
   const fallback = clip(lines.slice(-3).join(' '), 600);
   try {
     const response = await askJson(enrollment.tenantId, {
@@ -132,7 +132,9 @@ export async function buildStartCallRequest(input: {
           lead.notes && `Our notes: ${clip(lead.notes, 400)}`,
           lead.research,
         ].filter(Boolean).join('. ').replace(/\n/g, '. ');
-  const pitch = [knowledge.pitch, knowledge.delivery && `How we deliver: ${knowledge.delivery}`, knowledge.value && `How it saves or earns customers money and time: ${knowledge.value}`].filter(Boolean).join(' ');
+  // Each part is shortened by itself, so a long pitch never pushes the others out.
+  const extra = Boolean(knowledge.delivery || knowledge.value);
+  const pitch = [extra ? clip(knowledge.pitch, 900) : knowledge.pitch, knowledge.delivery && `How we deliver: ${clip(knowledge.delivery, 480)}`, knowledge.value && `How it saves or earns customers money and time: ${clip(knowledge.value, 480)}`].filter(Boolean).join(' ');
   const never = (knowledge.neverSay || []).filter((t) => t && t.trim());
   return {
     idempotencyKey: input.idempotencyKey,

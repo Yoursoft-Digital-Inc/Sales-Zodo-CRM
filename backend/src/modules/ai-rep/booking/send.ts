@@ -3,6 +3,7 @@
 //   SMS / WHATSAPP: sendGuarded (consent, opt-out, quiet hours, limits, the provider's rules, one message per key).
 // It does not know about the engine, so the engine can use it without a cycle.
 import { logger } from '../../../common/utils/logger';
+import { prisma } from '../../../config/database';
 import { buildOutreachBody } from '../../ai-agent/outreach.service';
 import { emailsService } from '../../emails/emails.service';
 import { check, GuardSettings, ownerMailboxReady } from '../ai-rep.guard';
@@ -64,7 +65,8 @@ async function sendEmailTo(p: SendParams): Promise<Sent> {
     return { status: 'blocked', reason: verdict.reason };
   }
   try {
-    const body = buildOutreachBody(p.tenantId, to, p.text.body);
+    const sender = await prisma.aiRepSettings.findUnique({ where: { tenantId: p.tenantId }, select: { senderAddress: true } });
+    const body = buildOutreachBody(p.tenantId, to, p.text.body, sender?.senderAddress);
     const name = [p.lead?.firstName, p.lead?.lastName].filter(Boolean).join(' ') || undefined;
     const sent = await emailsService.sendEmail(
       p.tenantId,

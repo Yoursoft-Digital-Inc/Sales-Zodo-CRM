@@ -5,7 +5,7 @@
 import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
 import { leadsService } from '../leads/leads.service';
-import { createOwnerTask, Enrollment, handOver, leadName, notifyOwner, save } from './ai-rep.actions';
+import { createOwnerTask, Enrollment, handOver, leadName, NOT_STOPPED_BY_USER, notifyOwner, save } from './ai-rep.actions';
 import { logEvent } from './ai-rep.events';
 import { assertLease } from './ai-rep.lease';
 import { plainWords } from './ai-rep.text';
@@ -13,6 +13,7 @@ import { plainWords } from './ai-rep.text';
 const DAY = 24 * 60 * 60_000;
 const PROOF_DAYS = 60;
 const SWEEP_LEADS = 200;
+const CUT_OFF_MS = 10 * 60_000;
 
 export interface Closing {
   source: 'WRITTEN_YES' | 'QUOTE' | 'PROPOSAL' | 'INVOICE';
@@ -21,6 +22,8 @@ export interface Closing {
   at: string;
   /** When they were asked for a missing detail. */
   askedAt?: string;
+  /** The client was made, or the owner was told. Without it the work was cut off and is done again. */
+  handledAt?: string;
 }
 
 export const storedClosing = (value: unknown): Closing | null =>
@@ -102,6 +105,8 @@ export async function makeClient(enrollment: Enrollment, closing: Closing, now: 
   return true;
 }
 
+type Found = Pick<Closing, 'source' | 'evidence'> & { known: boolean };
+
 /** Leads the AI worked on who accepted a quote or proposal, or paid an invoice of their deal. */
 export async function sweepWon(now: Date): Promise<number> {
   const on = await prisma.aiRepSettings.findMany({ where: { enabled: true, paused: false, convertMode: { in: ['ASK', 'AUTO'] } }, select: { tenantId: true, convertMode: true } });
@@ -110,22 +115,22 @@ export async function sweepWon(now: Date): Promise<number> {
   for (const { tenantId, convertMode } of on) {
     const worked = { tenantId, leadId: { not: null }, lead: { is: { converted: false, doNotContact: false } } };
     const [quotes, proposals, invoices] = await Promise.all([
-      prisma.quote.findMany({ where: { ...worked, status: { in: ['ACCEPTED', 'SIGNED'] }, updatedAt: { gte: since } }, select: { leadId: true, quoteNumber: true }, orderBy: { updatedAt: 'desc' }, take: SWEEP_LEADS }),
-      prisma.proposal.findMany({ where: { ...worked, status: 'ACCEPTED', updatedAt: { gte: since } }, select: { leadId: true, proposalNumber: true }, orderBy: { updatedAt: 'desc' }, take: SWEEP_LEADS }),
+      prisma.quote.findMany({ where: { ...worked, status: { in: ['ACCEPTED', 'SIGNED'] }, updatedAt: { gte: since } }, select: { leadId: true, clientId: true, quoteNumber: true }, orderBy: { updatedAt: 'desc' }, take: SWEEP_LEADS }),
+      prisma.proposal.findMany({ where: { ...worked, status: 'ACCEPTED', updatedAt: { gte: since } }, select: { leadId: true, clientId: true, proposalNumber: true }, orderBy: { updatedAt: 'desc' }, take: SWEEP_LEADS }),
       prisma.invoice.findMany({ where: { tenantId, status: 'PAID', paidAt: { gte: since }, project: { is: { leadId: { not: null } } } }, select: { invoiceNumber: true, project: { select: { leadId: true } } }, orderBy: { paidAt: 'desc' }, take: SWEEP_LEADS }),
     ]);
-    const proof = new Map<string, Pick<Closing, 'source' | 'evidence'>>();
-    for (const p of proposals) if (p.leadId) proof.set(p.leadId, { source: 'PROPOSAL', evidence: p.proposalNumber });
-    for (const q of quotes) if (q.leadId) proof.set(q.leadId, { source: 'QUOTE', evidence: q.quoteNumber });
-    for (const i of invoices) if (i.project?.leadId) proof.set(i.project.leadId, { source: 'INVOICE', evidence: i.invoiceNumber });
+    const proof = new Map<string, Found>();
+    for (const p of proposals) if (p.leadId) proof.set(p.leadId, { source: 'PROPOSAL', evidence: p.proposalNumber, known: Boolean(p.clientId) });
+    for (const q of quotes) if (q.leadId) proof.set(q.leadId, { source: 'QUOTE', evidence: q.quoteNumber, known: Boolean(q.clientId) });
+    for (const i of invoices) if (i.project?.leadId) proof.set(i.project.leadId, { source: 'INVOICE', evidence: i.invoiceNumber, known: true });
     if (!proof.size) continue;
     const runs = await prisma.aiRepEnrollment.findMany({
-      where: { tenantId, leadId: { in: [...proof.keys()] }, OR: [{ outcome: null }, { outcome: { notIn: ['CONVERTED', 'TAKEN_OVER'] } }], AND: [{ OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] }] },
+      where: { tenantId, leadId: { in: [...proof.keys()] }, OR: [{ outcome: null }, { outcome: { notIn: ['CONVERTED', 'TAKEN_OVER'] } }], AND: [{ OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] }, NOT_STOPPED_BY_USER] },
     });
     for (const run of runs) {
-      const found = proof.get(run.leadId) as Pick<Closing, 'source' | 'evidence'>;
+      const { known, ...found } = proof.get(run.leadId) as Found;
       const before = storedClosing(run.closing);
-      if (before?.source === found.source && before.evidence === found.evidence) continue; // the owner has it already
+      if (before?.source === found.source && before.evidence === found.evidence && (before.handledAt || now.getTime() - new Date(before.at).getTime() < CUT_OFF_MS)) continue; // done, or being done
       const lead = await loadLead(tenantId, run.leadId);
       if (!lead || lead.converted) continue;
       const closing: Closing = { ...found, at: now.toISOString() };
@@ -134,13 +139,17 @@ export async function sweepWon(now: Date): Promise<number> {
       if (!taken.count) continue;
       Object.assign(run, { closing });
       const missing = missingForClient(lead, true);
-      if (convertMode === 'AUTO' && !missing.length) {
+      const handled = () => keep(run, { ...closing, handledAt: now.toISOString() });
+      // The document already belongs to a client record: a second one must not be made next to it.
+      if (convertMode === 'AUTO' && !missing.length && !known) {
         if (await makeClient(run, closing, now)) done++;
+        await handled();
         continue;
       }
-      const reason = `${{ QUOTE: 'accepted quote', PROPOSAL: 'accepted proposal', INVOICE: 'paid invoice', WRITTEN_YES: '' }[found.source]} ${found.evidence}. ${missing.length ? `Add ${missing.join(' and ').replace(/your/g, 'their')}, then` : 'Check it, then'} use Convert on the lead to make them a client`;
+      const reason = `${{ QUOTE: 'accepted quote', PROPOSAL: 'accepted proposal', INVOICE: 'paid invoice', WRITTEN_YES: '' }[found.source]} ${found.evidence}. ${missing.length ? `Add ${missing.join(' and ').replace(/your/g, 'their')}, then` : 'Check it, then'} use Convert on the lead to make them a client${known ? '. A client record is already on that document: check that it is the same one' : ''}`;
       await handOver(run, lead, reason, { outcome: 'INTERESTED' });
       await createOwnerTask(run, lead, `This lead ${reason}.`);
+      await handled();
     }
   }
   return done;

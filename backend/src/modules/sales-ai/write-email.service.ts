@@ -4,6 +4,7 @@
 // services, the recipient's record and earlier emails with them). The sign-off is
 // added here, never invented by the model; the mailbox signature is still added
 // at send time.
+import { tagSafe } from '../ai-rep/ai-rep.text';
 import { prisma } from '../../config/database';
 import { BadRequestError, ServiceUnavailableError } from '../../common/errors/HttpErrors';
 import { ErrorCodes } from '../../common/errors/errorCodes';
@@ -200,9 +201,9 @@ export class WriteEmailService {
             services.length ? `Services:\n${services.map((s) => `- ${s}`).join('\n')}` : 'Services: not listed in the CRM, so describe the offer only as the instruction does.',
             '</sender>',
             input.knowledgeFacts ? input.knowledgeFacts : '',
-            recipient ? `<recipient>\n${recipient.facts}\n</recipient>` : (input.to ? `<recipient>\nEmail: ${text(input.to, 200)} (not found in the CRM)\n</recipient>` : '<recipient>\nNot chosen yet. Use a neutral greeting such as "Hi there,".\n</recipient>'),
-            history.length ? `<history>\nEarlier emails with this recipient, newest first:\n${history.join('\n\n')}\n</history>` : '<history>\nNo earlier emails with this recipient in the CRM.\n</history>',
-            input.replyTo?.text ? `<their_message>\nFrom: ${text(input.replyTo.from, 200)}\nDate: ${text(input.replyTo.date, 60)}\nSubject: ${text(input.replyTo.subject, 200)}\n${String(input.replyTo.text).slice(0, 3000)}\n</their_message>` : '',
+            recipient ? `<recipient>\n${tagSafe(recipient.facts)}\n</recipient>` : (input.to ? `<recipient>\nEmail: ${text(input.to, 200)} (not found in the CRM)\n</recipient>` : '<recipient>\nNot chosen yet. Use a neutral greeting such as "Hi there,".\n</recipient>'),
+            history.length ? `<history>\nEarlier emails with this recipient, newest first:\n${tagSafe(history.join('\n\n'))}\n</history>` : '<history>\nNo earlier emails with this recipient in the CRM.\n</history>',
+            input.replyTo?.text ? `<their_message>\nFrom: ${text(input.replyTo.from, 200)}\nDate: ${text(input.replyTo.date, 60)}\nSubject: ${text(input.replyTo.subject, 200)}\n${tagSafe(String(input.replyTo.text).slice(0, 3000))}\n</their_message>` : '',
             currentBody ? `<current_draft>\nSubject: ${text(input.current?.subject, 200)}\n${currentBody}\n</current_draft>` : '',
             `Today: ${new Date().toDateString()}`,
         ].filter(Boolean).join('\n');

@@ -21,7 +21,7 @@ import { introEventMetadata } from './ai-rep.intro-test';
 import { AiRepStatus, CLOSED_LEAD_STATUSES } from './ai-rep.types';
 import { sendAsOwner } from './ai-rep.writer';
 import { isReengagedRun, reengageBlockedNow } from './ai-rep.reengage';
-import { stopEnrollment } from './ai-rep.actions';
+import { STOPPED_BY_USER, stopEnrollment } from './ai-rep.actions';
 import { decideUnreadable, stopGate } from './ai-rep.stop-gate';
 import { rearmMessageWakeups } from './ai-rep.wakeups';
 
@@ -444,7 +444,7 @@ async function endByUser(
 }
 
 const stop = (tenantId: string, id: string, actor: ServiceActor) =>
-  endByUser(tenantId, id, actor, { event: 'STOPPED', reason: 'Stopped by a user', summary: 'AI Sales Rep stopped by a user' });
+  endByUser(tenantId, id, actor, { event: 'STOPPED', reason: STOPPED_BY_USER, summary: 'AI Sales Rep stopped by a user' });
 
 const takeover = (tenantId: string, id: string, actor: ServiceActor) =>
   endByUser(tenantId, id, actor, {

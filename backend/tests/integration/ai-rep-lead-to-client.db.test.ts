@@ -143,6 +143,25 @@ d('AI Sales Rep: from lead to client', () => {
       expect(asked.some((q) => q.name !== 'ai_rep_research')).toBe(true); // went on to the email
     });
 
+    it('an email with an offer the business never made goes to a person, not to the lead', async () => {
+      const w = await seed({ settings: { researchEnabled: true }, lead: { website: 'https://shah-dental-qa.com' }, ...start });
+      site = { '/': HOME };
+      answers.ai_rep_research = RESEARCH;
+      process.env.ANTHROPIC_API_KEY = 'not-a-key'; // the writer is a stub: only "is a key set" is read
+      try {
+        answers.email_draft = { subject: 'An idea', body: 'Hi Priya, you get 50% off this week.' };
+        await run(w);
+        expect(sentEmails).toHaveLength(0);
+        expect(await enr(w)).toMatchObject({ status: 'WAITING_HUMAN' });
+        const ok = await seed({ settings: { researchEnabled: true }, lead: { website: 'https://shah-dental-qa.com' }, ...start });
+        answers.email_draft = { subject: 'An idea', body: 'Hi Priya, how do patients book with you today?' };
+        await run(ok);
+        expect(sentEmails).toHaveLength(1);
+      } finally {
+        delete process.env.ANTHROPIC_API_KEY;
+      }
+    });
+
     it('switched off: no page is opened and nothing is asked', async () => {
       const w = await seed(start);
       await run(w);
@@ -170,6 +189,14 @@ d('AI Sales Rep: from lead to client', () => {
       await run(w);
       expect(await leadOf(w)).toMatchObject({ lastName: 'Shah', companyName: 'Shah Dental', numberOfUsers: 12, currentSolution: 'Paper', city: null, budgetRange: null });
       expect(sentEmails).toHaveLength(1);
+    });
+
+    it('a stray word is not proof of a detail', async () => {
+      const w = await seed({ settings: { researchEnabled: true } });
+      await reply(w, 'We need it soon, we are a small team.');
+      brain('interested', { message: 'Happy to help.', lead_details: [{ field: 'budgetRange', value: '$10,000', words: 'we' }, { field: 'budgetRange', value: '$10,000', words: 'We need it soon' }, { field: 'purchaseTimeline', value: 'Soon', words: 'need it soon' }] });
+      await run(w);
+      expect(await leadOf(w)).toMatchObject({ budgetRange: null, purchaseTimeline: 'Soon' });
     });
 
     it('never replaces what is there', async () => {
@@ -208,6 +235,38 @@ d('AI Sales Rep: from lead to client', () => {
       expect(await clients(w)).toBe(made);
       expect(texts).toHaveLength(made);
       expect(sentEmails).toHaveLength(0);
+    });
+
+    it('a yes written while meeting times are open is a yes, not a wish for other times', async () => {
+      const w = await seed({ booking: true, settings: { convertMode: 'AUTO' }, enrollment: { offeredSlots: [{ startsAt: '2026-12-11T15:00:00.000Z' }], bookingAttempts: 1 } });
+      await reply(w, 'Yes, let us go ahead!');
+      brain('interested', yes);
+      answers.ai_rep_slot_choice = { choice: 0 };
+      expect(await run(w)).toMatchObject({ detail: 'converted' });
+      expect(await clients(w)).toBe(1);
+    });
+
+    it('none of the offered times suits: other times are offered, as before', async () => {
+      const w = await seed({ booking: true, settings: { convertMode: 'AUTO' }, enrollment: { offeredSlots: [{ startsAt: '2026-12-11T15:00:00.000Z' }], bookingAttempts: 1 } });
+      await reply(w, 'None of these suit me, do you have others?');
+      brain('meeting_request', { move: 'offer_meeting' });
+      answers.ai_rep_slot_choice = { choice: 0 };
+      expect(await run(w)).toMatchObject({ detail: 'meeting_offered' });
+      expect(await clients(w)).toBe(0);
+    });
+
+    it('with research off, the full name they were asked for is still saved and used', async () => {
+      const w = await seed({ settings: { convertMode: 'AUTO' }, lead: { firstName: 'Shah Dental', lastName: '', companyName: 'Shah Dental' } });
+      await reply(w, 'Yes, let us go ahead!');
+      brain('interested', yes);
+      await run(w);
+      expect(await clients(w)).toBe(0);
+      const at = new Date(NOW.getTime() + DAY);
+      await reply(w, 'Priya Shah', new Date(at.getTime() - 60 * 60_000));
+      brain('other', { move: 'close', message: 'Thank you.', lead_details: [{ field: 'firstName', value: 'Priya', words: 'Priya Shah' }, { field: 'lastName', value: 'Shah', words: 'Priya Shah' }] });
+      await run(w, at);
+      expect(await clients(w)).toBe(1);
+      expect(await leadOf(w)).toMatchObject({ firstName: 'Priya', lastName: 'Shah' });
     });
 
     it('ASK: no client, the owner gets the lead with the exact words', async () => {
@@ -268,6 +327,41 @@ d('AI Sales Rep: from lead to client', () => {
       await sweepWon(NOW);
       expect(await clients(w)).toBe(1);
       expect((await enr(w)).outcome).toBe('CONVERTED');
+      expect(await events(w, 'CONVERTED')).toHaveLength(1);
+    });
+  });
+
+  describe('proof on a document (QA 4, 6, 7)', () => {
+    const accepted = (w: World, over: any = {}) => prisma.quote.create({ data: { tenantId: w.owner.tenantId, leadId: w.lead.id, subtotal: 100, total: 100, validUntil: new Date(NOW.getTime() + 30 * DAY), quoteNumber: `Q-${randomUUID().slice(0, 8)}`, status: 'ACCEPTED', ...over } as any });
+
+    it('a quote that already has a client never makes a second one: the owner is asked', async () => {
+      const w = await seed({ settings: { convertMode: 'AUTO' } });
+      const client = await prisma.client.create({ data: { tenantId: w.owner.tenantId, clientCode: `C-${randomUUID().slice(0, 8)}`, clientName: 'Another Name Inc', primaryEmail: 'office@another-name-qa.com' } as any });
+      await accepted(w, { clientId: client.id });
+      await sweepWon(NOW);
+      expect(await clients(w)).toBe(1);
+      expect(await enr(w)).toMatchObject({ status: 'WAITING_HUMAN' });
+    });
+
+    it('leaves a lead alone that a person took over or stopped', async () => {
+      for (const over of [{ outcome: 'TAKEN_OVER', stopReason: 'A person took over this lead' }, { stopReason: 'Stopped by a user' }]) {
+        const w = await seed({ settings: { convertMode: 'AUTO' }, enrollment: { status: 'STOPPED', nextActionAt: null, ...over } });
+        await accepted(w);
+        await sweepWon(NOW);
+        expect(await clients(w)).toBe(0);
+        expect((await enr(w)).status).toBe('STOPPED');
+      }
+    });
+
+    it('work cut off by a restart is done later, once', async () => {
+      const w = await seed({ settings: { convertMode: 'AUTO' } });
+      const quote = await accepted(w);
+      const at = new Date(NOW.getTime() - 60_000);
+      await prisma.aiRepEnrollment.update({ where: { id: w.enrollment.id }, data: { closing: { source: 'QUOTE', evidence: quote.quoteNumber, at: at.toISOString() } } });
+      await sweepWon(NOW);
+      expect(await clients(w)).toBe(0); // another process may still be at it
+      await sweepWon(new Date(NOW.getTime() + 15 * 60_000));
+      expect(await clients(w)).toBe(1);
       expect(await events(w, 'CONVERTED')).toHaveLength(1);
     });
   });
@@ -387,6 +481,41 @@ d('AI Sales Rep: from lead to client', () => {
       await tick(NOW);
       expect(sentEmails).toHaveLength(1);
       expect(sentEmails[0].bodyText).toContain('Thank you for choosing us');
+    });
+
+    it('never asks after a person took over or stopped the AI', async () => {
+      for (const over of [{ outcome: 'TAKEN_OVER' }, { outcome: 'INTERESTED', stopReason: 'Stopped by a user' }]) {
+        await seed({ settings: { feedbackEnabled: true }, lead: { converted: true, convertedAt: new Date(NOW.getTime() - 8 * DAY), status: 'WON' }, enrollment: { status: 'STOPPED', endedAt: new Date(NOW.getTime() - 9 * DAY), nextActionAt: null, ...over } });
+      }
+      await tick(NOW);
+      expect(sentEmails).toHaveLength(0);
+    });
+
+    it('an away message is read once and is not the answer; the real answer still counts', async () => {
+      const asked1 = new Date(NOW.getTime() - 2 * DAY);
+      const w = await seed({ settings: { feedbackEnabled: true }, enrollment: { status: 'COMPLETED', outcome: 'NOT_INTERESTED', endedAt: new Date(NOW.getTime() - 5 * DAY), nextActionAt: null, feedbackAskedAt: asked1, lastInboundAt: new Date(NOW.getTime() - 5 * DAY) } });
+      await reply(w, 'I am away until Monday.', new Date(NOW.getTime() - DAY));
+      heardAs('out_of_office');
+      for (const minutes of [0, 11, 22, 33]) await sweepFeedback(new Date(NOW.getTime() + minutes * 60_000));
+      expect(asked.filter((q) => q.name === 'ai_rep_reply')).toHaveLength(1);
+      expect((await enr(w)).feedbackAt).toBeNull();
+      await reply(w, 'The price was too high for us.', new Date(NOW.getTime() + 40 * 60_000));
+      heardAs('other');
+      await sweepFeedback(new Date(NOW.getTime() + 60 * 60_000));
+      expect((await events(w, 'FEEDBACK_RECEIVED'))[0].summary).toContain('price was too high');
+    });
+
+    it('"write to me in two weeks" after the meeting: that message goes out on the day', async () => {
+      const w = await seed({ enrollment: { nextActionType: 'MEETING_WAIT', nextActionAt: new Date(NOW.getTime() + 3 * DAY) } });
+      await reply(w, 'Please write to me in two weeks.');
+      brain('other', { move: 'follow_up_later', follow_up_days: 14 });
+      await run(w);
+      expect(sentEmails).toHaveLength(0);
+      const day = new Date(NOW.getTime() + 14 * DAY + 60_000);
+      await run(w, day);
+      expect(sentEmails).toHaveLength(1);
+      expect(sentEmails[0].bodyText).toContain('You asked me to get back to you');
+      expect((await enr(w)).status).toBe('ACTIVE');
     });
 
     it('never asks a lead who opted out, or when switched off', async () => {

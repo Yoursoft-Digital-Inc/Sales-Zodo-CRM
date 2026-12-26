@@ -139,6 +139,9 @@ describe('a reply', () => {
   });
 
   it('a known price may be told', () => {
+    const k = { ...knowledge, pitch: 'For up to 20 users' };
+    for (const bad of ['You get 20% off.', 'It is 499 a month.', 'You get it at half price.', 'I can give you a discount.']) expect(safeMessage(bad, k)).toBeNull();
+    expect(safeMessage('It works for 20 users.', k)).toContain('20 users');
     expect(safeMessage('It is $49 per month. Book here: https://zodo.ca/demo.', knowledge)).toContain('$49');
   });
 
