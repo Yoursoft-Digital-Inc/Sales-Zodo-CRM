@@ -1,0 +1,2 @@
+// The pages that also exist in French, under /fr. The blog, the tutorials and What's New are in English only.
+export const frenchRoutes = ["/", "/product", "/features", "/features/automation", "/features/ai-sales-rep", "/features/whatsapp-sms-calls", "/features/leads", "/features/deals", "/features/meeting-booking", "/features/proposals", "/features/invoices", "/pricing", "/security", "/about", "/book-demo", "/contact"];

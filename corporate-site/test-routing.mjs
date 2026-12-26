@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
-import { publicRoutes, publicFileForPath } from "./public-routes.mjs";
+import { publicRoutes, publicRedirects, publicFileForPath } from "./public-routes.mjs";
 import { addPublicInclude, renderPublicLocations } from "../deploy/install-public-site.mjs";
+import { launchPages, frenchPages } from "./launch/build-launch.mjs";
+import { readFile } from "node:fs/promises";
+
+// The publish step copies public-routes.mjs to the server without the rest of the folder.
+assert.doesNotMatch(await readFile(new URL("./public-routes.mjs", import.meta.url), "utf8"), /^import /m, "public-routes.mjs must work on its own");
+for (const page of [...launchPages, ...frenchPages]) assert.ok(publicRoutes.has(page) && publicRoutes.has(page === "/" ? "/" : `${page}/`), `${page} has no public address`);
 
 for (const [route, file] of publicRoutes) {
   await access(new URL(`./dist/${file}`, import.meta.url));
@@ -23,8 +29,12 @@ assert.ok(result.source.endsWith('server { listen 443 ssl; server_name roofing.z
 assert.throws(() => addPublicInclude('server { listen 443 ssl; server_name sales.zodo.ca roofing.zodo.ca; }', include));
 const snippet = renderPublicLocations(`/var/www/sales-zodo-public-releases/${"a".repeat(40)}`);
 assert.match(snippet, /location = \/ \{\s+root [^;]+;\s+try_files \/index\.html =404;/);
-assert.match(snippet, /location = \/product\/ \{\s+root [^;]+;\s+try_files \/product\/index\.html =404;/);
-assert.match(snippet, /location = \/product \{[^}]*default_type text\/html;/);
+assert.match(snippet, /location = \/features\/ \{\s+root [^;]+;\s+try_files \/features\/index\.html =404;/);
+assert.match(snippet, /location = \/features \{[^}]*default_type text\/html;/);
+for (const [from, to] of publicRedirects) {
+  assert.ok(snippet.includes(`location = ${from} {\n    return 301 https://sales.zodo.ca${to}$is_args$args;\n}`), `${from} must redirect`);
+  assert.ok(to === "/login" || publicFileForPath(to), `${from} redirects to a page that does not exist`);
+}
 for (const route of protectedRoutes) assert.ok(!snippet.includes(`location = ${route} `));
 assert.throws(() => renderPublicLocations("/var/www/zodo-crm"));
 console.log(`Verified ${publicRoutes.size} public paths, ${protectedRoutes.length} CRM/auth isolation paths, traversal protection, nginx scoping and idempotency.`);
