@@ -2,7 +2,7 @@
 // yes, and becomes a client. Both servers up first (run-server.sh, run-frontend.sh), then: node lead-to-client.js <work dir>.
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require(process.env.PLAYWRIGHT_DIR || '/Users/abhishek/.npm/_npx/e41f203b7505f1fb/node_modules/playwright');
+const { chromium } = require(process.env.PLAYWRIGHT_DIR || 'playwright');
 const L = require('./lib');
 const { prisma, check, call, must, control, state, run } = L;
 const SHOTS = path.join(process.argv[2], 'shots');
