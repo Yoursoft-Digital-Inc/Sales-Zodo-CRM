@@ -15,7 +15,7 @@ import { getSettings, knowledgeReady, suggestedProducts, updateSettings } from '
 import * as messages from './ai-rep.messages';
 import { getMessagingStatus, removeMessagingConnection, saveMessagingConnection, verifySendersOwnership } from './messaging/messaging-connection';
 import { getMetaStatus, removeMetaConnection, rotateMetaVerifyToken, saveMetaConnection, setWhatsAppProvider, syncMetaTemplates, testMetaConnection } from './messaging/meta-connection';
-import { CALL_VOICES, connectNumber, disconnectNumber, getProvisioningStatus, setCallVoice, testCall, turnOffCalling, turnOnCalling } from './voice/voice-provisioning';
+import { SELECTABLE_CALL_VOICES, connectNumber, disconnectNumber, getProvisioningStatus, setCallVoice, testCall, turnOffCalling, turnOnCalling } from './voice/voice-provisioning';
 import { ENROLLMENT_STATUSES, TEMPLATE_PURPOSES } from './ai-rep.types';
 
 const idSchema = z.string().uuid();
@@ -77,7 +77,7 @@ const connectNumberSchema = z.object({
     phoneNumber: z.string().trim().min(1).max(40),
     useSmsAccount: z.boolean().optional(),
 }).strict();
-const callVoiceSchema = z.object({ voice: z.enum(CALL_VOICES) }).strict();
+const callVoiceSchema = z.object({ voice: z.enum(SELECTABLE_CALL_VOICES) }).strict();
 const testCallSchema = z.object({ to: z.string().trim().min(1).max(40) }).strict();
 
 const channelSchema = z.enum(['SMS', 'WHATSAPP']);
@@ -104,8 +104,9 @@ const testMessageSchema = z.object({ channel: channelSchema, to: z.string().max(
 const consentSchema = z.object({
     sms: z.boolean().optional(),
     whatsapp: z.boolean().optional(),
+    calls: z.boolean().optional(),
     source: z.string().max(200).transform(stripControl).pipe(z.string().trim().max(80)).optional(),
-}).strict().refine((v) => v.sms !== undefined || v.whatsapp !== undefined, { message: 'give sms or whatsapp' });
+}).strict().refine((v) => v.sms !== undefined || v.whatsapp !== undefined || v.calls !== undefined, { message: 'give sms, whatsapp or calls' });
 const doNotMessageSchema = z.object({ channel: channelSchema, blocked: z.boolean() }).strict();
 const conversationSchema = z.object({ limit: z.coerce.number().int().min(1).max(50).optional(), before: z.string().max(200).optional() }).strict();
 const manualMessageSchema = z.object({ channel: channelSchema, text: z.string().min(1).max(2000).transform(stripControl), clientKey: z.string().uuid() }).strict();
@@ -156,7 +157,7 @@ export const aiRepController = {
         ok(res, {
             settings,
             knowledgeReady: knowledgeReady(settings.knowledge),
-            aiConfigured: agentConfig.aiConfigured,
+            aiConfigured: agentConfig.writerConfigured,
             suggestedProducts: Array.isArray(products) && products.length > 0 ? [] : await suggestedProducts(tenantId),
         });
     }),

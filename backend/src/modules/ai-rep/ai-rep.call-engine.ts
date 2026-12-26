@@ -77,6 +77,7 @@ export function callGuardSettings(settings: Settings): CallGuardSettings {
     maxCallAttempts: settings.maxCallAttempts,
     maxCallsPerDay: settings.maxCallsPerDay,
     voiceAgentId: settings.voiceAgentId,
+    requireCallConsent: settings.requireCallConsent === true,
   };
 }
 
@@ -337,6 +338,7 @@ export async function runCallStep(
     timeZone: go.timeZone,
     agentId: settings.voiceAgentId,
     idempotencyKey,
+    announceRecording: settings.announceRecording === true,
   });
 
   if (!callRowId) {

@@ -52,6 +52,11 @@ describe('start-call request', () => {
     expect(r.externalLeadId).toBe('l1');
     expect(r.idempotencyKey).toBe('e1:attempt-1');
   });
+  it('the recording notice is asked for only when it is switched on', async () => {
+    const base = { enrollment, lead, knowledge, product: 'Website care', to: '+14165550123', timeZone: 'America/Toronto', agentId: 'a1', idempotencyKey: 'k' };
+    expect((await buildStartCallRequest({ ...base, announceRecording: true })).context.announceRecording).toBe(true);
+    expect((await buildStartCallRequest({ ...base, announceRecording: false })).context).not.toHaveProperty('announceRecording');
+  });
   it('a failing model still gives a plain history (the call is not blocked)', async () => {
     eventsFind.mockResolvedValue([{ summary: 'AI Sales Rep sent email 1', createdAt: new Date('2026-12-03T10:00:00Z') }]);
     create.mockRejectedValue(new Error('model down'));

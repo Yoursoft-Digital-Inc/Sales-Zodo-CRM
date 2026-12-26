@@ -582,7 +582,7 @@ export async function reengageReport(tenantId: string, range: { from: Date; to: 
             OR (x.type = 'CALL_FINISHED' AND x.metadata->>'status' = 'COMPLETED')) AS replied,
           bool_or(COALESCE(x.metadata->>'category', '') IN ('interested', 'meeting_request')
             OR COALESCE(x.metadata->>'salesOutcome', '') IN ('INTERESTED', 'MEETING_REQUESTED')
-            OR (r.until IS NULL AND e.outcome IN ('INTERESTED', 'MEETING_BOOKED'))) AS interested,
+            OR (r.until IS NULL AND e.outcome IN ('INTERESTED', 'MEETING_BOOKED', 'CONVERTED'))) AS interested,
           EXISTS (SELECT 1 FROM "AiRepMeeting" m WHERE m."tenantId" = ${tenantId} AND m."enrollmentId" = r.eid AND m.status = 'BOOKED'
             AND m."createdAt" >= r.since AND (r.until IS NULL OR m."createdAt" < r.until)) AS meeting
         FROM runs r

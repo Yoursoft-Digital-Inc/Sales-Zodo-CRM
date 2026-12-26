@@ -7,8 +7,7 @@ import { tagSafe } from './ai-rep.text';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
-import { agentConfig } from '../ai-agent/agent-config';
-import { countTokens, openai } from '../ai-agent/agent-llm';
+import { askJson } from '../ai-agent/llm-json';
 import { AiRepKnowledge, AiRepReplyCategory, REPLY_CATEGORIES } from './ai-rep.types';
 
 /** What the normal classification reads of a reply. The check for a request to stop reads far more (ai-rep.stop-gate.ts). */
@@ -281,6 +280,8 @@ export function knowledgeText(k: AiRepKnowledge): string {
         (p.benefits?.length ? ` Benefits: ${p.benefits.join('; ')}.` : ''),
     );
   }
+  if (k.delivery) lines.push(`How we deliver: ${k.delivery}`);
+  if (k.value) lines.push(`How it saves or earns customers money and time: ${k.value}`);
   for (const o of k.offers || []) lines.push(`Offer: ${o}`);
   for (const f of k.faqs || []) lines.push(`FAQ: ${f.question} -> ${f.answer}`);
   for (const o of k.objections || []) lines.push(`Objection: ${o.objection} -> ${o.answer}`);
@@ -333,21 +334,17 @@ export async function classifyReply(
       `<never_say>\n${tagSafe(neverSay.join('\n'))}\n</never_say>\n` +
       `${sent}\n<reply>\n${tagSafe(reply)}\n</reply>\n\nClassify the reply and, for a question, draft the answer.`;
 
-    const response = await openai().chat.completions.create({
-      model: agentConfig.model,
-      response_format: { type: 'json_schema', json_schema: { name: 'ai_rep_reply', strict: true, schema: input.gaps ? withGapField(CLASSIFY_SCHEMA) : CLASSIFY_SCHEMA } },
-      messages: [
-        { role: 'system', content: input.gaps ? SYSTEM_PROMPT + GAP_INSTRUCTION : SYSTEM_PROMPT },
-        { role: 'user', content: user },
-      ],
+    const response = await askJson(tenantId, {
+      name: 'ai_rep_reply',
+      schema: input.gaps ? withGapField(CLASSIFY_SCHEMA) : CLASSIFY_SCHEMA,
+      system: input.gaps ? SYSTEM_PROMPT + GAP_INSTRUCTION : SYSTEM_PROMPT,
+      user,
     });
     reached = true;
     refusedTexts.delete(tenantId);
-    await countTokens(tenantId, response.usage);
-    const message = response.choices[0]?.message;
-    if (!message?.content || message.refusal) return { ...FALLBACK };
+    if (!response.content) return { ...FALLBACK };
 
-    const parsed = JSON.parse(message.content) as Partial<ReplyClassification>;
+    const parsed = JSON.parse(response.content) as Partial<ReplyClassification>;
     if (!parsed.category || !(REPLY_CATEGORIES as readonly string[]).includes(parsed.category)) return { ...FALLBACK };
 
     const answer =

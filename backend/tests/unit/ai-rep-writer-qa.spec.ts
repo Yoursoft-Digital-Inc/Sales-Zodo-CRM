@@ -6,7 +6,7 @@ const countTokens = jest.fn();
 const seen: any[] = [];
 const cfg = { model: 'test-model', bulkModel: 'test-bulk', publicApiBase: '', unsubscribeSecret: 'qa-secret' };
 
-jest.mock('../../src/config/database', () => ({ prisma: {} }));
+jest.mock('../../src/config/database', () => ({ prisma: { aiRepSettings: { findUnique: async () => null } } }));
 jest.mock('../../src/config/redis', () => ({ getRedisClient: () => null }));
 jest.mock('../../src/common/utils/logger', () => ({ logger: { warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() } }));
 jest.mock('../../src/modules/ai-agent/agent-config', () => ({

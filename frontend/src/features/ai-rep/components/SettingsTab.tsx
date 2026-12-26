@@ -12,6 +12,7 @@ import { atOnceMessage, confirmTurnOn, type AtOnceKey } from "./at-once";
 import { FieldGroup } from "./FieldGroup";
 import { CallsSettings } from "./CallsSettings";
 import { MessagingSettings } from "./MessagingSettings";
+import { LeadToClientSettings } from "./LeadToClientSettings";
 import { MeetingsSettings } from "./MeetingsSettings";
 import { IntroTestSettings } from "./IntroTestSettings";
 
@@ -275,6 +276,7 @@ export function SettingsTab() {
         ) : null}
       </Card>
 
+      <LeadToClientSettings settings={settings!} readOnly={readOnly} />
       <IntroTestSettings readOnly={readOnly} />
       <CallsSettings settings={settings!} readOnly={readOnly} />
       <MessagingSettings settings={settings!} readOnly={readOnly} />

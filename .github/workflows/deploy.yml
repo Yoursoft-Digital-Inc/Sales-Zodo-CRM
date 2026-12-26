@@ -131,6 +131,8 @@ jobs:
           node deploy/test-sales-deploy.mjs
           python3 -m py_compile deploy/prune-sales-releases.py
           node deploy/test-prune-sales-releases.mjs
+          python3 -m py_compile deploy/set-live-key.py
+          node deploy/test-set-live-key.mjs
 
   deploy:
     needs: validate
@@ -176,6 +178,18 @@ jobs:
           STAGE="/var/www/sales-zodo-crm/.releases/github-$RELEASE_SHA-$RELEASE_RUN"
           ssh -T "${SSH_OPTIONS[@]}" "$TARGET" "set -eu; test ! -e '$STAGE'; mkdir -m 700 '$STAGE'"
           git archive --format=tar "$RELEASE_SHA" | ssh -T "${SSH_OPTIONS[@]}" "$TARGET" "set -eu; tar -xf - -C '$STAGE'; printf '%s\\n' '$RELEASE_SHA' > '$STAGE/.release-sha'; chmod 711 '$STAGE'"
+      - name: Put the Claude key in the live settings when the repository secret is set
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          [ -n "${ANTHROPIC_API_KEY:-}" ] || { echo "No ANTHROPIC_API_KEY secret: the live settings stay as they are."; exit 0; }
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 2
+          SSH_OPTIONS=(-i "$HOME/.ssh/zodo_deploy_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=zodo-sales-production -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=.github/zodo-sales-production-known-hosts -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+          # The key travels on standard input: never in a command line, a file on the runner or a log.
+          printf '%s' "$ANTHROPIC_API_KEY" | ssh -T "${SSH_OPTIONS[@]}" "$VPS_USER@$VPS_HOST" "flock -w 900 /home/zodo/sales-zodo-crm-deploy.lock python3 '/var/www/sales-zodo-crm/.releases/github-$RELEASE_SHA-$RELEASE_RUN/deploy/set-live-key.py' /var/www/sales-zodo-crm/backend/.env ANTHROPIC_API_KEY"
       - name: Deploy the staged release without discarding server changes
         env:
           RELEASE_SHA: ${{ github.sha }}

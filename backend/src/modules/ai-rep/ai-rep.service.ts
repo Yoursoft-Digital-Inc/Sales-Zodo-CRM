@@ -21,7 +21,7 @@ import { introEventMetadata } from './ai-rep.intro-test';
 import { AiRepStatus, CLOSED_LEAD_STATUSES } from './ai-rep.types';
 import { sendAsOwner } from './ai-rep.writer';
 import { isReengagedRun, reengageBlockedNow } from './ai-rep.reengage';
-import { stopEnrollment } from './ai-rep.actions';
+import { STOPPED_BY_USER, stopEnrollment } from './ai-rep.actions';
 import { decideUnreadable, stopGate } from './ai-rep.stop-gate';
 import { rearmMessageWakeups } from './ai-rep.wakeups';
 
@@ -219,6 +219,9 @@ async function enroll(tenantId: string, leadIds: string[], options: EnrollOption
       endedAt: null,
       reengageAllowed: false,
       reengageCheckAt: null,
+      closing: Prisma.DbNull,
+      feedbackAskedAt: null,
+      feedbackAt: null,
       ...(reengage ? { reengagedAt: now } : {}),
     };
 
@@ -306,7 +309,9 @@ async function approve(
   if (claim.count === 0) throw new ConflictError('This lead is being processed. Try again in a moment.');
 
   try {
-    const guard = await check(guardSettings(settings), enrollment, lead, now);
+    const guardCfg = guardSettings(settings);
+    if (guardCfg.addressMissing) throw new BadRequestError('Cannot send: fill in the business address in the AI Sales Rep settings first.');
+    const guard = await check(guardCfg, enrollment, lead, now);
     if (!guard.ok) {
       if ('block' in guard) throw new BadRequestError(`Cannot send: ${guard.reason}`);
       throw new BadRequestError('Cannot send right now: the AI Sales Rep is paused, outside sending hours, or at its daily limit. Try again later.');
@@ -441,7 +446,7 @@ async function endByUser(
 }
 
 const stop = (tenantId: string, id: string, actor: ServiceActor) =>
-  endByUser(tenantId, id, actor, { event: 'STOPPED', reason: 'Stopped by a user', summary: 'AI Sales Rep stopped by a user' });
+  endByUser(tenantId, id, actor, { event: 'STOPPED', reason: STOPPED_BY_USER, summary: 'AI Sales Rep stopped by a user' });
 
 const takeover = (tenantId: string, id: string, actor: ServiceActor) =>
   endByUser(tenantId, id, actor, {

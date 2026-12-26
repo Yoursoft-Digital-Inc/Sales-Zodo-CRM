@@ -18,7 +18,14 @@ export interface AiRepKnowledge {
   bookingLink?: string;
   tone?: 'friendly' | 'formal';
   neverSay?: string[];
+  /** How the business delivers: steps, time it takes, who does what. */
+  delivery?: string;
+  /** How customers save time or money, or earn more, with it. */
+  value?: string;
 }
+
+export const CONVERT_MODES = ['OFF', 'ASK', 'AUTO'] as const;
+export type AiRepConvertMode = (typeof CONVERT_MODES)[number];
 
 export const AI_REP_MODES = ['APPROVE_FIRST', 'AUTOPILOT'] as const;
 export type AiRepMode = (typeof AI_REP_MODES)[number];
@@ -26,7 +33,7 @@ export type AiRepMode = (typeof AI_REP_MODES)[number];
 export const ENROLLMENT_STATUSES = ['PENDING_APPROVAL', 'ACTIVE', 'PAUSED', 'WAITING_HUMAN', 'COMPLETED', 'STOPPED'] as const;
 export type AiRepStatus = (typeof ENROLLMENT_STATUSES)[number];
 
-export const OUTCOMES = ['INTERESTED', 'NOT_INTERESTED', 'NO_RESPONSE', 'OPTED_OUT', 'UNREACHABLE', 'TAKEN_OVER', 'MEETING_BOOKED'] as const;
+export const OUTCOMES = ['INTERESTED', 'NOT_INTERESTED', 'NO_RESPONSE', 'OPTED_OUT', 'UNREACHABLE', 'TAKEN_OVER', 'MEETING_BOOKED', 'CONVERTED'] as const;
 export type AiRepOutcome = (typeof OUTCOMES)[number];
 
 export const EVENT_TYPES = [
@@ -62,6 +69,11 @@ export const EVENT_TYPES = [
   'MEETING_REMINDER',
   'CALL_TOOL',
   'CALL_FOLLOW_UP',
+  'RESEARCHED',
+  'AGREED',
+  'CONVERTED',
+  'FEEDBACK_ASKED',
+  'FEEDBACK_RECEIVED',
   'ERROR',
 ] as const;
 export type AiRepEventType = (typeof EVENT_TYPES)[number];

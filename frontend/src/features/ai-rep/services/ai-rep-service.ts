@@ -18,7 +18,6 @@ import type {
   MetaConnectionInput,
   TemplateSyncResult,
   CallingStatus,
-  CallVoice,
   WhatsAppProvider,
   MessagingConnectionInput,
   MessagingSummary,
@@ -160,7 +159,7 @@ export const aiRepApi = {
   async disconnectCallNumber(): Promise<{ disconnected: boolean; webhooksRestored: boolean }> {
     return unwrap(await api.delete("/ai-rep/calls/provisioning/twilio"));
   },
-  async setCallVoice(voice: CallVoice): Promise<CallingStatus> {
+  async setCallVoice(voice: "cedar"): Promise<CallingStatus> {
     return unwrap(await api.put("/ai-rep/calls/provisioning/voice", { voice }));
   },
   async testCall(to: string): Promise<{ placed: boolean; message?: string; status?: string }> {
@@ -199,7 +198,7 @@ export const aiRepApi = {
   async leadMessaging(leadId: string): Promise<LeadMessaging> {
     return unwrap(await api.get(`/ai-rep/leads/${encodeURIComponent(leadId)}/messaging`));
   },
-  async setConsent(leadId: string, input: { sms?: boolean; whatsapp?: boolean; source?: string }): Promise<LeadMessaging> {
+  async setConsent(leadId: string, input: { sms?: boolean; whatsapp?: boolean; calls?: boolean; source?: string }): Promise<LeadMessaging> {
     return unwrap(await api.put(`/ai-rep/leads/${encodeURIComponent(leadId)}/messaging-consent`, input));
   },
   async doNotMessage(leadId: string, channel: MessagingChannel, blocked: boolean): Promise<LeadMessaging> {

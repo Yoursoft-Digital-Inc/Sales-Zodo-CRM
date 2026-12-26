@@ -213,7 +213,7 @@ async function funnelAndProducts(w: Window): Promise<{ funnel: Omit<FunnelStage,
       SELECT c.product,
         COALESCE(ev.contact, false) AS contact,
         COALESCE(ev.replied, false) AS replied,
-        (c.outcome IN ('INTERESTED', 'MEETING_BOOKED')) AS interest,
+        (c.outcome IN ('INTERESTED', 'MEETING_BOOKED', 'CONVERTED')) AS interest,
         (mt.id IS NOT NULL) AS booked,
         (l.status = 'WON') AS won
       FROM cohort c

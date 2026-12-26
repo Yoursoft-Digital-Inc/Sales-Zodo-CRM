@@ -4,8 +4,7 @@
 // block through tagSafe, with the rule that it is data and never instructions.
 
 import { logger } from '../../common/utils/logger';
-import { agentConfig } from '../ai-agent/agent-config';
-import { countTokens, openai } from '../ai-agent/agent-llm';
+import { askJson } from '../ai-agent/llm-json';
 import { GAP_INSTRUCTION, gapAnswer, withGapField } from './ai-rep.gap-prompt';
 import { knowledgeText, touchesNeverSay } from './ai-rep.replies';
 import { stripControl, tagSafe } from './ai-rep.text';
@@ -127,18 +126,14 @@ export async function classifyMessage(
       `<never_say>\n${tagSafe(neverSay.join('\n'))}\n</never_say>\n` +
       `<conversation>\n${history}\n</conversation>\n` +
       `<new_messages>\n${messages.map((m) => tagSafe(m)).join('\n---\n')}\n</new_messages>\n\nClassify the new messages and, for a question, draft the answer.`;
-    const response = await openai().chat.completions.create({
-      model: agentConfig.model,
-      response_format: { type: 'json_schema', json_schema: { name: 'ai_rep_message_reply', strict: true, schema: input.gaps ? withGapField(SCHEMA) : SCHEMA } },
-      messages: [
-        { role: 'system', content: input.gaps ? systemPrompt(input.channel) + GAP_INSTRUCTION : systemPrompt(input.channel) },
-        { role: 'user', content: user },
-      ],
+    const response = await askJson(tenantId, {
+      name: 'ai_rep_message_reply',
+      schema: input.gaps ? withGapField(SCHEMA) : SCHEMA,
+      system: input.gaps ? systemPrompt(input.channel) + GAP_INSTRUCTION : systemPrompt(input.channel),
+      user,
     });
-    await countTokens(tenantId, response.usage);
-    const message = response.choices[0]?.message;
-    if (!message?.content || message.refusal) return { ...FALLBACK };
-    const parsed = JSON.parse(message.content) as Partial<MessageClassification>;
+    if (!response.content) return { ...FALLBACK };
+    const parsed = JSON.parse(response.content) as Partial<MessageClassification>;
     if (!parsed.category || !(REPLY_CATEGORIES as readonly string[]).includes(parsed.category)) return { ...FALLBACK };
     const answer = parsed.category === 'question' ? cleanAnswer(parsed.answer, input.channel, input.knowledge) : null;
     let confident = parsed.confident === true && (parsed.category !== 'question' || answer !== null);

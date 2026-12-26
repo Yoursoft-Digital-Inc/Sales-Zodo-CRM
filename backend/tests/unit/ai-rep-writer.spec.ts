@@ -3,7 +3,7 @@ const write = jest.fn();
 const sendEmail = jest.fn();
 const seen: any[] = [];
 
-jest.mock('../../src/config/database', () => ({ prisma: {} }));
+jest.mock('../../src/config/database', () => ({ prisma: { aiRepSettings: { findUnique: async () => null } } }));
 jest.mock('../../src/config/redis', () => ({ getRedisClient: () => null }));
 jest.mock('../../src/modules/ai-agent/agent-config', () => ({ agentConfig: { model: 'test-model', bulkModel: 'test-bulk' } }));
 jest.mock('../../src/modules/ai-agent/agent-llm', () => ({

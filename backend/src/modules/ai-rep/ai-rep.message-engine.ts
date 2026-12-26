@@ -10,7 +10,9 @@ import { prisma } from '../../config/database';
 import { bookingActive, bookingStep, readOffered } from './booking/booking.engine';
 import { callFactsFor, callsOpen, guardSettings, planCall } from './ai-rep.engine';
 import { localLabel, prepareCall, requestedCall, SOON_MS } from './ai-rep.call-request';
-import { fillLeadDetails, learnFromReply } from './ai-rep.lead-details';
+import { leadAgreed, storedClosing, makeClient } from './ai-rep.convert';
+import { fillLeadDetails, keepDetails, learnFromReply } from './ai-rep.lead-details';
+import { laterDraft } from './ai-rep.feedback';
 import { decideReply } from './ai-rep.reply-brain';
 import { assertLease } from './ai-rep.lease';
 import { Enrollment, handOver, createOwnerTask, leadName, save, stopEnrollment } from './ai-rep.actions';
@@ -375,7 +377,22 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
   // Think first, as a salesperson would: what does the lead want and what is the best next move? Opt-outs and away messages
   // keep their fixed rules, and a reply to offered times is first read as a choice (below).
   const choosing = readOffered(enrollment.offeredSlots, now).length > 0;
-  if (enrollment.status === 'ACTIVE' && !choosing && result.category !== 'unsubscribe' && result.category !== 'out_of_office') {
+  const closes = settings.convertMode === 'ASK' || settings.convertMode === 'AUTO';
+  const replyKey = newest.id;
+  const meeting = (choose?: 'only' | 'skip') =>
+    bookingStep({
+      enrollment, lead, settings, channel, now, replyKey, choose, category: result.category,
+      replyText: rows.filter((r) => r.channel === channel).map((r) => r.body).join('\n'),
+      guards: { email: guardSettings(settings), message: guardCfg },
+      save: (patch) => finish(patch as Prisma.AiRepEnrollmentUpdateManyMutationInput),
+    });
+  // With closing on, a reply that picks none of the times may be the yes to buying: it is thought about first.
+  const thinkFirst = choosing && closes;
+  if (thinkFirst && ['interested', 'meeting_request', 'other'].includes(result.category)) {
+    const picked = await meeting('only');
+    if (picked.handled) return { outcome: 'reply', detail: picked.detail };
+  }
+  if (enrollment.status === 'ACTIVE' && (!choosing || thinkFirst) && result.category !== 'unsubscribe' && result.category !== 'out_of_office') {
     const decision = await decideReply({
       enrollment,
       lead,
@@ -390,6 +407,8 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       meetingsAutomatic: settings.bookingEnabled && Boolean(await bookingActive(enrollment.tenantId, enrollment.ownerUserId)),
       now,
       ...(gaps ? { gaps } : {}),
+      ...(closes ? { canClose: true } : {}),
+      ...(settings.researchEnabled === true || storedClosing(enrollment.closing) ? { learn: true } : {}),
     });
     if (decision) {
       asked = decision.unansweredQuestion;
@@ -397,9 +416,33 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       const thinking = decision.thinking || summary;
       const learned = await learnFromReply(enrollment, lead, { phone: decision.leadPhone, timeZone: decision.leadTimeZone }, rows.map((r) => r.body).join('\n'));
       let reply = decision.message;
+      const words = rows.map((r) => r.body).join('\n');
+      if (decision.details) await keepDetails(enrollment, lead, decision.details, words, `their ${label} message`);
+      let agreedAsk = false;
+      if (decision.move === 'close' && result.category !== 'not_interested') {
+        const agreed = await leadAgreed({ enrollment, settings, words: decision.agreedWords ?? '', said: words, now });
+        if (agreed.kind === 'ready') {
+          if (reply && (await stopGate({ tenantId: enrollment.tenantId, lead, enrollment, settings, now })).ok) {
+            const thanks = cleanAnswer(reply, channel, knowledge);
+            if (thanks) await sendGuarded({ tenantId: enrollment.tenantId, settings: guardCfg, lead, enrollment, channel, purpose: 'ANSWER', body: thanks, idempotencyKey: `${enrollment.id}:answer:${newest.id}`, now });
+          }
+          await markHandled();
+          await clearDue(enrollment);
+          const made = await makeClient(enrollment, agreed.closing, now);
+          return { outcome: 'reply', detail: made ? 'converted' : 'handover' };
+        }
+        if (agreed.kind === 'person') {
+          await finish();
+          await handOver(enrollment, lead, agreed.reason, { outcome: 'INTERESTED', channel });
+          await createOwnerTask(enrollment, lead, agreed.reason);
+          return { outcome: 'reply', detail: 'handover' };
+        }
+        reply = agreed.question;
+        agreedAsk = true;
+      }
       if (decision.move === 'follow_up_later') {
         const next = new Date(now.getTime() + decision.followUpDays * 24 * HOUR);
-        await finish({ nextActionAt: next });
+        await finish({ nextActionAt: next, ...laterDraft(enrollment, lead) });
         await logEvent(enrollment, 'RESCHEDULED', `AI Sales Rep will contact ${leadName(lead)} again on ${next.toISOString().slice(0, 10)}: ${thinking}`, { channel, metadata: { nextActionAt: next.toISOString(), thinking, cancelsCall: true } });
         return { outcome: 'reply', detail: 'follow_up_later' };
       }
@@ -426,7 +469,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       // The message goes through the question path below: its limits, hours and "sent once" rules apply.
       const text = cleanAnswer(reply, channel, knowledge);
       const wantsMeeting = decision.move === 'offer_meeting';
-      if (result.category !== 'not_interested' && text && (decision.move === 'reply' || decision.move === 'call' || (wantsMeeting && !settings.bookingEnabled))) {
+      if (result.category !== 'not_interested' && text && (decision.move === 'reply' || agreedAsk || decision.move === 'call' || (wantsMeeting && !settings.bookingEnabled))) {
         if (wantsMeeting || result.category === 'interested' || result.category === 'meeting_request') {
           await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
         }
@@ -437,18 +480,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
 
   if (result.category === 'interested' || result.category === 'meeting_request' || result.category === 'other') {
     if (result.category !== 'other') await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
-    const step = await bookingStep({
-      enrollment,
-      lead,
-      settings,
-      channel,
-      now,
-      replyKey: newest.id,
-      replyText: rows.filter((r) => r.channel === channel).map((r) => r.body).join('\n'),
-      category: result.category,
-      guards: { email: guardSettings(settings), message: guardCfg },
-      save: (patch) => finish(patch as Prisma.AiRepEnrollmentUpdateManyMutationInput),
-    });
+    const step = await meeting(thinkFirst ? 'skip' : undefined);
     if (step.handled) return { outcome: 'reply', detail: step.detail };
   }
 

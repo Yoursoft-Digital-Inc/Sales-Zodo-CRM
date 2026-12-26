@@ -84,8 +84,9 @@ describe('calling hours and days at the boundaries', () => {
       const all = { ...settings, callDays: [0, 1, 2, 3, 4, 5, 6] };
       expect(nextWindowStart({ sendDays: all.callDays, quietStart: '09:30' }, 'America/Toronto', new Date('2027-03-13T23:00:00Z')).toISOString()).toBe('2027-03-14T13:30:00.000Z');
       expect(nextWindowStart({ sendDays: all.callDays, quietStart: '09:30' }, 'America/Toronto', new Date('2026-10-31T23:00:00Z')).toISOString()).toBe('2026-11-01T14:30:00.000Z');
-      expect((await checkCall(all, enr(), toronto, new Date('2027-03-14T13:30:00Z'))).ok).toBe(true);
-      expect((await checkCall(all, enr(), toronto, new Date('2027-03-14T13:29:00Z'))).ok).toBe(false);
+      // On a Sunday a call to Canada waits for 10:00 local (the legal hours), one hour earlier in UTC after the change.
+      expect((await checkCall(all, enr(), toronto, new Date('2027-03-14T14:00:00Z'))).ok).toBe(true);
+      expect(iso(await checkCall(all, enr(), toronto, new Date('2027-03-14T13:30:00Z')))).toBe('2027-03-14T14:00:00.000Z');
     });
     it('southern hemisphere zone (Auckland, DST starts Sun 2026-09-27): Friday close to Monday open', async () => {
       const nz = { id: 'l3', phone: '021 123 4567', country: 'New Zealand', timezone: 'Pacific/Auckland' };

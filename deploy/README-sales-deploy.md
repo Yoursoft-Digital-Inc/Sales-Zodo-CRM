@@ -28,6 +28,10 @@ The `Check Sales CRM backup restore` workflow proves that the newest backup can 
 
 To restore the database, download a dump and run `pg_restore --no-owner -d <empty database> <file>`, check the result, and only then point the app at it. Never restore straight over the live database.
 
+## Claude key
+
+The AI Sales Rep reads `ANTHROPIC_API_KEY` from the live `backend/.env`. Save it as a repository secret with that name; each release copies it there with `deploy/set-live-key.py` before the restart. The value is sent on standard input and never printed. Without the secret the live file is not touched. To change the key, replace the secret and release again. Removing the secret does not remove the key from the server.
+
 ## Compression and browser security headers
 
 `deploy/nginx-web-hardening.mjs` adds gzip and the security headers (HSTS, Content-Security-Policy, nosniff, Referrer-Policy) to the Sales HTTPS server in nginx. It is not part of a release; run it once as root on the server, from a release folder:

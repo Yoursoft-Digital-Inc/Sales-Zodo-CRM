@@ -138,14 +138,15 @@ describe("Calls settings", () => {
     await render(<CallsSettings settings={settings()} readOnly={false} />);
     await click(button("Add calls to the plan"));
     expect(document.body.querySelectorAll(".ai-rep-plan-row").length).toBe(6);
-    await typeInto(document.body.querySelector('input[aria-label="Step 3 day"]') as HTMLInputElement, "0");
+    await typeInto(document.body.querySelector('input[aria-label="Step 4 day"]') as HTMLInputElement, "1");
     expect(text()).toContain("Days must not go backwards");
     expect(button("Save call settings")?.disabled).toBe(true);
-    await typeInto(document.body.querySelector('input[aria-label="Step 3 day"]') as HTMLInputElement, "3");
+    await typeInto(document.body.querySelector('input[aria-label="Step 4 day"]') as HTMLInputElement, "5");
     expect(button("Save call settings")?.disabled).toBe(false);
     await click(button("Save call settings"));
     const patch = api.updateSettings.mock.calls[0][0];
     expect(patch.plan).toHaveLength(6);
+    expect(patch.plan.slice(0, 2)).toEqual([{ channel: "EMAIL", day: 0 }, { channel: "CALL", day: 0 }]);
     expect(patch).toMatchObject({ callStart: "09:30", callEnd: "17:30", callDays: [1, 2, 3, 4, 5], maxCallAttempts: 3, maxCallsPerDay: 50, voiceAgentId: null });
     await click(button("Emails only"));
     await click(button("Save call settings"));

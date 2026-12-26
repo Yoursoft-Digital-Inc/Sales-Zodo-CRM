@@ -9,6 +9,8 @@ import { randomUUID, createHmac } from 'crypto';
 
 const actors = new Map<string, { employee: any; permissions: string[] }>();
 
+// This file presses the provider buttons far more often than a person does; the limits have their own test (ai-rep-route-limits).
+jest.mock('../../src/common/middleware/rateLimiter.middleware', () => ({ rateLimiter: () => (_req: unknown, _res: unknown, next: () => void) => next() }));
 jest.mock('../../src/config/redis', () => ({ getRedisClient: () => null }));
 jest.mock('../../src/modules/ai-rep/messaging/messaging-notify', () => ({ adminUserIds: jest.fn().mockResolvedValue([]), notifyTenantAdmins: jest.fn() }));
 jest.mock('../../src/common/middleware/auth.middleware', () => {

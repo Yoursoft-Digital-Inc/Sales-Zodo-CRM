@@ -9,6 +9,7 @@ import { updateLead } from "@/features/leads";
 import { aiRepApi } from "../services/ai-rep-service";
 import { callResultLabel, callResultTone, durationText, errorText, eventLabel, isCallOpen, isLiveStatus, isValidTimeZone, nextActionName, outcomeLabel, statusLabel, statusTone, stepLabel } from "../ai-rep-format";
 import { aiRepKeys, useAiRepAction, useAiRepEnabled } from "./useAiRep";
+import { LeadResearch } from "./LeadResearch";
 import { CallDetailDrawer } from "./CallDetailDrawer";
 import "../ai-rep.css";
 
@@ -49,6 +50,11 @@ export function LeadAiCard({ leadId, leadName, hasEmail, timezone, doNotContact,
     retry: false,
     refetchInterval: (q) => (q.state.data?.items.some(isCallOpen) ? 20_000 : false),
   });
+  // Only while calls are limited to leads who agreed (Settings, From lead to client).
+  const consentNeeded = callsOn && settingsQuery.data?.settings.requireCallConsent === true;
+  const consentQuery = useQuery({ queryKey: [...aiRepKeys.all, "lead-messaging", leadId], queryFn: () => aiRepApi.leadMessaging(leadId), enabled: enabled && consentNeeded, retry: false });
+  const callConsent = consentNeeded ? consentQuery.data?.callConsent : undefined;
+  const saveConsent = useAiRepAction((on: boolean) => aiRepApi.setConsent(leadId, { calls: on, source: "added by a user" }), (on) => (on ? "Consent to AI calls recorded" : "Consent to AI calls removed"), { failed: "Could not save the consent" });
   const [openCallId, setOpenCallId] = useState<string | null>(null);
   const doNotCall = useAiRepAction(() => aiRepApi.doNotCall(leadId), "Marked do not call", { failed: "Could not mark do not call" });
   const enrollment = info.data?.enrollment ?? null;
@@ -136,6 +142,7 @@ export function LeadAiCard({ leadId, leadName, hasEmail, timezone, doNotContact,
               {info.isLoading ? "Loading…" : doNotContact ? "Not added. This lead is marked do not contact." : hasEmail ? "Not added yet. Switch it on to start." : "This lead has no email address, so it cannot be added yet."}
             </p>
           )}
+          <LeadResearch research={enrollment?.research} />
           {events.length ? (
             <ul className="ai-rep-lead-events">
               {events.map((event) => (
@@ -171,6 +178,15 @@ export function LeadAiCard({ leadId, leadName, hasEmail, timezone, doNotContact,
                 {callsOn ? "No calls yet for this lead." : "No calls yet. Phone calls are switched off in the AI Sales Rep settings."}
               </p>
             )}
+            {callConsent ? (
+              <div className="ai-rep-lead-dnc">
+                <span>
+                  <strong>Agreed to AI calls</strong>
+                  <small>{callConsent.given ? `Recorded${callConsent.at ? ` on ${new Date(callConsent.at).toLocaleDateString()}` : ""}` : "Not recorded: the AI calls only if they ask for it. Turn on only when they really agreed."}</small>
+                </span>
+                <Toggle on={callConsent.given} onChange={(on: boolean) => !saveConsent.isPending && saveConsent.mutate(on)} disabled={!canEdit} label="Agreed to AI calls" />
+              </div>
+            ) : null}
             {canEdit && calls.data?.phone ? (
               calls.data.phone.suppressed ? (
                 <Chip tone="red">Do not call is on</Chip>

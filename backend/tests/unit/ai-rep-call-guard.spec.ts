@@ -49,6 +49,26 @@ beforeEach(() => {
   readUsage.mockResolvedValue(0);
 });
 
+describe('legal hours for sales calls', () => {
+  const wide = { ...settings, callStart: '00:00', callEnd: '23:59', callDays: [0, 1, 2, 3, 4, 5, 6] };
+  const at = async (iso: string, over = {}, who = {}) => checkCall({ ...wide, ...over }, enrollment, { ...lead, ...who }, new Date(iso)) as Promise<{ ok: boolean; retryAt?: Date; skip?: boolean }>;
+  it('waits for 9:00 on a weekday and for 10:00 on a weekend, whatever the owner chose', async () => {
+    expect((await at('2026-12-09T13:30:00Z')).retryAt).toEqual(new Date('2026-12-09T14:00:00Z')); // 8:30 -> 9:00
+    expect((await at('2026-12-09T14:00:00Z')).ok).toBe(true);
+    expect((await at('2026-12-10T02:00:00Z')).retryAt).toEqual(new Date('2026-12-10T14:00:00Z')); // 21:00 -> next day 9:00
+    expect((await at('2026-12-12T14:30:00Z')).retryAt).toEqual(new Date('2026-12-12T15:00:00Z')); // Saturday 9:30 -> 10:00
+    expect((await at('2026-12-12T23:00:00Z')).retryAt).toEqual(new Date('2026-12-13T15:00:00Z')); // Saturday 18:00 -> Sunday 10:00
+  });
+  it('keeps the owner\'s later start, and skips when no hour suits both', async () => {
+    expect((await at('2026-12-10T02:00:00Z', { callStart: '11:00' })).retryAt).toEqual(new Date('2026-12-10T16:00:00Z'));
+    expect(await at('2026-12-09T12:30:00Z', { callStart: '07:00', callEnd: '08:30' })).toMatchObject({ skip: true });
+  });
+  it('leaves a call the lead asked for, and other countries, alone', async () => {
+    expect((await at('2026-12-09T13:30:00Z', { askedByLead: true })).ok).toBe(true);
+    expect((await at('2026-12-09T02:30:00Z', {}, { phone: '+919876543210', country: 'India', timezone: 'Asia/Kolkata' })).ok).toBe(true); // 8:00
+  });
+});
+
 describe('call guard (C3)', () => {
   it('allows a normal call and returns the E.164 number and the zone', async () => {
     const r = await checkCall(settings, enrollment, lead, toronto11);

@@ -49,6 +49,9 @@ const LEAD_FIELDS = {
   smsConsent: true,
   smsConsentAt: true,
   smsConsentSource: true,
+  callConsent: true,
+  callConsentAt: true,
+  callConsentSource: true,
   whatsappConsent: true,
   whatsappConsentAt: true,
   whatsappConsentSource: true,
@@ -326,6 +329,8 @@ async function recordPersonChange(tenantId: string, leadId: string, actor: Servi
 export interface ConsentInput {
   sms?: boolean;
   whatsapp?: boolean;
+  /** Consent to be phoned by the AI. */
+  calls?: boolean;
   source?: string;
 }
 
@@ -343,12 +348,16 @@ export async function setConsent(tenantId: string, leadId: string, actor: Servic
     Object.assign(data, { whatsappConsent: input.whatsapp, whatsappConsentAt: input.whatsapp ? now : null, whatsappConsentSource: input.whatsapp ? source : null });
     changes.push(`WhatsApp consent ${input.whatsapp ? 'recorded' : 'removed'}`);
   }
+  if (input.calls !== undefined && input.calls !== lead.callConsent) {
+    Object.assign(data, { callConsent: input.calls, callConsentAt: input.calls ? now : null, callConsentSource: input.calls ? source : null });
+    changes.push(`Consent to AI calls ${input.calls ? 'recorded' : 'removed'}`);
+  }
   if (changes.length) {
     await prisma.lead.updateMany({ where: { id: leadId, tenantId }, data });
     await prisma.leadActivity.create({
-      data: { leadId, type: 'NOTE', title: `${changes.join('; ')} by a user`, description: input.sms || input.whatsapp ? `Source: ${source}` : null, metadata: { source: 'ai-rep', byUserId: actor.userId, eventType: 'CONSENT' } as Prisma.InputJsonValue },
+      data: { leadId, type: 'NOTE', title: `${changes.join('; ')} by a user`, description: input.sms || input.whatsapp || input.calls ? `Source: ${source}` : null, metadata: { source: 'ai-rep', byUserId: actor.userId, eventType: 'CONSENT' } as Prisma.InputJsonValue },
     });
-    const given = (input.sms === true && input.sms !== lead.smsConsent) || (input.whatsapp === true && input.whatsapp !== lead.whatsappConsent);
+    const given = (input.sms === true && input.sms !== lead.smsConsent) || (input.whatsapp === true && input.whatsapp !== lead.whatsappConsent) || (input.calls === true && !lead.callConsent);
     await recordPersonChange(tenantId, leadId, actor, given ? 'OPT_IN' : 'OPT_OUT', `${changes.join('; ')} by a user`, null, { consent: changes });
   }
   return leadMessaging(tenantId, leadId, actor);
@@ -408,6 +417,7 @@ export async function leadMessaging(tenantId: string, leadId: string, actor: Ser
     hasNumber: numbers.length > 0,
     doNotContact: lead.doNotContact,
     requireConsent: settings.requireMessagingConsent,
+    callConsent: { given: lead.callConsent, at: lead.callConsentAt, source: lead.callConsentSource, needed: settings.callsEnabled && settings.requireCallConsent },
     enrollment: enrollment ? { id: enrollment.id, status: enrollment.status } : null,
     sms: await channelState('SMS'),
     whatsapp: await channelState('WHATSAPP'),

@@ -1553,11 +1553,19 @@ main h1.crm-page-header-title,
 
   /* Exempt icon-only buttons and small badges that handle their own sizing */
   .touch-exempt,
+  .toggle[role="switch"],
   .ai-badge,
   .ai-tag,
   .ai-live-dot {
     min-height: unset;
     min-width: unset;
+  }
+
+  /* A switch keeps its drawn shape; the area that can be tapped stays large. */
+  .toggle[role="switch"]::after {
+    content: "";
+    position: absolute;
+    inset: -11px -4px;
   }
 }
 

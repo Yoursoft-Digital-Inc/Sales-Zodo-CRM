@@ -269,8 +269,8 @@ d('one-click AI calling', () => {
     });
   });
 
-  describe('Male or female voice', () => {
-    it('is saved on the platform for this business only, read back fresh, and only cedar or marin are ever shown', async () => {
+  describe('Male voice only', () => {
+    it('is saved on the platform for this business only, read back fresh, and an old female choice is still read but cannot be made', async () => {
       const t = await seed();
       let saved: unknown;
       reply = (c: Call): Reply => {
@@ -278,8 +278,10 @@ d('one-click AI calling', () => {
         return { status: 200, body: { ...READINESS, callVoice: saved } };
       };
       expect((await prov.getProvisioningStatus(t)).readiness.callVoice).toBeNull();
-      expect((await prov.setCallVoice(t, 'marin')).readiness.callVoice).toBe('marin');
-      expect(calls.find((c) => c.method === 'PUT')).toMatchObject({ path: `/tenants/${t}/voice`, body: { voice: 'marin' } });
+      expect((await prov.setCallVoice(t, 'cedar')).readiness.callVoice).toBe('cedar');
+      expect(calls.find((c) => c.method === 'PUT')).toMatchObject({ path: `/tenants/${t}/voice`, body: { voice: 'cedar' } });
+      expect(prov.cleanReadiness({ callVoice: 'marin' }).callVoice).toBe('marin');
+      expect(prov.SELECTABLE_CALL_VOICES).toEqual(['cedar']);
       expect(prov.cleanReadiness({ callVoice: '<b>x</b>' }).callVoice).toBeNull();
       reply = refuse(409, 'AGENT_MISSING');
       await expect(prov.setCallVoice(t, 'cedar')).rejects.toMatchObject({ statusCode: 400, message: expect.stringMatching(/Reconnect/) });

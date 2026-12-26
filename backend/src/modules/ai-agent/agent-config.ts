@@ -18,6 +18,18 @@ export const agentConfig = {
     get model(): string { return process.env.AI_AGENT_MODEL?.trim() || config.ai.openaiModel; },
     /** Model for bulk jobs (reply sorting, briefing summary). */
     get bulkModel(): string { return process.env.AI_AGENT_BULK_MODEL?.trim() || config.ai.openaiModel; },
+    /** Claude, for the AI Sales Rep and "Help me write" (llm-json.ts). The chat agent and live calls stay on OpenAI. */
+    get claudeKey(): string { return process.env.ANTHROPIC_API_KEY?.trim() || ''; },
+    get claudeModel(): string { return process.env.AI_REP_CLAUDE_MODEL?.trim() || 'claude-opus-5-6'; },
+    get claudeBulkModel(): string { return process.env.AI_REP_CLAUDE_BULK_MODEL?.trim() || 'claude-haiku-5-5'; },
+    /** Who writes and thinks for the AI Sales Rep: AI_REP_PROVIDER when set, else Claude when its key is there, else OpenAI. */
+    get writer(): 'claude' | 'openai' {
+        const chosen = process.env.AI_REP_PROVIDER?.trim().toLowerCase();
+        if (chosen === 'claude' || chosen === 'openai') return chosen;
+        return this.claudeKey ? 'claude' : 'openai';
+    },
+    /** The chosen writer has its key. */
+    get writerConfigured(): boolean { return this.writer === 'claude' ? Boolean(this.claudeKey) : this.aiConfigured; },
     /** Same key as address search (GOOGLE_PLACES_API_KEY, else geocoding / Maps JS key). */
     get googleMapsKey(): string { return config.integrations.google.placesApiKey?.trim() || ''; },
     /** Public API origin, the same one email open-tracking uses. */
@@ -33,6 +45,8 @@ export const agentConfig = {
         get writesPerUserPerDay(): number { return num(process.env.AI_AGENT_DAILY_WRITES, 200); },
         get searchesPerTenantPerDay(): number { return num(process.env.AI_AGENT_DAILY_LEAD_SEARCHES, 100); },
         get importsPerTenantPerDay(): number { return num(process.env.AI_AGENT_DAILY_LEAD_IMPORTS, 500); },
+        /** The AI Sales Rep starts no new planned contact above this; it still reads and answers replies. */
+        get repTokensPerTenantPerDay(): number { return num(process.env.AI_REP_DAILY_TOKENS, 2_000_000); },
         get tokensPerTenantPerDay(): number { return num(process.env.AI_AGENT_DAILY_TOKENS, 3_000_000); },
     },
     /** Hard stop on model calls per user message, so a confused loop cannot run away. */

@@ -41,6 +41,8 @@ export interface StepContext {
   replyKey: string;
   replyText: string;
   category: string;
+  /** 'only': book a time they picked, never offer others. 'skip': the picking was tried already. */
+  choose?: 'only' | 'skip';
   guards: Guards;
   /** The engine's own save for this path: marks the reply handled and keeps its bookkeeping. */
   save: (patch: Record<string, unknown>) => Promise<void>;
@@ -140,7 +142,7 @@ export async function bookingStep(ctx: StepContext): Promise<StepResult> {
     const tz = validTimeZone(lead.timezone) ?? availability.timezone;
     const offered = readOffered(enrollment.offeredSlots, now);
 
-    if (offered.length && CHOOSING_CATEGORIES.includes(ctx.category)) {
+    if (offered.length && ctx.choose !== 'skip' && CHOOSING_CATEGORIES.includes(ctx.category)) {
       const index = await chooseSlot(enrollment.tenantId, { reply: ctx.replyText, offered, timeZone: tz });
       if (index !== null) {
         let saved = false;
@@ -170,7 +172,7 @@ export async function bookingStep(ctx: StepContext): Promise<StepResult> {
         // Taken or no longer bookable: new times (below). A refusal is not retried.
         if (result.status === 'refused') return NO;
       }
-      if (ctx.category === 'other') return NO;
+      if (ctx.category === 'other' || (index === null && ctx.choose === 'only')) return NO;
       return await offer(ctx, availability, tz, true);
     }
 

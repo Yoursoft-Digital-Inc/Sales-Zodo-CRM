@@ -40,6 +40,8 @@ export interface GuardSettings {
    * email of the day would otherwise block every answer). Answers have their own daily limit instead.
    */
   answeringLead?: boolean;
+  /** The owner wants a business address under every AI email and none is filled in: AI emails wait. */
+  addressMissing?: boolean;
 }
 
 export interface GuardEnrollment {
@@ -339,6 +341,12 @@ export async function check(
     };
   }
 
+  // No business address while the owner requires one: the email waits and goes on by itself once it is filled in.
+  // A notice about a meeting the guest asked for (skipTenantLimit) is not outreach and still goes.
+  if (settings.addressMissing && !settings.skipTenantLimit) {
+    return { ok: false, retryAt: new Date(now.getTime() + RETRY_DISABLED_MINUTES * MINUTE) };
+  }
+
   // 5. Owner mailbox.
   if (!(await ownerMailboxReady(enrollment.tenantId, enrollment.ownerUserId))) {
     await notifyMailboxMissing(enrollment);
@@ -407,6 +415,8 @@ export interface CallGuardSettings {
   consumeTenantLimit?: boolean;
   /** The lead asked for this call: the gap since the last call does not hold it back. */
   askedByLead?: boolean;
+  /** Phone only with recorded consent (a call the lead asked for needs none). */
+  requireCallConsent?: boolean;
 }
 
 export interface CallGuardEnrollment extends GuardEnrollment {
@@ -421,6 +431,7 @@ export interface CallGuardLead {
   country?: string | null;
   timezone?: string | null;
   doNotContact?: boolean | null;
+  callConsent?: boolean | null;
 }
 
 export type CallGuardResult =
@@ -453,6 +464,32 @@ export function callTimeZone(lead: Pick<CallGuardLead, 'timezone' | 'country'>):
 
 const callWindow = (s: CallGuardSettings) => ({ sendDays: s.callDays, quietStart: s.callStart, quietEnd: s.callEnd });
 
+/**
+ * Sales calls to Canada and the US have legal hours in the lead's local time. This is the stricter of the two at every
+ * moment (US 8:00-21:00; Canada 9:00-21:30, weekends 10:00-18:00), so it holds for both. Other countries: the owner's hours.
+ */
+const legalCallHours = (number: string, weekday: number): [string, string] | null =>
+  !number.startsWith('+1') ? null : weekday === 0 || weekday === 6 ? ['10:00', '18:00'] : ['09:00', '21:00'];
+
+/** Null when `now` is a legal time to call; else the next time that suits both the law and the owner's hours ("never" if none). */
+function waitForLegalHours(settings: CallGuardSettings, number: string, timeZone: string, now: Date): Date | 'never' | null {
+  const today = localParts(now, timeZone);
+  const hours = legalCallHours(number, today.weekday);
+  if (!hours) return null;
+  const minutes = today.hour * 60 + today.minute;
+  if (minutes >= minutesOf(hours[0]) && minutes < minutesOf(hours[1])) return null;
+  for (let offset = 0; offset <= 14; offset++) {
+    const d = addCalendarDays(today.year, today.month, today.day, offset);
+    const legal = legalCallHours(number, d.weekday);
+    if (!legal || !sendDaySet({ sendDays: settings.callDays }).has(d.weekday)) continue;
+    const start = Math.max(minutesOf(settings.callStart), minutesOf(legal[0]));
+    if (start >= Math.min(minutesOf(settings.callEnd), minutesOf(legal[1]))) continue;
+    const at = zonedInstant(d.year, d.month, d.day, Math.floor(start / 60), start % 60, timeZone);
+    if (at.getTime() > now.getTime()) return at;
+  }
+  return 'never';
+}
+
 export async function checkCall(
   settings: CallGuardSettings,
   enrollment: CallGuardEnrollment,
@@ -475,6 +512,10 @@ export async function checkCall(
   // 3. Lead asked not to be contacted at all.
   if (lead.doNotContact) {
     return { ok: false, block: 'STOP', reason: 'Lead is marked do not contact', outcome: 'OPTED_OUT' };
+  }
+
+  if (settings.requireCallConsent && !settings.askedByLead && !lead.callConsent) {
+    return { ok: false, skip: true, reason: 'No consent to AI calls is recorded for this lead' };
   }
 
   // 4. A usable phone number (phone, then mobileNo), normalised with the lead's country.
@@ -518,6 +559,13 @@ export async function checkCall(
   // 8. Calling hours and days in the lead's local time.
   if (!inWindow(callWindow(settings), timeZone, now)) {
     return { ok: false, retryAt: nextWindowStart(callWindow(settings), timeZone, now) };
+  }
+
+  // 8b. The legal hours for sales calls. A call the lead asked for is theirs to time.
+  if (!settings.askedByLead) {
+    const wait = waitForLegalHours(settings, phone.number, timeZone, now);
+    if (wait === 'never') return { ok: false, skip: true, reason: 'The calling hours in Settings are outside the legal hours for sales calls' };
+    if (wait) return { ok: false, retryAt: wait };
   }
 
   // 9. Minimum gap since the last call to this lead (one working day).

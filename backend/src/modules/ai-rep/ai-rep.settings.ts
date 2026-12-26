@@ -6,7 +6,7 @@ import { prisma } from '../../config/database';
 import { BadRequestError, ConflictError } from '../../common/errors/HttpErrors';
 import { planSchema } from './ai-rep.plan';
 import { knowledgeSchema } from './ai-rep.settings-schema';
-import { AI_REP_MODES, AiRepKnowledge } from './ai-rep.types';
+import { AI_REP_MODES, AiRepKnowledge, CONVERT_MODES } from './ai-rep.types';
 
 export { knowledgeSchema };
 
@@ -74,6 +74,28 @@ const followUpFields = {
   knowledgeGapsEnabled: z.boolean(),
 };
 
+/**
+ * The calling server refuses fields it does not know, so the switch cannot be turned on before that server can say it.
+ * When it can: set this to true and add the switch to LeadToClientSettings.tsx.
+ */
+const RECORDING_NOTICE_READY = false;
+
+/** From lead to client: research, the step after a call, feedback, and making the client. All off by default. */
+const closeFields = {
+  researchEnabled: z.boolean(),
+  continueAfterCallEnabled: z.boolean(),
+  feedbackEnabled: z.boolean(),
+  convertMode: z.enum(CONVERT_MODES),
+  /** Phone only leads whose consent to AI calls is recorded, or who asked for the call. */
+  requireCallConsent: z.boolean(),
+  /** The business address under every AI email. */
+  senderAddress: z.string().trim().max(200).nullable().transform((v) => v || null),
+  /** Hold every AI email while there is no business address. */
+  requireSenderAddress: z.boolean(),
+  /** The AI says at the start of each call that it may be recorded. */
+  announceRecording: z.boolean().refine((on) => !on || RECORDING_NOTICE_READY, 'is not available yet: the calling server cannot say it'),
+};
+
 type CrossFields = { emailSteps: number; stepGapDays: number[]; quietStart: string; quietEnd: string; sendDays: number[] };
 type CrossIssue = { field: string; message: string };
 
@@ -123,7 +145,7 @@ const FIELD_GROUPS: Record<string, readonly string[]> = {
 };
 
 export const settingsSchema = z
-  .object({ ...settingsFields, ...z.object(callFields).partial().shape, ...z.object(messageFields).partial().shape, ...z.object(replyFields).partial().shape, ...z.object(followUpFields).partial().shape })
+  .object({ ...settingsFields, ...z.object(callFields).partial().shape, ...z.object(messageFields).partial().shape, ...z.object(replyFields).partial().shape, ...z.object(followUpFields).partial().shape, ...z.object(closeFields).partial().shape })
   .strict()
   .superRefine((s, ctx) => {
     for (const issue of crossIssues(s)) ctx.addIssue({ code: 'custom', path: [issue.field], message: issue.message });
@@ -145,6 +167,7 @@ export const settingsUpdateSchema = z
     ...messageFields,
     ...replyFields,
     ...followUpFields,
+    ...closeFields,
     /** Not a setting: the FAQ questions the knowledge form was opened with. FAQs added since then are kept. */
     knowledgeFaqsSeen: z.array(z.string().max(300)).max(40),
   })
@@ -306,6 +329,14 @@ async function saveOnce(tenantId: string, userId: string | null, input: AiRepSet
     reengageEnabled: current.reengageEnabled,
     reengageAfterDays: current.reengageAfterDays,
     knowledgeGapsEnabled: current.knowledgeGapsEnabled,
+    researchEnabled: current.researchEnabled,
+    continueAfterCallEnabled: current.continueAfterCallEnabled,
+    feedbackEnabled: current.feedbackEnabled,
+    convertMode: current.convertMode,
+    requireCallConsent: current.requireCallConsent,
+    senderAddress: current.senderAddress,
+    requireSenderAddress: current.requireSenderAddress,
+    announceRecording: current.announceRecording,
     ...patch,
   };
 

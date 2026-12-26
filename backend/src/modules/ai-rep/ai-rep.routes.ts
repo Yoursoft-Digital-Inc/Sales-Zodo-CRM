@@ -1,7 +1,9 @@
 // src/modules/ai-rep/ai-rep.routes.ts
 // /ai-rep — AI Sales Rep. Same guards as /ai-agent; admin-only routes are checked
 // in the controller.
-import { Router } from 'express';
+import { Request, Router } from 'express';
+import { rateLimiter } from '../../common/middleware/rateLimiter.middleware';
+import { getRequestIp } from '../../common/utils/request-ip';
 import { loadEmployee } from '../../common/middleware/auth.middleware';
 import { loadDataAccess } from '../../common/middleware/data-access.middleware';
 import { requirePermission } from '../../common/middleware/permission.middleware';
@@ -15,6 +17,13 @@ const router = Router();
 router.use(loadEmployee);
 router.use(loadDataAccess);
 router.use(requirePermission(PERMISSIONS.SALES_ASSISTANT_VIEW));
+
+// Per workspace, so more people pressing the button do not make more calls. A test call costs money and rings a real phone;
+// one that could not be placed does not count.
+const workspace = (req: Request) => req.context?.tenantId || getRequestIp(req);
+const testCalls = rateLimiter({ windowMs: 60 * 60_000, max: 5, keyGenerator: workspace, skipFailedRequests: true });
+// Buttons that ask Twilio, Meta or the calling service something.
+const outside = rateLimiter({ windowMs: 15 * 60_000, max: 60, keyGenerator: workspace });
 
 router.get('/settings', aiRepController.getSettings);
 router.put('/settings', aiRepController.updateSettings);
@@ -31,17 +40,17 @@ router.post('/enrollments/:id/takeover', aiRepController.takeover);
 router.get('/calls', aiRepController.listCalls);
 // One-click AI calling (platform provisioning). These fixed paths also come before /calls/:id.
 router.get('/calls/provisioning', aiRepController.provisioningStatus);
-router.post('/calls/provisioning/enable', aiRepController.turnOnCalling);
-router.post('/calls/provisioning/reconnect', aiRepController.reconnectCalling);
+router.post('/calls/provisioning/enable', outside, aiRepController.turnOnCalling);
+router.post('/calls/provisioning/reconnect', outside, aiRepController.reconnectCalling);
 router.delete('/calls/provisioning', aiRepController.turnOffCalling);
-router.put('/calls/provisioning/twilio', aiRepController.connectCallNumber);
+router.put('/calls/provisioning/twilio', outside, aiRepController.connectCallNumber);
 router.delete('/calls/provisioning/twilio', aiRepController.disconnectCallNumber);
 router.put('/calls/provisioning/voice', aiRepController.setCallVoice);
-router.post('/calls/provisioning/test-call', aiRepController.testCall);
+router.post('/calls/provisioning/test-call', outside, testCalls, aiRepController.testCall);
 router.get('/calls/connection', aiRepController.getConnection);
 router.put('/calls/connection', aiRepController.saveConnection);
 router.delete('/calls/connection', aiRepController.deleteConnection);
-router.post('/calls/connection/test', aiRepController.testConnection);
+router.post('/calls/connection/test', outside, aiRepController.testConnection);
 router.get('/calls/:id', aiRepController.getCall);
 router.get('/calls/:id/recording', aiRepController.recording);
 router.post('/leads/:leadId/do-not-call', aiRepController.doNotCall);
@@ -50,19 +59,19 @@ router.get('/messaging/summary', aiRepController.messagingSummary);
 router.get('/messaging/connection', aiRepController.getMessagingConnection);
 router.put('/messaging/connection', aiRepController.saveMessagingConnection);
 router.delete('/messaging/connection', aiRepController.deleteMessagingConnection);
-router.post('/messaging/connection/test', aiRepController.testMessagingConnection);
+router.post('/messaging/connection/test', outside, aiRepController.testMessagingConnection);
 router.get('/messaging/meta', aiRepController.getMetaConnection);
 router.put('/messaging/meta', aiRepController.saveMetaConnection);
 router.delete('/messaging/meta', aiRepController.deleteMetaConnection);
-router.post('/messaging/meta/test', aiRepController.testMetaConnection);
+router.post('/messaging/meta/test', outside, aiRepController.testMetaConnection);
 router.post('/messaging/meta/verify-token/rotate', aiRepController.rotateMetaVerifyToken);
-router.post('/messaging/meta/templates/sync', aiRepController.syncMetaTemplates);
+router.post('/messaging/meta/templates/sync', outside, aiRepController.syncMetaTemplates);
 router.put('/messaging/whatsapp-provider', aiRepController.setWhatsAppProvider);
 router.get('/messaging/templates', aiRepController.listTemplates);
 router.post('/messaging/templates', aiRepController.createTemplate);
 router.put('/messaging/templates/:id', aiRepController.updateTemplate);
 router.delete('/messaging/templates/:id', aiRepController.deleteTemplate);
-router.post('/messaging/test', aiRepController.sendTestMessage);
+router.post('/messaging/test', outside, aiRepController.sendTestMessage);
 router.get('/messaging/overview', aiRepController.messagingOverview);
 router.get('/leads/:leadId/messaging', aiRepController.leadMessaging);
 router.put('/leads/:leadId/messaging-consent', aiRepController.setConsent);

@@ -236,10 +236,10 @@ export function CallsSettings({ settings, readOnly }: { settings: AiRepSettings;
             <input className="input" value={draft.voiceAgentId ?? ""} onChange={(e) => setDraft({ ...draft, voiceAgentId: e.target.value })} placeholder="Agent ID" autoComplete="off" />
           </Field>
           <div className="ai-rep-grid">
-            <Field label="Calling starts" hint="Lead's local time">
+            <Field label="Calling starts" hint="Lead's local time. Canada and US: never before 9:00, or 10:00 on weekends">
               <input className="input" type="time" value={draft.callStart} onChange={(e) => setDraft({ ...draft, callStart: e.target.value })} />
             </Field>
-            <Field label="Calling ends" hint={hoursOk ? undefined : "Must be later than the start"}>
+            <Field label="Calling ends" hint={hoursOk ? "Canada and US: never after 21:00, or 18:00 on weekends" : "Must be later than the start"}>
               <input className="input" type="time" value={draft.callEnd} onChange={(e) => setDraft({ ...draft, callEnd: e.target.value })} aria-invalid={!hoursOk} />
             </Field>
           </div>

@@ -2,8 +2,7 @@
 // with the number of an offered time or none. The reply is data inside a tagged block, and the answer is only ever an
 // index into the list WE offered, so nothing the lead writes can book a time that was not offered.
 import { logger } from '../../../common/utils/logger';
-import { agentConfig } from '../../ai-agent/agent-config';
-import { countTokens, openai } from '../../ai-agent/agent-llm';
+import { askJson } from '../../ai-agent/llm-json';
 import { stripControl, tagSafe } from '../ai-rep.text';
 import { formatSlot, zoneLabel } from './slots';
 
@@ -36,18 +35,14 @@ export async function chooseSlot(tenantId: string, input: { reply: string; offer
   }
   try {
     const list = offered.map((d, i) => `${i + 1}) ${formatSlot(d, input.timeZone)} ${zoneLabel(d, input.timeZone)}`).join('\n');
-    const response = await openai().chat.completions.create({
-      model: agentConfig.model,
-      response_format: { type: 'json_schema', json_schema: { name: 'ai_rep_slot_choice', strict: true, schema: SCHEMA } },
-      messages: [
-        { role: 'system', content: SYSTEM },
-        { role: 'user', content: `<offered_times>\n${tagSafe(list)}\n</offered_times>\n<lead_reply>\n${tagSafe(reply)}\n</lead_reply>\n\nWhich offered time did the lead accept?` },
-      ],
+    const response = await askJson(tenantId, {
+      name: 'ai_rep_slot_choice',
+      schema: SCHEMA,
+      system: SYSTEM,
+      user: `<offered_times>\n${tagSafe(list)}\n</offered_times>\n<lead_reply>\n${tagSafe(reply)}\n</lead_reply>\n\nWhich offered time did the lead accept?`,
     });
-    await countTokens(tenantId, response.usage);
-    const message = response.choices[0]?.message;
-    if (!message?.content || message.refusal) return null;
-    const choice = (JSON.parse(message.content) as { choice?: unknown }).choice;
+    if (!response.content) return null;
+    const choice = (JSON.parse(response.content) as { choice?: unknown }).choice;
     return typeof choice === 'number' && Number.isInteger(choice) && choice >= 1 && choice <= offered.length ? choice - 1 : null;
   } catch (error) {
     logger.warn(`AI Rep slot choice failed: ${error instanceof Error ? error.message : 'unknown error'}`);

@@ -2,6 +2,9 @@
 // A value that contains the closing tag, or a new opening tag, could end the block and pose as instructions, so
 // every "<" and ">" in a value is replaced by an entity before it is placed in a block.
 
+/** Lower-case words only, to check that a quote really is in a text. */
+export const plainWords = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
 export function tagSafe(value: unknown): string {
   return String(value ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }

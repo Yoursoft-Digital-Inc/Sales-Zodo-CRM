@@ -1408,6 +1408,9 @@ model Lead {
   whatsappConsent       Boolean   @default(false)
   whatsappConsentAt     DateTime?
   whatsappConsentSource String?
+  callConsent           Boolean   @default(false) // agreed to be phoned by the AI
+  callConsentAt         DateTime?
+  callConsentSource     String?
 
   // ── Stage 2: Verification ──────────────────────────────────────────────
   confirmedName     Boolean @default(false)
@@ -7455,6 +7458,14 @@ model AiRepSettings {
   reengageEnabled         Boolean @default(false) // Phase 4 D5: write once more, after a quiet period, to a lead who never responded
   reengageAfterDays       Int     @default(60) // 30 to 365, counted from the last contact
   knowledgeGapsEnabled    Boolean @default(false) // Phase 4 D4: keep the questions the AI could not answer
+  researchEnabled          Boolean @default(false) // read the lead's website and plan the pitch before the first contact; keep what the lead tells about themselves
+  continueAfterCallEnabled Boolean @default(false) // after a call with an interested lead the AI takes the next step itself instead of handing over
+  feedbackEnabled          Boolean @default(false) // write after a meeting, and ask for feedback once after a win or a no
+  requireCallConsent       Boolean @default(false) // the AI phones only a lead whose consent to AI calls is recorded, or who asked for the call
+  senderAddress            String? // the business address under AI emails
+  requireSenderAddress     Boolean @default(false) // no AI email goes out while senderAddress is empty (notices about a booked meeting still do)
+  announceRecording        Boolean @default(false) // the AI says at the start of a call that it may be recorded (the calling platform must know the field)
+  convertMode              String  @default("OFF") // OFF | ASK (the owner confirms) | AUTO: a lead who agreed to buy becomes a client
   updatedByUserId     String?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
@@ -7491,6 +7502,11 @@ model AiRepEnrollment {
   reengagedAt      DateTime? // Phase 4 D5: when it was started again automatically (kept for good); the current run is that one when >= startedAt
   reengageAllowed  Boolean   @default(false) // set when a run ends with no response and may be started again; cleared by any new run
   reengageCheckAt  DateTime? // when the sweep should look at it again
+  research         Json? // what the AI found out about the lead's business and its plan for the pitch
+  researchTriedAt  DateTime?
+  closing          Json? // the lead agreed to buy { source, evidence, at, askedAt }: waiting for a detail or for the owner
+  feedbackAskedAt  DateTime? // feedback is asked once
+  feedbackAt       DateTime? // when it was answered
   leaseUntil       DateTime?
   startedAt        DateTime  @default(now())
   endedAt          DateTime?
@@ -7829,6 +7845,7 @@ model AiRepMeeting {
   confirmAttempts  Int       @default(0)
   reminder24SentAt DateTime?
   reminder1SentAt  DateTime?
+  followUpAt       DateTime? // the message after the meeting was taken on (or is not wanted)
   cancelledAt      DateTime?
   cancelledBy      String? // GUEST | OWNER
   rescheduledCount Int       @default(0)

@@ -50,15 +50,16 @@ export function unsubscribeUrl(tenantId: string, email: string): string | null {
 const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** Plain text → simple HTML paragraphs, plus the CASL unsubscribe footer. */
-export function buildOutreachBody(tenantId: string, recipient: string, text: string): { bodyText: string; bodyHtml: string } {
+export function buildOutreachBody(tenantId: string, recipient: string, text: string, address?: string | null): { bodyText: string; bodyHtml: string } {
     const url = unsubscribeUrl(tenantId, recipient);
-    const footerText = url
+    const from = address?.trim() ?? '';
+    const footerText = (from ? `\n\n—\n${from}` : '') + (url
         ? `\n\n—\nDon't want these emails? Unsubscribe: ${url}`
-        : `\n\n—\nDon't want these emails? Reply "unsubscribe" and we will stop.`;
+        : `\n\n—\nDon't want these emails? Reply "unsubscribe" and we will stop.`);
     const paragraphs = text.trim().split(/\n{2,}/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`).join('');
-    const footerHtml = url
+    const footerHtml = (from ? `<p style="color:#888;font-size:12px">${escapeHtml(from)}</p>` : '') + (url
         ? `<p style="color:#888;font-size:12px">Don't want these emails? <a href="${escapeHtml(url)}">Unsubscribe</a></p>`
-        : `<p style="color:#888;font-size:12px">Don't want these emails? Reply "unsubscribe" and we will stop.</p>`;
+        : `<p style="color:#888;font-size:12px">Don't want these emails? Reply "unsubscribe" and we will stop.</p>`);
     return { bodyText: `${text.trim()}${footerText}`, bodyHtml: `${paragraphs}${footerHtml}` };
 }
 
