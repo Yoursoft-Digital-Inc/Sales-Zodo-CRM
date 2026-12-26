@@ -18,6 +18,18 @@ const show = (title, map, limit = 40) => {
 /** Only words that are part of a route in the code survive; every other part (names, ids, tokens) becomes ":x". */
 const routeWords = new Set(["api", "v1"]);
 const route = (url) => "/" + url.split("?")[0].split("/").filter(Boolean).slice(0, 7).map((part) => (routeWords.has(part) ? part : ":x")).join("/");
+/** Where a request came from, without naming a stranger's site: our own hosts, this kind of computer, or "another site". */
+const place = (address) => {
+  try {
+    const { protocol, hostname, port } = new URL(address);
+    if (/^([a-z-]+\.)*zodo\.ca$/.test(hostname)) return `${protocol}//${hostname}`;
+    if (/^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|10\.|192\.168\.)/.test(hostname)) return `a local computer, port ${port || "default"}`;
+    return "another site";
+  } catch {
+    return "not given";
+  }
+};
+const browser = (line) => (/HeadlessChrome/.test(line) ? "automated browser" : /Electron|Claude/.test(line) ? "desktop app" : /Mobile|Android|iPhone/.test(line) ? "phone browser" : /Mozilla/.test(line) ? "computer browser" : "a program");
 const phase = (time) => (time < release ? "before release" : "after release");
 
 // The fixed part of every warning in the code that is running now.
@@ -42,6 +54,7 @@ const logFile = path.resolve(backend, setting, "combined.log");
 const groups = { "before release": new Map(), "after release": new Map() };
 const slow = { "before release": new Map(), "after release": new Map() };
 const minutes = new Map();
+const origins = new Map();
 for await (const line of createInterface({ input: createReadStream(logFile) })) {
   const match = /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \[warn\]: (.*)$/.exec(line);
   if (!match) continue;
@@ -49,6 +62,7 @@ for await (const line of createInterface({ input: createReadStream(logFile) })) 
   if (time < since) continue;
   const text = known.find((item) => match[2].startsWith(item)) || "(a text not found in the code)";
   count(groups[phase(time)], text);
+  if (text.startsWith("CORS")) count(origins, `${phase(time)}: ${place(/"(?:origin|url)":"([^"]*)"/.exec(match[2])?.[1])}`);
   count(minutes, time.toISOString().slice(11, 15) + "0");
   if (text.startsWith("Slow request")) {
     const url = /"path":"([^"]*)"/.exec(match[2])?.[1] || "";
@@ -57,11 +71,20 @@ for await (const line of createInterface({ input: createReadStream(logFile) })) 
   }
 }
 for (const name of Object.keys(groups)) show(`Warnings ${name}`, groups[name]);
+show("Refused website origins (CORS warnings)", origins);
 for (const name of Object.keys(slow)) show(`Slow requests ${name}`, slow[name]);
 console.log("\nWarnings per 10 minutes (UTC):", [...minutes].sort().map(([at, n]) => `${at}=${n}`).join(" "));
 
 // Refused requests are not in the app's log, so take them from nginx where this user may read it.
 const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+const visitors = new Map(); // address -> number; only the number is printed
+const visitor = (line) => {
+  const address = line.split(" ")[0];
+  if (!visitors.has(address)) visitors.set(address, visitors.size + 1);
+  return visitors.get(address);
+};
+const preflights = new Map();
+const sameVisitor = new Map();
 let files = [];
 try { files = readdirSync("/var/log/nginx").filter((name) => name.endsWith("access.log")); } catch { /* not allowed */ }
 if (!files.length) console.log("\nnginx access logs: not readable");
@@ -75,6 +98,9 @@ for (const [index, name] of files.entries()) {
       const time = new Date(`${match[3]}-${String(months.indexOf(match[2]) + 1).padStart(2, "0")}-${match[1]}T${match[4]}${match[5]}:${match[6]}`);
       if (time < since || !match[8].startsWith("/api/")) continue;
       count(totals[phase(time)], match[9]);
+      if (match[9] === "403" && match[7] === "OPTIONS") {
+        count(preflights, `${match[4].slice(0, 5)} server time, from ${place(/" \d{3} \S+ "([^"]*)"/.exec(line)?.[1])}, ${browser(line)}, visitor ${visitor(line)}`);
+      } else if (visitors.has(line.split(" ")[0]) && Number(match[9]) < 400) count(sameVisitor, `visitor ${visitor(line)}: ${match[9]} from ${place(/" \d{3} \S+ "([^"]*)"/.exec(line)?.[1])}`);
       if (Number(match[9]) >= 400) count(refused[phase(time)], `${match[9]} ${match[7]} ${route(match[8])}`);
     }
   } catch (error) {
@@ -87,3 +113,5 @@ for (const [index, name] of files.entries()) {
     show(`nginx log ${index + 1}, API refusals ${period}`, refused[period]);
   }
 }
+show("Refused browser checks by minute", preflights);
+show("Other answers to the same visitors, after their first refusal", sameVisitor);
