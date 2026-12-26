@@ -17,11 +17,13 @@ jobs:
       VPS_USER: ${{ secrets.VPS_USER }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Is the ElevenLabs key saved?
+      - name: Are the keys saved?
         env:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           STEP: ${{ inputs.step }}
         run: |
+          if [ -n "$ANTHROPIC_API_KEY" ]; then echo 'the Claude key is saved in GitHub'; else echo 'the Claude key is not saved in GitHub yet'; fi
           if [ -n "$ELEVENLABS_API_KEY" ]; then echo 'the ElevenLabs key is saved in GitHub'; else echo 'the ElevenLabs key is not saved in GitHub yet'; [ "$STEP" = check ]; fi
       - name: Configure SSH transport
         env:
