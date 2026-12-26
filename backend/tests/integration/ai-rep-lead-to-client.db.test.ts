@@ -39,6 +39,12 @@ jest.mock('../../src/modules/ai-agent/lead-finder/safe-fetch', () => ({
   robotsAllows: jest.fn(async (_o: URL, paths: string[]) => Object.fromEntries(paths.map((p) => [p, true]))),
 }));
 
+const texts: string[] = [];
+jest.mock('../../src/modules/ai-rep/messaging/messaging-send', () => ({
+  ...jest.requireActual('../../src/modules/ai-rep/messaging/messaging-send'),
+  sendGuarded: jest.fn(async (p: any) => { texts.push(p.body); return { status: 'sent', message: { id: 'm' } }; }),
+}));
+
 jest.useFakeTimers({ now: new Date('2026-12-09T15:00:00Z'), advanceTimers: true, doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
 afterAll(() => { jest.useRealTimers(); });
 
@@ -59,7 +65,7 @@ d('AI Sales Rep: from lead to client', () => {
   let n = 0;
 
   beforeEach(() => {
-    sentEmails.length = 0; asked.length = 0; fetched.length = 0; site = {}; answers = {};
+    sentEmails.length = 0; texts.length = 0; asked.length = 0; fetched.length = 0; site = {}; answers = {};
   });
   afterAll(async () => {
     const ids = owners.map((o) => o.tenantId);
@@ -191,6 +197,17 @@ d('AI Sales Rep: from lead to client', () => {
       await run(w);
       expect(await clients(w)).toBe(1);
       expect(sentEmails).toHaveLength(1);
+    });
+
+    it.each([['yes, let us go ahead', 'converted', 1], ['sounds nice', 'handover', 0]])('by text message, "%s": %s', async (said, detail, made) => {
+      const w = await seed({ settings: { convertMode: 'AUTO', smsEnabled: true } });
+      await prisma.aiRepMessage.create({ data: { tenantId: w.owner.tenantId, enrollmentId: w.enrollment.id, leadId: w.lead.id, channel: 'SMS', direction: 'INBOUND', status: 'RECEIVED', body: said, fromNumber: w.lead.phone, toNumber: '+14165550100', idempotencyKey: `in-${w.enrollment.id}`, createdAt: new Date(NOW.getTime() - 30 * 60_000) } });
+      brain('interested', yes);
+      answers.ai_rep_message_reply = { category: 'interested', summary: 'x', answer: null, confident: true, stopAll: false };
+      expect((await run(w)).detail).toBe(detail);
+      expect(await clients(w)).toBe(made);
+      expect(texts).toHaveLength(made);
+      expect(sentEmails).toHaveLength(0);
     });
 
     it('ASK: no client, the owner gets the lead with the exact words', async () => {
