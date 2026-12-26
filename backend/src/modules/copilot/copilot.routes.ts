@@ -14,6 +14,7 @@ import { loadEmployee } from '../../common/middleware/auth.middleware';
 import { loadDataAccess } from '../../common/middleware/data-access.middleware';
 import { requirePermission } from '../../common/middleware/permission.middleware';
 import { PERMISSIONS } from '../../common/constants/permissions';
+import { aiRateLimiter } from '../../common/middleware/rateLimiter.middleware';
 import { copilotController } from './copilot.controller';
 
 const router = Router();
@@ -25,6 +26,7 @@ router.use(loadDataAccess);
 // ── Main copilot endpoint ───────────────────────────────────────────────
 router.post('/ask',
     requirePermission(PERMISSIONS.SALES_ASSISTANT_VIEW),
+    aiRateLimiter,
     copilotController.ask.bind(copilotController),
 );
 

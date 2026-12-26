@@ -30,6 +30,8 @@ const envSchema = z.object({
   // Rate Limiting
   RATE_LIMIT_WINDOW_MS: z.string().transform(Number).default('60000'),
   RATE_LIMIT_MAX_REQUESTS: z.string().transform(Number).default('1000'),
+  // Requests open at once before new ones are told to try again (0 turns it off).
+  MAX_OPEN_REQUESTS: z.coerce.number().int().min(0).default(400),
 
   // File Upload
   MAX_FILE_SIZE: z.string().transform(Number).default('10485760'),
@@ -146,6 +148,7 @@ export const config = {
     name: parsed.data.APP_NAME,
     isProduction: parsed.data.NODE_ENV === 'production',
     isDevelopment: parsed.data.NODE_ENV === 'development',
+    maxOpenRequests: parsed.data.MAX_OPEN_REQUESTS,
   },
   database: {
     url: parsed.data.DATABASE_URL,

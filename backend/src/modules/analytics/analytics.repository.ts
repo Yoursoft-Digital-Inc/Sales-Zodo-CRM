@@ -194,6 +194,27 @@ export class AnalyticsRepository {
         };
     }
 
+    /** Paid revenue for each month, read with one query for the whole range. */
+    private async revenueByMonth(tenantId: string, months: { start: Date; end: Date }[]): Promise<number[]> {
+        const totals = months.map(() => 0);
+        if (!months.length) return totals;
+        const payments = await prisma.invoicePayment.groupBy({
+            by: ['paymentDate'],
+            where: {
+                tenantId,
+                status: { in: ['SUCCESSFUL', 'PAID'] },
+                paymentDate: { gte: months[0].start, lte: months[months.length - 1].end },
+            },
+            _sum: { amount: true },
+        });
+        for (const payment of payments) {
+            const at = payment.paymentDate;
+            const index = at ? months.findIndex((month) => at >= month.start && at <= month.end) : -1;
+            if (index >= 0) totals[index] += Number(payment._sum.amount) || 0;
+        }
+        return totals.map((total) => Math.round(total * 100) / 100);
+    }
+
     // ── Monthly Revenue Trends (last 6 months) ────────────────────────────
 
     async getMonthlyRevenueTrend(tenantId: string) {
@@ -207,21 +228,8 @@ export class AnalyticsRepository {
             months.push({ label, start, end });
         }
 
-        const results = await Promise.all(
-            months.map(async (m) => {
-                const agg = await prisma.invoicePayment.aggregate({
-                    where: {
-                        tenantId,
-                        status: { in: ['SUCCESSFUL', 'PAID'] },
-                        paymentDate: { gte: m.start, lte: m.end },
-                    },
-                    _sum: { amount: true },
-                });
-                return { month: m.label, revenue: Number(agg._sum.amount) || 0 };
-            }),
-        );
-
-        return results;
+        const revenue = await this.revenueByMonth(tenantId, months);
+        return months.map((m, i) => ({ month: m.label, revenue: revenue[i] }));
     }
 
     // ── Expense Stats ─────────────────────────────────────────────────────
@@ -426,15 +434,7 @@ export class AnalyticsRepository {
         }
 
         // Revenue from actual payments
-        const revenueResults = await Promise.all(
-            months.map(async (m) => {
-                const agg = await prisma.invoicePayment.aggregate({
-                    where: { tenantId, status: { in: ['SUCCESSFUL', 'PAID'] }, paymentDate: { gte: m.start, lte: m.end } },
-                    _sum: { amount: true },
-                });
-                return Number(agg._sum.amount) || 0;
-            }),
-        );
+        const revenueResults = await this.revenueByMonth(tenantId, months);
 
         // Target: average contractValue of completed projects / month as estimate
         const completedProjects = await prisma.project.findMany({
@@ -803,52 +803,79 @@ export class AnalyticsRepository {
         const dealWhere = this.dealWhere(tenantId, query);
         const leadWhere = this.leadWhere(tenantId, query);
         const reps = await prisma.employee.findMany({ where: { tenantId, isActive: true, ...(repId ? { id: repId } : {}) }, select: { id: true, user: { select: { firstName: true, lastName: true, email: true } } } });
-        const rows = await Promise.all(reps.map(async (rep) => {
-            const repDealWhere: Prisma.ProjectWhereInput = { ...dealWhere, OR: [{ salesRepId: rep.id }, { dealOwnerId: rep.id }] };
-            const [leadsAssigned, calls, emails, meetings, tasksCompleted, overdueTasks, qualifiedLeads, deals] = await Promise.all([
-                prisma.lead.count({ where: { ...leadWhere, assignedToId: rep.id } }),
-                prisma.salesCall.count({ where: { tenantId, callerId: rep.id, ...this.scopedDate(query) } }),
-                prisma.email.count({ where: { tenantId, sentById: rep.id, ...this.scopedDate(query) } }),
-                prisma.calendarEvent.count({ where: { tenantId, createdById: rep.id, ...this.scopedDate(query) } }),
-                prisma.task.count({ where: { tenantId, assignedToId: rep.id, status: { in: ['DONE', 'COMPLETED'] }, ...this.scopedDate(query) } }),
-                prisma.task.count({ where: { tenantId, assignedToId: rep.id, dueDate: { lt: new Date() }, status: { notIn: ['DONE', 'COMPLETED', 'CANCELLED'] } } }),
-                prisma.lead.count({ where: { ...leadWhere, assignedToId: rep.id, status: 'QUALIFIED' } }),
-                prisma.project.findMany({ where: repDealWhere, select: { dealStatus: true, status: true, dealValue: true, expectedDealValue: true, contractValue: true, budget: true, total: true } }),
-            ]);
-            const won = deals.filter((deal) => String(deal.dealStatus).toLowerCase() === 'won' || deal.status === 'COMPLETED');
-            const lost = deals.filter((deal) => String(deal.dealStatus).toLowerCase() === 'lost' || deal.status === 'CANCELLED');
+        const repIds = reps.map((rep) => rep.id);
+        const created = this.scopedDate(query);
+        const tally = (rows: Array<{ _count: number } & Record<string, unknown>>, key: string) =>
+            new Map(rows.map((row) => [row[key] as string, row._count]));
+        // One query per measure for the whole team, however many reps there are.
+        const [leads, qualified, calls, emails, meetings, completed, overdue, deals] = await Promise.all([
+            prisma.lead.groupBy({ by: ['assignedToId'], where: { ...leadWhere, assignedToId: { in: repIds } }, _count: true }),
+            prisma.lead.groupBy({ by: ['assignedToId'], where: { ...leadWhere, assignedToId: { in: repIds }, status: 'QUALIFIED' }, _count: true }),
+            prisma.salesCall.groupBy({ by: ['callerId'], where: { tenantId, callerId: { in: repIds }, ...created }, _count: true }),
+            prisma.email.groupBy({ by: ['sentById'], where: { tenantId, sentById: { in: repIds }, ...created }, _count: true }),
+            prisma.calendarEvent.groupBy({ by: ['createdById'], where: { tenantId, createdById: { in: repIds }, ...created }, _count: true }),
+            prisma.task.groupBy({ by: ['assignedToId'], where: { tenantId, assignedToId: { in: repIds }, status: { in: ['DONE', 'COMPLETED'] }, ...created }, _count: true }),
+            prisma.task.groupBy({ by: ['assignedToId'], where: { tenantId, assignedToId: { in: repIds }, dueDate: { lt: new Date() }, status: { notIn: ['DONE', 'COMPLETED', 'CANCELLED'] } }, _count: true }),
+            prisma.project.findMany({
+                where: { ...dealWhere, OR: [{ salesRepId: { in: repIds } }, { dealOwnerId: { in: repIds } }] },
+                select: { salesRepId: true, dealOwnerId: true, dealStatus: true, status: true, dealValue: true, expectedDealValue: true, contractValue: true, budget: true, total: true },
+            }),
+        ]);
+        const leadsByRep = tally(leads, 'assignedToId');
+        const qualifiedByRep = tally(qualified, 'assignedToId');
+        const callsByRep = tally(calls, 'callerId');
+        const emailsByRep = tally(emails, 'sentById');
+        const meetingsByRep = tally(meetings, 'createdById');
+        const completedByRep = tally(completed, 'assignedToId');
+        const overdueByRep = tally(overdue, 'assignedToId');
+        const dealsByRep = new Map<string, typeof deals>(repIds.map((id) => [id, []]));
+        for (const deal of deals) {
+            // A deal counts once for its rep and once for a different owner.
+            for (const id of new Set([deal.salesRepId, deal.dealOwnerId])) if (id) dealsByRep.get(id)?.push(deal);
+        }
+        const rows = reps.map((rep) => {
+            const repDeals = dealsByRep.get(rep.id) || [];
+            const won = repDeals.filter((deal) => String(deal.dealStatus).toLowerCase() === 'won' || deal.status === 'COMPLETED');
+            const lost = repDeals.filter((deal) => String(deal.dealStatus).toLowerCase() === 'lost' || deal.status === 'CANCELLED');
             const decided = won.length + lost.length;
             return {
                 id: rep.id,
                 name: `${rep.user.firstName} ${rep.user.lastName}`.trim() || rep.user.email,
-                leadsAssigned,
-                calls,
-                emails,
-                meetings,
-                tasksCompleted,
-                overdueTasks,
-                qualifiedLeads,
+                leadsAssigned: leadsByRep.get(rep.id) || 0,
+                calls: callsByRep.get(rep.id) || 0,
+                emails: emailsByRep.get(rep.id) || 0,
+                meetings: meetingsByRep.get(rep.id) || 0,
+                tasksCompleted: completedByRep.get(rep.id) || 0,
+                overdueTasks: overdueByRep.get(rep.id) || 0,
+                qualifiedLeads: qualifiedByRep.get(rep.id) || 0,
                 dealsWon: won.length,
                 dealsLost: lost.length,
                 revenueClosed: Math.round(won.reduce((sum, deal) => sum + this.dealValue(deal), 0) * 100) / 100,
                 winRate: decided ? Math.round((won.length / decided) * 1000) / 10 : 0,
             };
-        }));
+        });
         return rows.sort((a, b) => b.revenueClosed - a.revenueClosed);
     }
 
     async getSalesSourcePerformance(tenantId: string, query: AnalyticsQueryDto & Record<string, any> = {}) {
         const sources = await prisma.leadSource.findMany({ where: { tenantId, ...(this.sourceId(query) ? { id: this.sourceId(query) } : {}) }, select: { id: true, name: true } });
-        const rows = await Promise.all(sources.map(async (source) => {
-            const leadWhere = { ...this.leadWhere(tenantId, query), leadSourceId: source.id };
-            const [leads, qualified, wonDeals] = await Promise.all([
-                prisma.lead.count({ where: leadWhere }),
-                prisma.lead.count({ where: { ...leadWhere, status: 'QUALIFIED' } }),
-                prisma.project.findMany({ where: { ...this.dealWhere(tenantId, query), sourceId: source.id, OR: [{ dealStatus: { equals: 'Won', mode: 'insensitive' } }, { status: 'COMPLETED' }] }, select: { dealValue: true, expectedDealValue: true, contractValue: true, budget: true, total: true } }),
-            ]);
+        const sourceIds = sources.map((source) => source.id);
+        const leadWhere = { ...this.leadWhere(tenantId, query), leadSourceId: { in: sourceIds } };
+        const [leadCounts, qualifiedCounts, wonDeals] = await Promise.all([
+            prisma.lead.groupBy({ by: ['leadSourceId'], where: leadWhere, _count: true }),
+            prisma.lead.groupBy({ by: ['leadSourceId'], where: { ...leadWhere, status: 'QUALIFIED' }, _count: true }),
+            prisma.project.findMany({ where: { ...this.dealWhere(tenantId, query), sourceId: { in: sourceIds }, OR: [{ dealStatus: { equals: 'Won', mode: 'insensitive' } }, { status: 'COMPLETED' }] }, select: { sourceId: true, dealValue: true, expectedDealValue: true, contractValue: true, budget: true, total: true } }),
+        ]);
+        const leadsBySource = new Map(leadCounts.map((row) => [row.leadSourceId, row._count]));
+        const qualifiedBySource = new Map(qualifiedCounts.map((row) => [row.leadSourceId, row._count]));
+        const revenueBySource = new Map<string | null, number>();
+        for (const deal of wonDeals) revenueBySource.set(deal.sourceId, (revenueBySource.get(deal.sourceId) || 0) + this.dealValue(deal));
+        const rows = sources.map((source) => {
+            const leads = leadsBySource.get(source.id) || 0;
+            const qualified = qualifiedBySource.get(source.id) || 0;
             const conversionRate = leads ? Math.round((qualified / leads) * 1000) / 10 : 0;
-            return { sourceId: source.id, sourceName: source.name, leads, qualified, conversionRate, revenue: Math.round(wonDeals.reduce((sum, deal) => sum + this.dealValue(deal), 0) * 100) / 100, lowConversion: leads >= 5 && conversionRate < 20 };
-        }));
+            return { sourceId: source.id, sourceName: source.name, leads, qualified, conversionRate, revenue: Math.round((revenueBySource.get(source.id) || 0) * 100) / 100, lowConversion: leads >= 5 && conversionRate < 20 };
+        });
         const unknownLeads = await prisma.lead.count({ where: { ...this.leadWhere(tenantId, query), leadSourceId: null } });
         if (unknownLeads) rows.push({ sourceId: '', sourceName: 'Unknown', leads: unknownLeads, qualified: 0, conversionRate: 0, revenue: 0, lowConversion: unknownLeads >= 5 });
         return rows.sort((a, b) => b.leads - a.leads);
