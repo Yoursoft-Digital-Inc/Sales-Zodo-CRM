@@ -478,4 +478,9 @@
   .pl-tpl table.table.ai-rep-stack td {
     padding: 3px 0;
   }
+  .pl-tpl table.table.ai-rep-stack tr td:first-child,
+  .pl-tpl table.table.ai-rep-stack tr td:last-child {
+    padding-left: 0;
+    padding-right: 0;
+  }
 }
