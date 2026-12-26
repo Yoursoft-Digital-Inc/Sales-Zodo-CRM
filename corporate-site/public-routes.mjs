@@ -1,5 +1,4 @@
-import { posts, tutorials } from "./launch/articles.mjs";
-import { frenchRoutes } from "./launch/french-routes.mjs";
+// This file has no imports: the publish step copies it to the server on its own.
 
 // Only marketing routes belong here; CRM, authentication and customer links stay in the SPA.
 export const publicRoutes = new Map([
@@ -15,12 +14,12 @@ export const publicRoutes = new Map([
       [`/${route}`, `${route}/index.html`],
       [`/${route}/`, `${route}/index.html`],
     ]),
-  // Articles and tutorials get their addresses from the list of texts.
-  ...[...posts.map((post) => `blog/${post.slug}`), ...tutorials.map((tutorial) => `tutorials/${tutorial.slug}`)].flatMap((route) => [
-    [`/${route}`, `${route}/index.html`],
-    [`/${route}/`, `${route}/index.html`],
-  ]),
-  ...frenchRoutes.map((route) => (route === "/" ? "fr" : `fr${route}`)).flatMap((route) => [
+  // Articles, tutorials and French pages. test-routing.mjs checks these against the pages themselves.
+  ...[
+    "blog/how-fast-to-answer-a-new-lead", "blog/sales-follow-up-schedule", "blog/whatsapp-for-sales-canada-consent", "blog/spreadsheet-to-crm", "blog/what-an-ai-sales-agent-should-do",
+    "tutorials/import-leads", "tutorials/lead-form-on-your-website", "tutorials/set-up-your-pipeline", "tutorials/connect-your-mailbox", "tutorials/ai-sales-rep-with-approval", "tutorials/publish-your-booking-page", "tutorials/send-a-proposal-for-signature", "tutorials/send-an-invoice-and-record-a-payment",
+    "fr", "fr/product", "fr/features", "fr/features/automation", "fr/features/ai-sales-rep", "fr/features/whatsapp-sms-calls", "fr/features/leads", "fr/features/deals", "fr/features/meeting-booking", "fr/features/proposals", "fr/features/invoices", "fr/pricing", "fr/security", "fr/about", "fr/book-demo", "fr/contact",
+  ].flatMap((route) => [
     [`/${route}`, `${route}/index.html`],
     [`/${route}/`, `${route}/index.html`],
   ]),

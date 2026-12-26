@@ -47,8 +47,8 @@ main :focus-visible{outline:3px solid var(--blue-deep);outline-offset:3px;border
 .more{font-weight:600;text-decoration:none}.more:hover{text-decoration:underline;text-underline-offset:4px}
 .label{align-self:flex-start;display:inline-block;background:var(--tint);color:var(--accent);font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:8px;padding:6px 12px;line-height:1.4}
 
-/* the site's dotted panel */
-.dots{background-color:#f6f6f6;background-image:radial-gradient(circle at center,rgb(0 0 0/.09) 1.6px,transparent 1.6px),radial-gradient(circle at 50% 50%,rgb(76 76 76/0) 20%,rgb(255 255 255/.77) 100%);background-size:8px 8px,100% 100%;border:1px solid #c9c8c8c4;border-radius:30px;margin-inline:15px;overflow:clip}
+/* a soft blue panel behind a picture */
+.dots{background:linear-gradient(#e6f0ff,#f5f9ff);border-radius:30px;margin-inline:15px;overflow:clip}
 
 /* ---------- a real CRM screen that plays ---------- */
 .crm{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:#f6f6fc;box-shadow:var(--shadow)}

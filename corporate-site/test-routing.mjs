@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
 import { publicRoutes, publicRedirects, publicFileForPath } from "./public-routes.mjs";
 import { addPublicInclude, renderPublicLocations } from "../deploy/install-public-site.mjs";
+import { launchPages, frenchPages } from "./launch/build-launch.mjs";
+import { readFile } from "node:fs/promises";
+
+// The publish step copies public-routes.mjs to the server without the rest of the folder.
+assert.doesNotMatch(await readFile(new URL("./public-routes.mjs", import.meta.url), "utf8"), /^import /m, "public-routes.mjs must work on its own");
+for (const page of [...launchPages, ...frenchPages]) assert.ok(publicRoutes.has(page) && publicRoutes.has(page === "/" ? "/" : `${page}/`), `${page} has no public address`);
 
 for (const [route, file] of publicRoutes) {
   await access(new URL(`./dist/${file}`, import.meta.url));
