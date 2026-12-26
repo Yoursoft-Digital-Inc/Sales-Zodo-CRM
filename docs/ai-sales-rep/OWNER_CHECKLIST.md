@@ -126,7 +126,7 @@ Nothing goes live until you say so. Do the steps in this order.
   - A missed request to stop (replies 1, 2, 9, 10 or 13) means **do not switch automatic sending on**.
   - A lead stopped by mistake (replies 3 or 11) loses a lead but sends nothing unwanted. Report it.
   - "Approve first" does not hold everything: you approve the first email to each lead and the email answers the AI writes,
-    but planned follow-ups and meeting messages go by themselves. So do this check before you un-pause real leads, in either
+    but planned follow-ups, meeting messages, calls, and texts and WhatsApp messages (answers too) go by themselves. So do this check before you un-pause real leads, in either
     mode.
 - [ ] **9. Test calls, text messages and WhatsApp with your own accounts and your own phone.** Connect your own accounts in
   Settings and add a test lead with your own number.

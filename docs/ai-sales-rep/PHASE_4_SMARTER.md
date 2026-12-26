@@ -1,6 +1,6 @@
 # Phase 4 — Smarter
 
-Status: **in progress** (see Progress at the end). Part of the [AI Sales Rep plan](README.md).
+Status: **built and tested on the developer's Mac (26 December 2026), not released** (see Progress at the end). Part of the [AI Sales Rep plan](README.md).
 Read [`AGENT_GUIDE.md`](AGENT_GUIDE.md) first. Needs Phase 1, and Phase 2 or 3
 (or both) live. Each part below can be built and shipped on its own, in the
 order given.

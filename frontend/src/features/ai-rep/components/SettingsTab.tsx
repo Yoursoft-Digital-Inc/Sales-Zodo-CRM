@@ -151,7 +151,7 @@ export function SettingsTab() {
       <Card d={260}>
         <CardHead title="How it works" sub="Mode, number of emails and when they go" />
         <fieldset className="wtp-pad ai-rep-form" disabled={readOnly}>
-          <FieldGroup label="Mode" hint="Approve first: you approve the first email to each lead and the answers it writes to email replies. Planned follow-ups, and calls or messages in your plan, go without asking. Autopilot: everything goes by itself.">
+          <FieldGroup label="Mode" hint="Approve first: you approve the first email to each lead and the answers it writes to email replies. Planned follow-ups, meeting times and meeting emails, calls, and texts and WhatsApp messages (answers too) go without asking. Autopilot: everything goes by itself.">
             <Segmented
               items={[{ value: "APPROVE_FIRST", label: "Approve first" }, { value: "AUTOPILOT", label: "Autopilot" }]}
               value={draft.mode}
