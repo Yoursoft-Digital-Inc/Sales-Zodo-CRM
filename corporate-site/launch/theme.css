@@ -500,7 +500,7 @@ fieldset{border:0;margin:0;padding:0}legend{font-weight:600;padding:0;margin-bot
 @media(max-width:620px){.strip{flex-direction:column;align-items:center}}
 
 /* ---------- home: one lead, from form to paid ---------- */
-.pipeline{padding-block:clamp(44px,5vw,76px);margin-inline:8px;border-radius:32px;background:linear-gradient(#e6f0ff,#f5f9ff)}
+.pipeline{overflow:clip;padding-block:clamp(44px,5vw,76px);margin-inline:8px;border-radius:32px;background:linear-gradient(#e6f0ff,#f5f9ff)}
 .pipeline .pill{background:#fff}
 .pipe{position:relative;height:470px;margin-top:8px}
 .pipe ol{list-style:none;margin:0;padding:0}
