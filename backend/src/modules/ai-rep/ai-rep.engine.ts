@@ -15,7 +15,7 @@ import { messageGuardSettings } from './ai-rep.message-engine';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
-import { outreachService } from '../ai-agent/outreach.service';
+import { isPersonalEmail, outreachService } from '../ai-agent/outreach.service';
 import { logEvent } from './ai-rep.events';
 import { assertLease, attachLease, LeaseLostError } from './ai-rep.lease';
 import { createOwnerTask, Enrollment, handOver, leadName, notifyOwner, save, stopEnrollment } from './ai-rep.actions';
@@ -1130,7 +1130,8 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   const plannedStep = plan.steps[position];
   // Approve first: nothing may go out before the owner approved the first email, so that step is not changed.
   // The first step of a re-engaged run is not changed either.
-  const fixed = (settings.mode === 'APPROVE_FIRST' && enrollment.step === 0) || (reengaged && position === 0);
+  // A call planned for the first day is the owner's choice: a new lead is phoned while they still remember asking.
+  const fixed = (settings.mode === 'APPROVE_FIRST' && enrollment.step === 0) || (reengaged && position === 0) || (plannedStep?.channel === 'CALL' && plannedStep.day === 0);
   const pointless = plannedStep?.onlyIf === 'LAST_CALL_UNANSWERED' && !(await lastCallUnanswered(enrollment));
   const channels = plannedStep && !fixed && !pointless ? await possibleChannels(enrollment, lead, settings, plan.custom, now) : [];
   // A planned channel that is not possible is skipped by its own step, with the reason; it does not become one more email.
@@ -1186,7 +1187,9 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   }
 
   // 6c. No email address (a lead worked by phone): an email step cannot happen, so it is skipped with a reason.
-  if (phoneOnly) {
+  // The same for a personal address the owner does not allow, when the lead can be phoned.
+  const personal = Boolean(email) && !settings.allowPersonalEmails && isPersonalEmail(email) && callsCanReach(settings, lead);
+  if (phoneOnly || personal) {
     const next = nextPlanAction(plan.steps, position, now);
     await save(enrollment, {
       product: enrollment.product,
@@ -1195,11 +1198,11 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       nextActionType: next.channel,
       nextActionAt: next.at,
     });
-    await logEvent(enrollment, 'SKIPPED', `AI Sales Rep skipped the email to ${leadName(lead)}: the lead has no email address, so the plan continues by phone`, {
+    await logEvent(enrollment, 'SKIPPED', `AI Sales Rep skipped the email to ${leadName(lead)}: ${personal ? 'it is a personal address, and those are switched off in Settings' : 'the lead has no email address'}, so the plan continues by phone`, {
       channel: 'EMAIL',
-      metadata: { reason: 'no_email' },
+      metadata: { reason: personal ? 'personal_email' : 'no_email' },
     });
-    return { outcome: 'skipped', detail: 'no_email' };
+    return { outcome: 'skipped', detail: personal ? 'personal_email' : 'no_email' };
   }
 
   // 7. Guard. This first check only reads the tenant's daily limit (a used-up

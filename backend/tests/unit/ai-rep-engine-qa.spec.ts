@@ -62,6 +62,7 @@ jest.mock('../../src/modules/ai-rep/ai-rep.writer', () => ({
 }));
 jest.mock('../../src/modules/ai-rep/ai-rep.events', () => ({ logEvent: (...a: unknown[]) => logEvent(...a) }));
 jest.mock('../../src/modules/ai-agent/outreach.service', () => ({
+  isPersonalEmail: () => false,
   outreachService: { isSuppressed: (...a: unknown[]) => isSuppressed(...a), suppress: (...a: unknown[]) => suppress(...a) },
 }));
 jest.mock('../../src/modules/notifications/notifications.service', () => ({

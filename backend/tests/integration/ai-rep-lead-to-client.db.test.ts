@@ -416,6 +416,19 @@ d('AI Sales Rep: from lead to client', () => {
       expect(calls).toHaveLength(1);
     });
 
+    it('the first-day call is not put off by the thinking step', async () => {
+      answers.ai_rep_next_contact = (q: any) => (String(q.user).includes('Planned next: CALL') ? { move: 'WAIT', wait_days: 5, thinking: 'too soon', focus: '' } : { move: 'EMAIL', wait_days: 0, thinking: 'start', focus: '' });
+      await first();
+      expect(calls).toHaveLength(1);
+    });
+
+    it('a personal address that may not be emailed: the lead is still phoned', async () => {
+      const w = await first({ allowPersonalEmails: false }, { email: `priya.qa.${n}@gmail.com` });
+      expect(sentEmails).toHaveLength(0);
+      expect(calls).toHaveLength(1);
+      expect((await events(w, 'SKIPPED'))[0].summary).toContain('personal address');
+    });
+
     it('with the consent switch on, only the email goes out', async () => {
       const w = await first({ requireCallConsent: true });
       expect(sentEmails).toHaveLength(1);
