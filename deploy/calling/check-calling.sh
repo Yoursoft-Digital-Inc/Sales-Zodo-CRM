@@ -11,5 +11,4 @@ echo "of these with a working number: $(q "select count(distinct o.id) from \"Or
 echo "of these that ever made a call: $(q "select count(distinct o.id) from \"Organization\" o join outbound_calls c on c.\"organizationId\"=o.id where o.\"externalTenantId\" is not null")"
 echo "calls in the last 7 days: $(q "select count(*) from outbound_calls where \"createdAt\">now()-interval '7 days'")"
 echo "calls running now: $(q "select count(*) from call_sessions where \"disconnectedAt\" is null and \"createdAt\">now()-interval '1 hour'")"
-echo "chosen voices of agents of CRM businesses: $(q "select string_agg(v||' '||n, ', ') from (select a.voice v, count(*) n from \"Agent\" a join \"Organization\" o on o.id=a.\"organizationId\" where o.\"externalTenantId\" is not null group by 1) t")"
 df -h / | tail -1; free -m | sed -n 2p; date -u; echo 'done: nothing was changed'
