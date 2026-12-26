@@ -386,7 +386,7 @@ export interface CallingReadiness {
   callVoice?: CallVoice | null;
 }
 
-/** cedar is heard as male, marin as female. */
+/** cedar is heard as male. marin (female) can no longer be chosen, but may still be saved for a business. */
 export type CallVoice = "cedar" | "marin";
 
 export interface CallingStatus {

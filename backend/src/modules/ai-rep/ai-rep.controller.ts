@@ -15,7 +15,7 @@ import { getSettings, knowledgeReady, suggestedProducts, updateSettings } from '
 import * as messages from './ai-rep.messages';
 import { getMessagingStatus, removeMessagingConnection, saveMessagingConnection, verifySendersOwnership } from './messaging/messaging-connection';
 import { getMetaStatus, removeMetaConnection, rotateMetaVerifyToken, saveMetaConnection, setWhatsAppProvider, syncMetaTemplates, testMetaConnection } from './messaging/meta-connection';
-import { CALL_VOICES, connectNumber, disconnectNumber, getProvisioningStatus, setCallVoice, testCall, turnOffCalling, turnOnCalling } from './voice/voice-provisioning';
+import { SELECTABLE_CALL_VOICES, connectNumber, disconnectNumber, getProvisioningStatus, setCallVoice, testCall, turnOffCalling, turnOnCalling } from './voice/voice-provisioning';
 import { ENROLLMENT_STATUSES, TEMPLATE_PURPOSES } from './ai-rep.types';
 
 const idSchema = z.string().uuid();
@@ -77,7 +77,7 @@ const connectNumberSchema = z.object({
     phoneNumber: z.string().trim().min(1).max(40),
     useSmsAccount: z.boolean().optional(),
 }).strict();
-const callVoiceSchema = z.object({ voice: z.enum(CALL_VOICES) }).strict();
+const callVoiceSchema = z.object({ voice: z.enum(SELECTABLE_CALL_VOICES) }).strict();
 const testCallSchema = z.object({ to: z.string().trim().min(1).max(40) }).strict();
 
 const channelSchema = z.enum(['SMS', 'WHATSAPP']);

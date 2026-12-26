@@ -197,9 +197,12 @@ export interface CallingReadiness {
   callVoice: CallVoice | null;
 }
 
-/** cedar is heard as male (the default), marin as female. */
+/** What the platform may report: cedar is heard as male (the default), marin as female (saved before the female choice was removed). */
 export const CALL_VOICES = ['cedar', 'marin'] as const;
 export type CallVoice = (typeof CALL_VOICES)[number];
+/** What may be chosen: the AI speaks with a male voice only. */
+export const SELECTABLE_CALL_VOICES = ['cedar'] as const;
+export type SelectableCallVoice = (typeof SELECTABLE_CALL_VOICES)[number];
 
 const cache = new Map<string, { at: number; value: CallingReadiness | null }>();
 export const clearReadinessCache = (tenantId?: string): void => {
@@ -487,8 +490,8 @@ export async function disconnectNumber(tenantId: string) {
   return { disconnected: answer.body.disconnected === true, webhooksRestored: answer.body.webhooksRestored === true };
 }
 
-/** The male or female voice of this business's AI calls. It is stored on the calling platform and used from the next call. */
-export async function setCallVoice(tenantId: string, voice: CallVoice) {
+/** The voice of this business's AI calls (male only). It is stored on the calling platform and used from the next call. */
+export async function setCallVoice(tenantId: string, voice: SelectableCallVoice) {
   const server = requireServer();
   await withTenantLock(tenantId, 'calling', async () => {
     try {

@@ -391,19 +391,24 @@ describe("AI calling card", () => {
     await click(button("Connect number"));
     expect(api.connectCallNumber).toHaveBeenCalledWith({ phoneNumber: "+14165550199", useSmsAccount: true });
   });
-  it("offers the male or female voice only when the calling service has the choice, and saves it", async () => {
+  it("has a male voice only, with no Female option", async () => {
     const ready = { canPlaceCalls: true, hasOutboundNumber: true, outboundNumber: "+14******0199", plan: "STARTER", trialEndsAt: null, problems: [], twilioAccountSid: null };
-    api.callingStatus.mockResolvedValue(calling({ readiness: { ...ready, callVoice: "cedar" } }));
     api.setCallVoice.mockResolvedValue({});
+    api.callingStatus.mockResolvedValue(calling({ readiness: { ...ready, callVoice: "cedar" } }));
     await mount();
     const group = host.querySelector('[aria-label="AI voice"]') as HTMLElement;
-    const [male, female] = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-    expect([male.textContent, male.getAttribute("aria-checked")]).toEqual(["Male", "true"]);
-    expect([female.textContent, female.getAttribute("aria-checked")]).toEqual(["Female", "false"]);
-    await click(male);
-    expect(api.setCallVoice).not.toHaveBeenCalled();
-    await click(female);
-    expect(api.setCallVoice).toHaveBeenCalledWith("marin");
+    expect(group.textContent).toBe("Male");
+    expect(group.querySelector("button")).toBeNull();
+    expect(text()).not.toContain("Female");
+  });
+  it("a business saved with the old female voice can change to the male voice", async () => {
+    const ready = { canPlaceCalls: true, hasOutboundNumber: true, outboundNumber: "+14******0199", plan: "STARTER", trialEndsAt: null, problems: [], twilioAccountSid: null };
+    api.setCallVoice.mockResolvedValue({});
+    api.callingStatus.mockResolvedValue(calling({ readiness: { ...ready, callVoice: "marin" } }));
+    await mount();
+    expect(text()).not.toContain("Female");
+    await click(button("Change to the male voice"));
+    expect(api.setCallVoice).toHaveBeenCalledWith("cedar");
   });
   it("shows no voice choice with an older calling service", async () => {
     api.callingStatus.mockResolvedValue(calling());

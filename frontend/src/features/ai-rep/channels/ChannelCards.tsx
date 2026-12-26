@@ -6,7 +6,7 @@ import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/use-toast";
 import { aiRepApi } from "../services/ai-rep-service";
 import { errorText } from "../ai-rep-format";
-import type { AiRepSettings, CallingStatus, CallVoice, MessagingConnection, MetaStatus, WhatsAppTemplate } from "../types";
+import type { AiRepSettings, CallingStatus, MessagingConnection, MetaStatus, WhatsAppTemplate } from "../types";
 import { useAiRepAction } from "../components/useAiRep";
 import { FieldGroup } from "../components/FieldGroup";
 import { TemplateUse } from "../components/TemplateUse";
@@ -414,7 +414,7 @@ export function CallingCard({ admin, query, twilio, line }: { admin: boolean; qu
       ? { tone: "amber", text: out.message || "The platform did not confirm that a call was started. Check the readiness list and try again." }
       : { tone: "green", text: "The test call is on its way. Answer your phone." });
   }, onError: () => toast({ title: "Test call failed", variant: "destructive" }) });
-  const voice = useAiRepAction((v: CallVoice) => aiRepApi.setCallVoice(v), "Voice changed", { failed: "Could not change the voice" });
+  const voice = useAiRepAction((v: "cedar") => aiRepApi.setCallVoice(v), "Voice changed", { failed: "Could not change the voice" });
   const hasSms = Boolean(st?.smsTwilioAccount) || Boolean(twilio && twilio.connected && twilio.hasAuthToken);
   const numOk = E164(num);
   const credsOk = useSms ? hasSms : SID_OK(sid) && token.trim().length >= 16;
@@ -484,13 +484,10 @@ export function CallingCard({ admin, query, twilio, line }: { admin: boolean; qu
 
                 {r?.callVoice ? (
                   <FieldGroup label="AI voice" hint="Used from the next call. Make a test call below to hear it.">
-                    <div className="ai-rep-plan-actions" role="radiogroup" aria-label="AI voice">
-                      {([["cedar", "Male"], ["marin", "Female"]] as const).map(([v, label]) => {
-                        const chosen = (voice.isPending ? voice.variables : r.callVoice) === v;
-                        return (
-                          <button key={v} type="button" role="radio" aria-checked={chosen} className={`btn ${chosen ? "accent" : "outline"} sm`} disabled={!admin || voice.isPending} title={admin ? undefined : NOT_ADMIN} onClick={() => { if (!chosen) voice.mutate(v); }}>{label}</button>
-                        );
-                      })}
+                    <div className="ai-rep-plan-actions" role="group" aria-label="AI voice">
+                      {r.callVoice === "cedar"
+                        ? <span>Male</span>
+                        : <button type="button" className="btn outline sm" disabled={!admin || voice.isPending} title={admin ? undefined : NOT_ADMIN} onClick={() => voice.mutate("cedar")}>{voice.isPending ? "Changing…" : "Change to the male voice"}</button>}
                     </div>
                   </FieldGroup>
                 ) : null}
