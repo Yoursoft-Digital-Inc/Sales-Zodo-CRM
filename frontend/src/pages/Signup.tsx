@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { AuthShowcase } from "@/components/auth/AuthShowcase";
 import { OtpInput } from "@/components/signup/OtpInput";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -142,13 +143,21 @@ export default function SignupPage() {
           : "No code sent yet";
 
   return (
-    <PublicV2Shell>
-      <div className="relative min-h-screen overflow-hidden bg-hero-bg px-4 py-8">
-        <div className="pointer-events-none absolute -right-40 -top-40 h-96 w-96 rounded-full bg-accent/5 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-40 -left-40 h-96 w-96 rounded-full bg-accent/5 blur-3xl" />
+    <PublicV2Shell className="signup-blue">
+      {/* The plan cards need the full width, so the panel steps aside there. */}
+      <div className={cn("min-h-screen bg-hero-bg", wizard.step !== 4 && "lg:grid lg:grid-cols-2")}>
+        {wizard.step !== 4 ? (
+          <div className="hidden lg:sticky lg:top-0 lg:grid lg:h-screen">
+            <AuthShowcase
+              title={<>Try ZODO Sales<br /><span>free for 14 days</span></>}
+              text="Set up your workspace in five short steps."
+              points={["No credit card needed", "We move your data in for free", "Stop whenever you like"]}
+            />
+          </div>
+        ) : null}
 
-        <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="relative z-10 flex w-full flex-col items-center">
-          <Link className="mb-8" to="/">
+        <div className="flex w-full flex-col items-center px-4 py-8 lg:justify-center">
+          <Link className={cn("mb-8", wizard.step !== 4 && "lg:hidden")} to="/">
             <BrandLogo size="lg" />
           </Link>
 
@@ -565,7 +574,7 @@ export default function SignupPage() {
               </motion.div>
             </AnimatePresence>
           </div>
-        </motion.div>
+        </div>
       </div>
     </PublicV2Shell>
   );

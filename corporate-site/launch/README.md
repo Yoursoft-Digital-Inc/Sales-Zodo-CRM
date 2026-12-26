@@ -1,6 +1,6 @@
 # Sales launch website
 
-The new public website for sales.zodo.ca: 14 pages in the look of the live site, with the same header and footer.
+The new public website for sales.zodo.ca: 32 pages in the look of the live site. The menu, the home page's hero and the footer are the live ones, apart from two changes the owner asked for in the hero: a new AI banner, and "Proudly Canadian" moved to a readable line below it.
 
 ## Warning: merging publishes it
 
@@ -10,17 +10,20 @@ Any push to `main` that changes `corporate-site/**`, `deploy/install-public-site
 
 | Address | What happens |
 | --- | --- |
-| `/`, `/pricing`, `/book-demo`, `/contact` | New page. Demo booking and the contact form use the same server calls as before |
-| `/features`, 8 pages under `/features/`, `/security` | New |
-| `/product`, `/solutions`, `/demo` and the 5 `/product/...` pages | Permanent redirect to the matching new page |
-| `/about`, `/blog`, `/whats-new`, `/privacy-policy`, `/terms-of-service` | Same pages. Links go to the new addresses, and the old drawn dashboard on About and Blog is now a real screen |
-| `/login`, `/signup`, every CRM screen and customer link | Not touched |
+| `/`, `/product`, `/pricing`, `/book-demo`, `/contact`, `/about`, `/blog`, `/whats-new` | New page. Demo booking and the contact form use the same server calls as before |
+| `/features`, 8 pages under `/features/`, `/security`, 5 articles under `/blog/`, `/tutorials` and 8 tutorials | New |
+| `/solutions`, `/demo` and the 5 older `/product/...` pages | Permanent redirect to the matching new page |
+| `/privacy-policy`, `/terms-of-service` | Same text |
+| `/login`, `/signup` | New look in `frontend/`, same fields and steps. They go live with the next CRM release, not with the website |
+| Every other CRM screen and customer link | Not touched |
 
 The older pages are still in `corporate-site/reference/`, so going back means reverting one merge.
 
 ## Where things are
 
-- `pages.mjs`: all the text, titles and descriptions
+- `home.mjs`: the middle of the home page, and the two hero changes
+- `pages.mjs`: features, pricing and security, with titles and descriptions
+- `library.mjs`: product tour, blog, tutorials, What's New and About. `articles.mjs` holds the articles; add one there and it gets its own page
 - `demos.mjs`: the interactive examples
 - `screen.mjs` and `screens.json`: the CRM screens that play. `screens.json` says where the parts of each picture are and what happens on it
 - `theme.css`: the look. The header and footer styles are copied from the site's own stylesheet during the build

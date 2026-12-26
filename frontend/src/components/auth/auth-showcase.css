@@ -1,0 +1,38 @@
+.auth-showcase {
+  /* Global page-title rules colour h1 with --pl-ink, which turns light in dark mode. This panel is always light. */
+  --pl-ink: #0f172a;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fafafa radial-gradient(#dcdfe4 1px, transparent 1.2px) 0 0 / 9px 9px;
+  border-right: 1px solid #e2e8f0;
+  color: #4b5563;
+}
+.auth-showcase-text { padding: 34px 44px 26px; }
+.auth-showcase-logo { height: 36px; width: auto; display: block; margin-bottom: 26px; }
+.auth-showcase h1 { margin: 0; font-size: 34px; font-weight: 700; line-height: 1.14; letter-spacing: -0.025em; color: #0f172a; }
+.auth-showcase h1 span { color: #2563eb; }
+.auth-showcase-text p { margin: 12px 0 0; max-width: 440px; font-size: 16px; line-height: 1.55; }
+.auth-showcase ul { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 8px; font-size: 15px; font-weight: 500; color: #1f2937; }
+.auth-showcase li { position: relative; padding-left: 26px; }
+.auth-showcase li::before { content: ""; position: absolute; left: 2px; top: 0.35em; width: 11px; height: 6px; border: solid #2563eb; border-width: 0 0 2.5px 2.5px; transform: rotate(-45deg); }
+/* The picture fills what is left, and never makes the page taller. */
+.auth-showcase-stage { flex: 1 1 0; min-height: 200px; overflow: hidden; padding: 4px 0 0 44px; }
+.auth-showcase-screen { display: block; width: 118%; max-width: none; height: auto; border: 1px solid #e2e8f0; border-radius: 16px; box-shadow: 0 18px 44px rgb(15 23 42 / 0.14); }
+.auth-showcase-canada { position: relative; margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 14px 44px; background: #fff; border-top: 1px solid #e2e8f0; font-size: 14.5px; }
+.auth-showcase-canada svg { width: 20px; height: 24px; fill: #ee1c25; }
+.auth-showcase-canada strong { color: #111827; }
+@media (max-height: 760px) {
+  .auth-showcase-text { padding: 22px 36px 18px; }
+  .auth-showcase-logo { height: 30px; margin-bottom: 14px; }
+  .auth-showcase h1 { font-size: 28px; }
+  .auth-showcase ul { margin-top: 12px; }
+}
+
+/* The public site's blue on the sign-up form. */
+.public-v2-theme.signup-blue {
+  --accent: 221 83% 53%;
+  --ring: 221 83% 53%;
+  --badge-orange: 221 83% 53%;
+}

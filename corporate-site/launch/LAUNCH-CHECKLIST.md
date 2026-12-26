@@ -4,6 +4,21 @@ The website describes these features as working. On 26 December 2026 the code di
 
 "AI" below means `backend/src/modules/ai-rep`. Paths start at `backend/src/modules` unless they say otherwise.
 
+## Details to fill in
+
+These are placeholders, or facts that could not be found. Your answers go in the file named.
+
+| What | Now on the site | Where to change it |
+| --- | --- | --- |
+| Prices | Placeholders: $149, $249 and $399 a month | `PLANS` in `launch/pages.mjs`, "start at $149" in the same file, and the price check in `test-build.mjs` |
+| Phone, address, support hours, legal company name | Left out. The company website could not be read, and the number in the old files is a dummy | `about` in `launch/library.mjs`, Contact in `launch/build-launch.mjs` |
+| Refunds | "Yes. Write to us." The Terms page says fees are **non-refundable**, so the two disagree | Terms of Service, then the answer in `launch/pages.mjs` |
+| Setup | Moving data in is free. The site says to ask us what more help costs | `launch/pages.mjs`, Pricing questions |
+| Stored in Canada | The main server is a Canadian host. The nightly copies and call recordings go to a storage bucket whose country is set only on the server. **Check that it is in Canada.** AI, WhatsApp, text and call companies handle data outside Canada, and the Security page says so | `S3_REGION` / endpoint in the server's `.env` |
+| Team on the About page | Left out. The six people on the old page have stock photos. Send real names and photos to bring it back | `about` in `launch/library.mjs` |
+| Canadian anti-spam and calling rules | The WhatsApp article and the consent text come from CRTC pages. Ask a lawyer before the AI makes sales calls | `launch/articles.mjs` |
+| French | Not written yet. It follows once the English text is approved, and a French speaker should check it | |
+
 ## Fix first
 
 | # | Promise | Pages | What is missing | Where |
@@ -18,7 +33,7 @@ The website describes these features as working. On 26 December 2026 the code di
 
 | # | Promise | Pages | What is missing | Where |
 | --- | --- | --- | --- | --- |
-| 6 | The AI answers on WhatsApp, by text and by phone | WhatsApp and calls, AI Sales Rep, Home, Pricing | Never tested with real messages or calls. Each customer needs a WhatsApp Business or Twilio account and approved templates. Calls also need the calling service address (`AI_VOICE_PLATFORM_URL`) | AI |
+| 6 | The AI answers on WhatsApp, by text and by phone | WhatsApp and calls, AI Sales Rep, Home, Product, What's New, Pricing | Never tested with real messages or calls. Each customer needs a WhatsApp Business or Twilio account and approved templates. Calls also need the calling service address (`AI_VOICE_PLATFORM_URL`) | AI |
 | 7 | The AI says it's an AI on calls | AI Sales Rep, WhatsApp and calls | This is set in the outside calling service. Check it there | `docs/ai-sales-rep/PHASE_2_AI_CALLS.md` |
 | 8 | Size, date and other answers are saved on the lead | WhatsApp and calls | They stay in the conversation. Only time zone, country and phone are filled in | `ai-rep/ai-rep.lead-details.ts:29` |
 
@@ -45,6 +60,9 @@ The website describes these features as working. On 26 December 2026 the code di
 | # | Promise | Pages | What is missing | Where |
 | --- | --- | --- | --- | --- |
 | 17 | No price goes out unless it's in your details | AI Sales Rep | Answers are checked. Follow-up emails only follow the instruction | `ai-rep/ai-rep.writer.ts` |
-| 18 | Custom pipelines | Pricing | Deal stages are a fixed list | `projects/projects.service.ts:45` |
+| 18 | The AI Sales Rep works every lead | AI Sales Rep, Home | It skips Gmail, Yahoo and similar addresses unless the setting is changed | `ai-rep` settings |
+| 19 | Booking page in Starter | Pricing | The booking settings are inside the AI Sales Rep, so a plan without the AI can't open them | AI Sales Rep, Settings |
+| 20 | Proposal notes stay private | Proposals | The "Notes" field is called internal, but the public signing page's data includes it. Fix this one early | `quotes/quotes.service.ts:307` |
+| 21 | Consent is recorded | WhatsApp and calls | Lead forms have no consent box yet | form builder |
 
 This list comes from reading the code, not from running every feature. Test each one in the CRM before you tick it off.
