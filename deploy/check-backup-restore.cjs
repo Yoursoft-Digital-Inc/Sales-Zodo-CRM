@@ -34,6 +34,23 @@ function serverTools() {
   return roots.find((dir) => fs.existsSync(path.join(dir, 'initdb'))) || fail('PostgreSQL server tools were not found');
 }
 
+// The server's temp folder can be a small disk of its own (or memory), so the first folder with enough room is used.
+function roomyFolder(needed) {
+  const folders = process.env.RESTORE_TMP ? [process.env.RESTORE_TMP] : [os.homedir(), '/var/tmp', os.tmpdir()];
+  const gigabytes = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  const seen = [];
+  for (const folder of folders) {
+    try {
+      fs.accessSync(folder, fs.constants.W_OK);
+      const disk = fs.statfsSync(folder);
+      const free = disk.bavail * disk.bsize;
+      if (free >= needed) return folder;
+      seen.push(gigabytes(free));
+    } catch { seen.push('not usable'); }
+  }
+  return fail(`Not enough free disk for a safe restore check: ${gigabytes(needed)} needed, found ${seen.join(', ')}`);
+}
+
 async function newestDump(client, s3, bucket) {
   const names = [];
   let token;
@@ -71,10 +88,9 @@ async function main() {
     ...(url.searchParams.get('sslmode') ? { PGSSLMODE: url.searchParams.get('sslmode') } : {}),
   };
 
-  // The socket path has a short length limit, so the folder sits directly under the temp folder.
-  const work = fs.mkdtempSync(path.join(process.env.RESTORE_TMP || os.tmpdir(), 'zrc-'));
-  const data = path.join(work, 'd');
   const bin = serverTools();
+  let work;
+  let data;
   let started = false;
   try {
     const dump = await newestDump(client, s3, env.RECORDING_S3_BUCKET);
@@ -82,9 +98,9 @@ async function main() {
     if (age > MAX_AGE_HOURS) fail(`The newest backup is ${age.toFixed(1)} hours old. Take a fresh one first`);
 
     const liveBytes = Number(run('psql', ['-XAtc', 'select pg_database_size(current_database())'], live));
-    const disk = fs.statfsSync(work);
-    const free = disk.bavail * disk.bsize;
-    if (free < liveBytes * 2 + dump.size + 3 * 1024 ** 3) fail('Not enough free disk for a safe restore check');
+    // The socket path has a short length limit, so the folder sits directly under the chosen one.
+    work = fs.mkdtempSync(path.join(roomyFolder(liveBytes * 2 + dump.size + 3 * 1024 ** 3), 'zrc-'));
+    data = path.join(work, 'd');
 
     const file = path.join(work, 'copy.dump');
     const saved = await client.send(new s3.GetObjectCommand({ Bucket: env.RECORDING_S3_BUCKET, Key: dump.key }));
@@ -120,7 +136,7 @@ async function main() {
     console.log('Restore check passed');
   } finally {
     if (started) spawnSync(path.join(bin, 'pg_ctl'), ['-D', data, '-m', 'immediate', '-w', 'stop'], { stdio: 'ignore' });
-    fs.rmSync(work, { recursive: true, force: true });
+    if (work) fs.rmSync(work, { recursive: true, force: true });
     client.destroy();
   }
 
