@@ -383,6 +383,94 @@ if renameat2(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 2) 
 PY
 }
 
+reload_api() {
+  # --kill-timeout lets the old process finish open requests (backend/src/server.ts closes within 20 s).
+  PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" COPILOT_GOOGLE_MAPS_BROWSER_PATH="$GOOGLE_MAPS_BROWSER_PATH" COPILOT_DISCOVERY_TENANTS='*' \
+    COPILOT_DISCOVERY_SOURCES='google_maps,bbb' PRODUCT_VARIANT=sales-crm \
+    pm2 reload "$PM2_APP" --interpreter "$NODE_RUNTIME" --update-env --kill-timeout 25000
+}
+
+fetch_health() {
+  curl --fail --silent --show-error --connect-timeout 5 --max-time 10 --retry 25 --retry-all-errors --retry-delay 3 --retry-max-time 90 https://salesapi.zodo.ca/api/health
+}
+
+health_is_good() {
+  "$NODE_RUNTIME" -e '
+    let body = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => { body += chunk; });
+    process.stdin.on("end", () => {
+      try {
+        const health = JSON.parse(body);
+        if (health.success !== true || health.services?.database !== "healthy") {
+          throw new Error("API or database health is not healthy");
+        }
+      } catch (error) {
+        console.error(`Invalid /api/health response: ${error.message}`);
+        process.exitCode = 1;
+      }
+    });
+  '
+}
+
+# The previous code can only run on the new database when every new migration just adds things.
+# Prints why it cannot, or nothing when it can. Anything this check does not recognise as an
+# addition counts as unsafe, and then a person decides.
+rollback_blocker() {
+  if [ ! -d "$LIVE_BACKEND_ROOT/prisma/migrations" ]; then
+    if [ -d "$RELEASE_DIR/backend/prisma/migrations" ]; then echo "the previous release has no migration list to compare"; fi
+    return 0
+  fi
+  "$NODE_RUNTIME" - "$LIVE_BACKEND_ROOT/prisma/migrations" "$RELEASE_DIR/backend/prisma/migrations" <<'JS'
+const fs = require('node:fs');
+const path = require('node:path');
+const [oldDir, newDir] = process.argv.slice(2);
+const has = (dir, name) => fs.existsSync(path.join(dir, name, 'migration.sql'));
+const added = fs.existsSync(newDir) ? fs.readdirSync(newDir).filter((name) => has(newDir, name) && !has(oldDir, name)) : [];
+for (const name of added) {
+  const sql = fs.readFileSync(path.join(newDir, name, 'migration.sql'), 'utf8')
+    .replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/'(?:[^']|'')*'/g, "''");
+  const removes = /\b(DROP|RENAME|TRUNCATE|DELETE|UPDATE\s+"?\w+"?\s+SET|SET\s+NOT\s+NULL|SET\s+DATA\s+TYPE|ALTER\s+COLUMN\s+\S+\s+TYPE)\b/i.exec(sql);
+  const required = sql.split(/[;,]/).find((part) => /\bADD\s+COLUMN\b/i.test(part) && /\bNOT\s+NULL\b/i.test(part) && !/\b(DEFAULT|GENERATED)\b/i.test(part));
+  if (removes || required) {
+    console.log(`migration ${name} changes existing data or columns`);
+    break;
+  }
+}
+JS
+}
+
+BACKEND_SWITCHED=""
+FRONTEND_SWITCHED=""
+roll_back_on_failure() {
+  local status=$?
+  trap - EXIT HUP INT TERM
+  [ "$status" -ne 0 ] || exit 0
+  [ -n "$BACKEND_SWITCHED" ] || exit "$status"
+  set +e
+  echo "Release failed; going back to the previous version." >&2
+  if [ -n "$FRONTEND_SWITCHED" ]; then
+    atomic_exchange "$FRONTEND_SWAP" "$FRONTEND_LIVE" && echo "Previous frontend assets restored." >&2
+  fi
+  local blocker
+  if ! blocker="$(rollback_blocker)"; then blocker="the migrations could not be compared"; fi
+  if [ -n "$blocker" ]; then
+    echo "AUTOMATIC ROLLBACK SKIPPED: $blocker. The new API version is still in place; the previous one is at $BACKEND_SWAP. A person must decide." >&2
+    exit "$status"
+  fi
+  if ! atomic_exchange "$BACKEND_SWAP" "$BACKEND_LIVE"; then
+    echo "ROLLBACK FAILED: the previous API version is still at $BACKEND_SWAP." >&2
+    exit "$status"
+  fi
+  if reload_api >&2 && fetch_health | health_is_good; then
+    pm2 save >&2
+    echo "ROLLED BACK: the previous version is running and healthy. The failed build stays at $BACKEND_SWAP." >&2
+  else
+    echo "ROLLBACK INCOMPLETE: previous files are back but the API is not healthy. Check it now." >&2
+  fi
+  exit "$status"
+}
+
 cd "$RELEASE_DIR/backend"
 if [ "$MIGRATION_FREE_WAIVER" = "YES" ]; then
   echo "Checking that production has no pending migrations; the waiver never applies migrations."
@@ -395,62 +483,50 @@ echo "Verifying the deployed database matches Prisma schema..."
 "$NPM_RUNTIME" run prisma:verify-schema
 
 echo "Atomically switching backend runtime assets..."
+trap roll_back_on_failure EXIT
+trap 'exit 129' HUP INT TERM
 atomic_exchange "$BACKEND_SWAP" "$BACKEND_LIVE"
+BACKEND_SWITCHED=1
 if [ "$(readlink "$BACKEND_LIVE")" != "$RELEASE_DIR/backend/dist" ]; then
   echo "Deployment failed: backend runtime did not point to the built release after exchange." >&2
   exit 1
 fi
 echo "Reloading API under the reviewed Node.js runtime..."
-if PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" COPILOT_GOOGLE_MAPS_BROWSER_PATH="$GOOGLE_MAPS_BROWSER_PATH" COPILOT_DISCOVERY_TENANTS='*' \
-  COPILOT_DISCOVERY_SOURCES='google_maps,bbb' PRODUCT_VARIANT=sales-crm \
-  pm2 reload "$PM2_APP" --interpreter "$NODE_RUNTIME" --update-env; then
+if reload_api; then
   :
 else
   status=$?
-  echo "Deployment failed: PM2 reload failed; previous backend assets remain at $BACKEND_SWAP. Assess migration compatibility before rollback." >&2
+  echo "Deployment failed: PM2 reload failed." >&2
   exit "$status"
 fi
 if ! CURRENT_PM2_CWD="$(pm2_cwd "$NODE_RUNTIME")" || [ "$CURRENT_PM2_CWD" != "$PM2_CWD" ]; then
-  echo "Deployment failed: PM2 runtime verification failed; previous backend assets remain at $BACKEND_SWAP." >&2
+  echo "Deployment failed: PM2 runtime verification failed." >&2
   exit 1
 fi
 echo "Checking production API and database health..."
-if ! HEALTH_RESPONSE="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 10 --retry 25 --retry-all-errors --retry-delay 3 --retry-max-time 90 https://salesapi.zodo.ca/api/health)"; then
+if ! HEALTH_RESPONSE="$(fetch_health)"; then
   echo "Deployment failed: https://salesapi.zodo.ca/api/health did not return a successful HTTP response after reload." >&2
   exit 1
 fi
-if ! printf '%s' "$HEALTH_RESPONSE" | "$NODE_RUNTIME" -e '
-  let body = "";
-  process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (chunk) => { body += chunk; });
-  process.stdin.on("end", () => {
-    try {
-      const health = JSON.parse(body);
-      if (health.success !== true || health.services?.database !== "healthy") {
-        throw new Error("API or database health is not healthy");
-      }
-    } catch (error) {
-      console.error(`Invalid /api/health response: ${error.message}`);
-      process.exitCode = 1;
-    }
-  });
-'; then
+if ! printf '%s' "$HEALTH_RESPONSE" | health_is_good; then
   echo "Deployment failed: https://salesapi.zodo.ca/api/health reported an unhealthy API or database after reload." >&2
   exit 1
 fi
 
 echo "Atomically publishing frontend after API health..."
 atomic_exchange "$FRONTEND_SWAP" "$FRONTEND_LIVE"
+FRONTEND_SWITCHED=1
 if [ "$(readlink "$FRONTEND_LIVE")" != "$RELEASE_DIR/frontend/dist" ]; then
   echo "Deployment failed: frontend assets did not point to the built release after exchange." >&2
   exit 1
 fi
 echo "Checking production login page..."
 if ! curl --fail --silent --show-error --connect-timeout 5 --max-time 10 --retry 2 --retry-delay 2 https://sales.zodo.ca/login >/dev/null; then
-  echo "Deployment failed: login page is unavailable; restoring previous frontend assets." >&2
-  atomic_exchange "$FRONTEND_SWAP" "$FRONTEND_LIVE"
+  echo "Deployment failed: login page is unavailable." >&2
   exit 1
 fi
+# The new version is live and checked; nothing after this line undoes it.
+trap - EXIT HUP INT TERM
 pm2 save
 echo "Previous backend assets retained at $BACKEND_SWAP"
 echo "Previous frontend assets retained at $FRONTEND_SWAP"
