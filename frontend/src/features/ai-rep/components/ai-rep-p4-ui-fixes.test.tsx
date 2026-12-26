@@ -12,8 +12,9 @@ const api = vi.hoisted(() => ({
   gaps: vi.fn(), answerGap: vi.fn(), dismissGap: vi.fn(), restoreGap: vi.fn(),
 }));
 const confirm = vi.hoisted(() => vi.fn());
+const toast = vi.hoisted(() => vi.fn());
 vi.mock("../services/ai-rep-service", () => ({ aiRepApi: api }));
-vi.mock("@/components/ui/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
+vi.mock("@/components/ui/use-toast", () => ({ useToast: () => ({ toast }) }));
 vi.mock("@/components/ui/confirm-dialog", () => ({ confirmDialog: confirm }));
 vi.mock("@/hooks/usePermissionAccess", () => ({ usePermissionSnapshot: () => ({ isOwnerOrAdmin: true, permissions: [] }), useCanPerformAction: () => true }));
 vi.mock("@/pages/workspace-tpl/parts", async (original) => ({
@@ -65,6 +66,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); do
 describe("instant-save switches", () => {
   for (const [label, key] of [["Assign new leads automatically", "autoAssignNewLeads"], ["Allow personal email addresses", "allowPersonalEmails"]] as const) {
     it(`${label}: saved at once, stays focusable while saving, a repeat press is ignored`, async () => {
+      confirm.mockResolvedValue(true);
       api.updateSettings.mockReturnValue(new Promise(() => undefined));
       await render(<AISalesRep />);
       const sw = document.body.querySelector(`[role="switch"][aria-label^="${label.slice(0, 16)}"]`) as HTMLButtonElement;
@@ -78,6 +80,45 @@ describe("instant-save switches", () => {
       expect(document.activeElement).toBe(sw);
     });
   }
+});
+
+describe("switching on asks first", () => {
+  const asked = () => confirm.mock.calls[0]?.[0] as string;
+
+  for (const [label, words] of [["Assign new leads automatically", "Every new lead"], ["Allow personal email addresses", "personal address"], ["Write again to quiet leads", "one more email 60 days"]] as const) {
+    it(`${label}: says who is contacted and who approves; Cancel sends nothing and keeps focus on the switch`, async () => {
+      confirm.mockResolvedValue(false);
+      await render(<AISalesRep />);
+      const sw = toggle(label);
+      sw.focus();
+      await click(sw);
+      expect(asked()).toContain(words);
+      expect(asked()).toContain("you approve the first email to each lead");
+      expect(api.updateSettings).not.toHaveBeenCalled();
+      expect(sw.getAttribute("aria-checked")).toBe("false");
+      expect(document.activeElement).toBe(sw);
+    });
+  }
+
+  it("says nobody approves on Autopilot", async () => {
+    api.getSettings.mockResolvedValue({ settings: { ...settings, mode: "AUTOPILOT" }, knowledgeReady: true, aiConfigured: true, suggestedProducts: [] });
+    confirm.mockResolvedValue(false);
+    await render(<AISalesRep />);
+    await click(toggle("Assign new leads automatically"));
+    expect(asked()).toContain("without anyone approving them");
+  });
+
+  it("asks nothing when switching off, or for the other two switches, and names the setting saved", async () => {
+    api.getSettings.mockResolvedValue({ settings: { ...settings, autoAssignNewLeads: true }, knowledgeReady: true, aiConfigured: true, suggestedProducts: [] });
+    api.updateSettings.mockResolvedValue({ settings, knowledgeReady: true });
+    await render(<AISalesRep />);
+    await click(toggle("Assign new leads automatically"));
+    await click(toggle("Collect unanswered questions"));
+    await click(toggle("Recognise replies from other addresses"));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.updateSettings).toHaveBeenCalledTimes(3);
+    expect(toast).toHaveBeenCalledWith({ title: "Assign new leads automatically: turned off" });
+  });
 });
 
 describe("unsaved typing and the tabs", () => {

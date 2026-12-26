@@ -50,6 +50,14 @@ function getElementLabel(element: HTMLElement): string {
   return normalizeText(parts.filter(Boolean).join(" "));
 }
 
+const SETTING_CONTROLS = "[role='switch'], [role='checkbox'], [role='radio'], [role='tab'], [role='menuitemcheckbox'], [role='menuitemradio'], input[type='checkbox'], input[type='radio']";
+
+function isSettingControl(element: HTMLElement): boolean {
+  // A label counts as the control it ticks.
+  const target = element instanceof HTMLLabelElement ? element.control : element;
+  return Boolean(target?.matches(SETTING_CONTROLS));
+}
+
 function findInteractiveElements(root: ParentNode = document): HTMLElement[] {
   return Array.from(
     root.querySelectorAll<HTMLElement>("button, a, [role='button'], [role='menuitem'], label")
@@ -57,6 +65,8 @@ function findInteractiveElements(root: ParentNode = document): HTMLElement[] {
     (element) =>
       isVisible(element)
       && !isDisabled(element)
+      // A shortcut must never flip a setting or change the view: no switches, checkboxes, radios or tabs.
+      && !isSettingControl(element)
       // The shell's own top bar and rail trigger these shortcuts; never click them back.
       && !element.closest("[data-shortcut-ignore]"),
   );
@@ -100,6 +110,8 @@ async function clickMenuAction(triggerPatterns: string[], menuPatterns: string[]
 }
 
 export async function triggerCreateUiAction(): Promise<boolean> {
+  // These pages create nothing: "handled", so nothing is clicked and nothing opens.
+  if (/^\/(ai\/sales-rep|booking-pages)(\/|$)/.test(window.location.pathname)) return true;
   return clickElement(
     findClickableByPatterns([
       "add lead",

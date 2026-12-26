@@ -8,6 +8,7 @@ import { errorText, extendGaps, gapsValid, knowledgeMissing, missingText, parseG
 import type { AiRepMode, AiRepSettings } from "../types";
 import { useAiRepAction, useAiRepSettings } from "./useAiRep";
 import { useReportDirty } from "./dirty";
+import { atOnceMessage, confirmTurnOn, type AtOnceKey } from "./at-once";
 import { FieldGroup } from "./FieldGroup";
 import { CallsSettings } from "./CallsSettings";
 import { MessagingSettings } from "./MessagingSettings";
@@ -32,6 +33,7 @@ export function SettingsTab() {
   const [gaps, setGaps] = useState("");
   // The settings are read again after every switch, so a new read must not throw away unsaved typing.
   const shown = useRef<AiRepSettings | null>(null);
+  const asking = useRef(false);
   useEffect(() => {
     if (!settings) return;
     const before = shown.current;
@@ -41,7 +43,7 @@ export function SettingsTab() {
     setGaps((current) => (before && current !== before.stepGapDays.join(", ") && same(before.stepGapDays, settings.stepGapDays) ? current : text));
   }, [settings]);
 
-  const save = useAiRepAction((patch: Partial<AiRepSettings>) => aiRepApi.updateSettings(patch), "Settings saved", { failed: "Could not save the settings" });
+  const save = useAiRepAction((patch: Partial<AiRepSettings>) => aiRepApi.updateSettings(patch), atOnceMessage, { failed: "Could not save the settings" });
   const pauseAll = useAiRepAction((paused: boolean) => (paused ? aiRepApi.pauseAll() : aiRepApi.resumeAll()), "Updated", { failed: "Could not pause or resume" });
 
   // Typed and not saved with "Save settings" (the switches that save at once are never unsaved).
@@ -84,13 +86,22 @@ export function SettingsTab() {
 
   // These have their own switches, saved at once, so a plain save never carries them.
   // A switch is never disabled while saving (that would drop keyboard focus); a repeat press is ignored instead.
-  const toggleAtOnce = (key: "autoAssignNewLeads" | "allowPersonalEmails" | "threadMatchEnabled" | "reengageEnabled" | "knowledgeGapsEnabled", on: boolean) => {
-    if (readOnly || save.isPending) return;
-    set(key, on);
+  const saveAtOnce = (key: AtOnceKey, on: boolean) => {
+    setDraft((d) => (d ? { ...d, [key]: on } : d));
     save.mutate({ [key]: on }, { onError: () => setDraft((d) => (d ? { ...d, [key]: settings?.[key] === true } : d)) });
   };
-  const toggleThreadMatch = (on: boolean) => toggleAtOnce("threadMatchEnabled", on);
-
+  // Switching on something that starts contacting people is asked first.
+  const toggleAtOnce = async (key: AtOnceKey, on: boolean) => {
+    if (readOnly || save.isPending || asking.current) return;
+    if (!on || !settings) return saveAtOnce(key, on);
+    const control = document.activeElement as HTMLElement | null;
+    asking.current = true;
+    const ok = await confirmTurnOn(key, settings);
+    asking.current = false;
+    if (ok) saveAtOnce(key, on);
+    control?.focus();
+  };
+  const toggleThreadMatch = (on: boolean) => void toggleAtOnce("threadMatchEnabled", on);
 
   const toggleEnabled = (on: boolean) => {
     if (readOnly || save.isPending) return;
@@ -199,16 +210,16 @@ export function SettingsTab() {
           <div className="ai-rep-switch" aria-busy={save.isPending}>
             <div>
               <strong>Assign new leads automatically</strong>
-              <small>Every new lead with an email and an owner is added.</small>
+              <small>Every new lead with an email and an owner is added. Saves at once.</small>
             </div>
-            <Toggle on={draft.autoAssignNewLeads} onChange={(on: boolean) => toggleAtOnce("autoAssignNewLeads", on)} disabled={readOnly} label="Assign new leads automatically" />
+            <Toggle on={draft.autoAssignNewLeads} onChange={(on: boolean) => void toggleAtOnce("autoAssignNewLeads", on)} disabled={readOnly} label="Assign new leads automatically" />
           </div>
           <div className="ai-rep-switch" aria-busy={save.isPending}>
             <div>
               <strong>Allow personal email addresses</strong>
-              <small>Gmail, Yahoo and similar. Off by default.</small>
+              <small>Gmail, Yahoo and similar. Off by default. Saves at once.</small>
             </div>
-            <Toggle on={draft.allowPersonalEmails} onChange={(on: boolean) => toggleAtOnce("allowPersonalEmails", on)} disabled={readOnly} label="Allow personal email addresses" />
+            <Toggle on={draft.allowPersonalEmails} onChange={(on: boolean) => void toggleAtOnce("allowPersonalEmails", on)} disabled={readOnly} label="Allow personal email addresses" />
           </div>
           <div className="ai-rep-switch" aria-busy={save.isPending}>
             <div>
@@ -217,6 +228,7 @@ export function SettingsTab() {
                 {draft.threadMatchEnabled
                   ? "On. A reply that answers an AI email counts for its lead even from another address (a colleague, a personal account). Those replies always go to you. See Results."
                   : "Off. Only replies from the lead's own email address are picked up."}
+                {" Saves at once."}
               </small>
             </div>
             <Toggle on={draft.threadMatchEnabled === true} onChange={toggleThreadMatch} disabled={readOnly} label="Recognise replies from other addresses" />
@@ -228,9 +240,10 @@ export function SettingsTab() {
                 {draft.reengageEnabled
                   ? `On. A lead who never responded gets one more try ${days} days after the last contact, unless an email already said you would not write again. One not started within 90 days of that date is dropped.`
                   : "Off. When on, a lead who never responded gets one more try after a quiet period. One not started within 90 days of its date is dropped."}
+                {" Saves at once."}
               </small>
             </div>
-            <Toggle on={draft.reengageEnabled === true} onChange={(on: boolean) => toggleAtOnce("reengageEnabled", on)} disabled={readOnly} label="Write again to quiet leads" />
+            <Toggle on={draft.reengageEnabled === true} onChange={(on: boolean) => void toggleAtOnce("reengageEnabled", on)} disabled={readOnly} label="Write again to quiet leads" />
           </div>
           {draft.reengageEnabled && planStartsElsewhere ? (
             <TplAlert tone="amber">Your plan starts with a call or a message, so no lead is started again by itself: the new opening is written for an email. Start the plan with an email to use this.</TplAlert>
@@ -249,9 +262,10 @@ export function SettingsTab() {
                 {draft.knowledgeGapsEnabled
                   ? "On. When the AI cannot answer an email, SMS or WhatsApp question from your business knowledge and passes the lead to you, the question is listed on the Knowledge tab. Calls are not covered."
                   : "Off. Questions the AI cannot answer are passed to you and not listed."}
+                {" Saves at once."}
               </small>
             </div>
-            <Toggle on={draft.knowledgeGapsEnabled === true} onChange={(on: boolean) => toggleAtOnce("knowledgeGapsEnabled", on)} disabled={readOnly} label="Collect unanswered questions" />
+            <Toggle on={draft.knowledgeGapsEnabled === true} onChange={(on: boolean) => void toggleAtOnce("knowledgeGapsEnabled", on)} disabled={readOnly} label="Collect unanswered questions" />
           </div>
         </fieldset>
         {!readOnly ? (

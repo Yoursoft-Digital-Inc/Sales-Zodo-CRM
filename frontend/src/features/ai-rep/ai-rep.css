@@ -427,3 +427,55 @@
 .pl-tpl .ai-rep-conn .input:not(:focus) {
   background: var(--card);
 }
+
+/* On a phone, a table with many columns shows each row as label and value, so nothing is off the card. It stays a table
+   for screen readers (roles in the markup; the column headings are only moved out of sight). */
+@media (max-width: 640px) {
+  .pl-tpl table.ai-rep-stack,
+  .pl-tpl table.ai-rep-stack tbody,
+  .pl-tpl table.ai-rep-stack tr {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .pl-tpl table.ai-rep-stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .pl-tpl table.ai-rep-stack tr {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.08));
+  }
+  .pl-tpl table.ai-rep-stack td {
+    display: table;
+    table-layout: fixed;
+    width: 100%;
+    height: auto;
+    padding: 3px 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .pl-tpl table.ai-rep-stack td[data-label]::before {
+    content: attr(data-label);
+    content: attr(data-label) / "";
+    display: table-cell;
+    width: 46%;
+    padding-right: 10px;
+    color: var(--muted);
+  }
+  .pl-tpl table.ai-rep-stack td:empty {
+    display: none;
+  }
+  /* The Leads table sits edge to edge in its card: the rows carry the side space, not the first and last cells. */
+  .pl-tpl table.table.ai-rep-stack tr {
+    padding: 8px 20px;
+  }
+  .pl-tpl table.table.ai-rep-stack td {
+    padding: 3px 0;
+  }
+}

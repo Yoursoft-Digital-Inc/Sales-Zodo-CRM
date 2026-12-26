@@ -275,18 +275,18 @@ function IntroTestCard({ t }: { t: IntroTestReport }) {
                   : `Both versions have at least ${t.minimumSends} sends and the same reply rate. Nothing changes until you pick one.`
                 : `New leads are split evenly between the two versions. A leader is shown once each version has ${t.minimumSends} sends (the fewer has ${most}).`}
         </p>
-        <div className="ai-rep-scroll"><table className="ai-rep-table">
-          <thead><tr><th>Version</th><th>Opening approach</th><th>First emails sent</th><th>Leads replied</th><th>Reply rate</th><th>Interested</th><th /></tr></thead>
-          <tbody>
+        <div className="ai-rep-scroll"><table role="table" className="ai-rep-table ai-rep-stack">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader">Version</th><th role="columnheader">Opening approach</th><th role="columnheader">First emails sent</th><th role="columnheader">Leads replied</th><th role="columnheader">Reply rate</th><th role="columnheader">Interested</th><th role="columnheader" /></tr></thead>
+          <tbody role="rowgroup">
             {t.variants.map((v) => (
-              <tr key={v.variant}>
-                <td><strong>{v.variant}</strong>{t.leader === v.variant ? <> <Chip tone="green">Leading</Chip></> : null}{t.winner === v.variant ? <> <Chip tone="accent">Picked</Chip></> : null}</td>
-                <td className="ai-rep-wrap">{v.text || "Not written yet"}</td>
-                <td>{countText(v.sends)}{v.sends < t.minimumSends ? <small> of {t.minimumSends} needed</small> : null}</td>
-                <td>{countText(v.replied)}</td>
-                <td>{pctText(v.replyRate)}</td>
-                <td>{countText(v.positive)} ({pctText(v.positiveRate)})</td>
-                <td>{t.canPick ? <button type="button" className={t.leader === v.variant ? "btn accent sm" : "btn outline sm"} disabled={pick.isPending} onClick={() => void onPick(v.variant)}>Use {v.variant}</button> : null}</td>
+              <tr role="row" key={v.variant}>
+                <td role="cell" data-label="Version"><strong>{v.variant}</strong>{t.leader === v.variant ? <> <Chip tone="green">Leading</Chip></> : null}{t.winner === v.variant ? <> <Chip tone="accent">Picked</Chip></> : null}</td>
+                <td role="cell" data-label="Opening approach" className="ai-rep-wrap">{v.text || "Not written yet"}</td>
+                <td role="cell" data-label="First emails sent">{countText(v.sends)}{v.sends < t.minimumSends ? <small> of {t.minimumSends} needed</small> : null}</td>
+                <td role="cell" data-label="Leads replied">{countText(v.replied)}</td>
+                <td role="cell" data-label="Reply rate">{pctText(v.replyRate)}</td>
+                <td role="cell" data-label="Interested">{countText(v.positive)} ({pctText(v.positiveRate)})</td>
+                <td role="cell">{t.canPick ? <button type="button" className={t.leader === v.variant ? "btn accent sm" : "btn outline sm"} disabled={pick.isPending} onClick={() => void onPick(v.variant)}>Use {v.variant}</button> : null}</td>
               </tr>
             ))}
           </tbody>
@@ -423,11 +423,11 @@ function ResultsBody({ r }: { r: ResultsReport }) {
         <CardHead title="Funnel" sub={r.funnel.note} />
         <div className="wtp-pad">
           <Funnel data={stages.map((s) => ({ label: s.label, v: s.count }))} />
-          <div className="ai-rep-scroll"><table className="ai-rep-table">
-            <thead><tr><th>Stage</th><th>Leads</th><th>Of enrolled</th><th>Of previous stage</th></tr></thead>
-            <tbody>
+          <div className="ai-rep-scroll"><table role="table" className="ai-rep-table ai-rep-stack">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">Stage</th><th role="columnheader">Leads</th><th role="columnheader">Of enrolled</th><th role="columnheader">Of previous stage</th></tr></thead>
+            <tbody role="rowgroup">
               {stages.map((s) => (
-                <tr key={s.key}><td>{s.label}</td><td>{countText(s.count)}</td><td>{pctText(s.pctOfEnrolled)}</td><td>{s.key === "enrolled" ? "—" : pctText(s.pctOfPrevious)}</td></tr>
+                <tr role="row" key={s.key}><td role="cell" data-label="Stage">{s.label}</td><td role="cell" data-label="Leads">{countText(s.count)}</td><td role="cell" data-label="Of enrolled">{pctText(s.pctOfEnrolled)}</td><td role="cell" data-label="Of previous stage">{s.key === "enrolled" ? "—" : pctText(s.pctOfPrevious)}</td></tr>
               ))}
             </tbody>
           </table></div>
@@ -479,12 +479,12 @@ function ResultsBody({ r }: { r: ResultsReport }) {
           <div className="wtp-pad"><TplEmpty icon="note" title="No products yet" body="Products show here once leads are enrolled." /></div>
         ) : (
           <div className="wtp-pad ai-rep-scroll">
-            <table className="ai-rep-table">
-              <thead><tr><th>Product</th><th>Enrolled</th><th>Contacted</th><th>Reply rate</th><th>Interested</th><th>Meetings</th></tr></thead>
-              <tbody>
+            <table role="table" className="ai-rep-table ai-rep-stack">
+              <thead role="rowgroup"><tr role="row"><th role="columnheader">Product</th><th role="columnheader">Enrolled</th><th role="columnheader">Contacted</th><th role="columnheader">Reply rate</th><th role="columnheader">Interested</th><th role="columnheader">Meetings</th></tr></thead>
+              <tbody role="rowgroup">
                 {r.products.map((p, i) => (
-                  <tr key={`${p.product ?? "none"}-${i}`}>
-                    <td className="ai-rep-wrap">{p.product ?? "No product chosen"}</td><td>{p.enrolled}</td><td>{p.contacted}</td><td>{pctText(p.replyRate)}</td><td>{p.interested} ({pctText(p.interestedRate)})</td><td>{p.meetings}</td>
+                  <tr role="row" key={`${p.product ?? "none"}-${i}`}>
+                    <td role="cell" data-label="Product" className="ai-rep-wrap">{p.product ?? "No product chosen"}</td><td role="cell" data-label="Enrolled">{p.enrolled}</td><td role="cell" data-label="Contacted">{p.contacted}</td><td role="cell" data-label="Reply rate">{pctText(p.replyRate)}</td><td role="cell" data-label="Interested">{p.interested} ({pctText(p.interestedRate)})</td><td role="cell" data-label="Meetings">{p.meetings}</td>
                   </tr>
                 ))}
               </tbody>
@@ -541,13 +541,13 @@ function ResultsBody({ r }: { r: ResultsReport }) {
       <Card d={340} data-testid="results-optouts">
         <CardHead title="Opt-outs" sub="Leads who asked to stop, as a share of the leads contacted" />
         <div className="wtp-pad ai-rep-scroll">
-          <table className="ai-rep-table">
-            <thead><tr><th>Channel</th><th>Contacted</th><th>Opted out</th><th>Rate</th><th>Warning level</th><th /></tr></thead>
-            <tbody>
+          <table role="table" className="ai-rep-table ai-rep-stack">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">Channel</th><th role="columnheader">Contacted</th><th role="columnheader">Opted out</th><th role="columnheader">Rate</th><th role="columnheader">Warning level</th><th role="columnheader" /></tr></thead>
+            <tbody role="rowgroup">
               {r.optOuts.map((o) => (
-                <tr key={o.channel}>
-                  <td>{channelName(o.channel)}</td><td>{o.contacted}</td><td>{o.optedOut}</td><td>{pctText(o.rate)}</td><td>{pctText(o.threshold)}</td>
-                  <td>{o.warning ? <Chip tone="red">Above the level</Chip> : o.rate === null ? <Chip tone="muted">No contacts</Chip> : <Chip tone="green">OK</Chip>}</td>
+                <tr role="row" key={o.channel}>
+                  <td role="cell" data-label="Channel">{channelName(o.channel)}</td><td role="cell" data-label="Contacted">{o.contacted}</td><td role="cell" data-label="Opted out">{o.optedOut}</td><td role="cell" data-label="Rate">{pctText(o.rate)}</td><td role="cell" data-label="Warning level">{pctText(o.threshold)}</td>
+                  <td role="cell">{o.warning ? <Chip tone="red">Above the level</Chip> : o.rate === null ? <Chip tone="muted">No contacts</Chip> : <Chip tone="green">OK</Chip>}</td>
                 </tr>
               ))}
             </tbody>
@@ -586,18 +586,18 @@ function ResultsBody({ r }: { r: ResultsReport }) {
           <Chip tone="amber">Estimate</Chip>
         </CardHead>
         <div className="wtp-pad ai-rep-scroll">
-          <table className="ai-rep-table">
-            <thead><tr><th>Item</th><th>Quantity</th><th>Price</th><th>Amount</th></tr></thead>
-            <tbody>
+          <table role="table" className="ai-rep-table ai-rep-stack">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">Item</th><th role="columnheader">Quantity</th><th role="columnheader">Price</th><th role="columnheader">Amount</th></tr></thead>
+            <tbody role="rowgroup">
               {r.cost.lines.map((l) => (
-                <tr key={l.key}>
-                  <td>{l.label}</td>
-                  <td>{l.quantity === null ? NOT_MEASURED : `${countText(l.quantity)} ${l.unit}${l.quantity === 1 ? "" : "s"}`}</td>
-                  <td>{l.price === null ? (l.key === "tokens" ? NOT_MEASURED : "Not entered") : moneyText(l.price, r.cost.currency)}</td>
-                  <td>{l.amount === null && l.price === null && l.quantity !== null && l.key !== "tokens" ? "Add a price" : moneyText(l.amount, r.cost.currency)}</td>
+                <tr role="row" key={l.key}>
+                  <td role="cell" data-label="Item">{l.label}</td>
+                  <td role="cell" data-label="Quantity">{l.quantity === null ? NOT_MEASURED : `${countText(l.quantity)} ${l.unit}${l.quantity === 1 ? "" : "s"}`}</td>
+                  <td role="cell" data-label="Price">{l.price === null ? (l.key === "tokens" ? NOT_MEASURED : "Not entered") : moneyText(l.price, r.cost.currency)}</td>
+                  <td role="cell" data-label="Amount">{l.amount === null && l.price === null && l.quantity !== null && l.key !== "tokens" ? "Add a price" : moneyText(l.amount, r.cost.currency)}</td>
                 </tr>
               ))}
-              <tr><td><strong>Total (estimate)</strong></td><td /><td /><td><strong>{moneyText(r.cost.total, r.cost.currency)}</strong></td></tr>
+              <tr role="row"><td role="cell" data-label="Item"><strong>Total (estimate)</strong></td><td role="cell" data-label="Quantity" /><td role="cell" data-label="Price" /><td role="cell" data-label="Amount"><strong>{moneyText(r.cost.total, r.cost.currency)}</strong></td></tr>
             </tbody>
           </table>
           <small>{r.cost.note}</small>

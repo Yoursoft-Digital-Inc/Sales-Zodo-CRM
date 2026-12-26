@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Card, CardHead, Field, Toggle } from "@/components/planora/tpl/ui";
 import { TplAlert, TplLoading } from "@/pages/workspace-tpl/parts";
 import { useToast } from "@/components/ui/use-toast";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { errorText } from "../ai-rep-format";
 import { FieldGroup } from "../components/FieldGroup";
 import { bookingApi, type Availability } from "./booking-service";
@@ -37,6 +38,9 @@ export function AvailabilityForm({ d = 0 }: { d?: number }) {
   }, "Availability saved", { failed: "Could not save your availability" });
   const renew = useBookingAction(() => bookingApi.regenerateLink(), "New link made. The old one no longer works", { failed: "Could not make a new link" });
 
+  const dirty = Boolean(draft && stored) && JSON.stringify({ ...draft, link: "" }) !== JSON.stringify({ ...stored, link: "" });
+  useUnsavedChangesGuard(dirty);
+
   if (query.isLoading || !draft) {
     return query.isError ? (
       <TplAlert action={<button type="button" className="btn soft sm" onClick={() => void query.refetch()}>Try again</button>}>
@@ -62,7 +66,6 @@ export function AvailabilityForm({ d = 0 }: { d?: number }) {
   const aheadOk = draft.maxDaysAhead >= 1 && draft.maxDaysAhead <= 60;
   const titleOk = draft.meetingTitle.trim().length > 0 && draft.meetingTitle.length <= 80;
   const valid = windowOk && lengthOk && bufferOk && noticeOk && aheadOk && titleOk && draft.workingDays.length > 0;
-  const dirty = JSON.stringify({ ...draft, link: "" }) !== JSON.stringify({ ...stored, link: "" });
 
   const copy = async () => {
     try {
