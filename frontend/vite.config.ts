@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import path from "path";
 import { zodoPublicSite } from "../corporate-site/vite-public-site.mjs";
@@ -38,6 +38,9 @@ export default defineConfig(() => ({
       },
     },
   },
+
+  // The workflows set VITE_API_URL to the live API for the build. Tests must never call it.
+  test: { env: { VITE_API_URL: "http://localhost:3000" } },
 
   resolve: {
     alias: [
