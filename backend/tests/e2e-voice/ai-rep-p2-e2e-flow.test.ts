@@ -1106,7 +1106,8 @@ d('AI calls end to end: real CRM <-> real platform (mocked provider)', () => {
 
     it('product info, availability, booking and the opt-out work for the open call; a finished call and another lead get nothing', async () => {
       const w = await world('c12a', [{ channel: 'CALL', day: 0 }, { channel: 'EMAIL', day: 2 }]);
-      const avail = await w.api('PUT', '/ai-rep/booking/availability', { enabled: true, workingDays: [0, 1, 2, 3, 4, 5, 6], startTime: '08:00', endTime: '20:00', minNoticeHours: 1 });
+      // The availability is in the lead's own zone: in another zone the two days may not overlap at some hours, and no time is offered.
+      const avail = await w.api('PUT', '/ai-rep/booking/availability', { enabled: true, timezone: w.zone, workingDays: [0, 1, 2, 3, 4, 5, 6], startTime: '08:00', endTime: '20:00', minNoticeHours: 1 });
       expect(avail.status).toBe(200);
       await H.putSettings(w, { bookingEnabled: true });
       const { lead, call } = await dial(w, { phone: '4165552777' });
