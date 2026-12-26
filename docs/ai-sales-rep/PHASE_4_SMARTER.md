@@ -458,6 +458,12 @@ database `zodo_airep_build`, then timed the worker with `AI_REP_WORKER=off` (no 
 - **Decision: no BullMQ.** A tick is far below 30 seconds at 5,000 active enrollments and the reads stay indexed and constant; the
   worker is unchanged. Re-measure with the script if a tenant's real ticks (the log) approach 30 seconds.
 
+**Repeated by QA on 26 December** (throwaway database, local):
+
+- Round 6 (merged Phase 4 branch, before the stop check): one tick took 0.06 s.
+- Round 13 (commit `b01aa06a`, with D4, D5 and the stop check): the load check passed. No timing was written down for it.
+- The stop check and the engine changed a little after round 13 and the load was not measured again. The decision stands.
+
 ---
 
 ## Done when
