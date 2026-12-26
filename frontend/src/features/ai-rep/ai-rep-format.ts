@@ -346,7 +346,7 @@ export async function errorTextAsync(error: any): Promise<string> {
 
 export const DEFAULT_CALL_PLAN = [
   { channel: "EMAIL", day: 0 },
-  { channel: "CALL", day: 1 },
+  { channel: "CALL", day: 0 },
   { channel: "EMAIL", day: 3 },
   { channel: "CALL", day: 5 },
   { channel: "EMAIL", day: 7 },
@@ -360,7 +360,7 @@ export const nextActionName = (type: string | null | undefined): string =>
 /** The suggested plan when calls and messaging are both on. */
 export const DEFAULT_MESSAGING_PLAN = [
   { channel: "EMAIL", day: 0 },
-  { channel: "CALL", day: 1 },
+  { channel: "CALL", day: 0 },
   { channel: "WHATSAPP", day: 1, purpose: "MISSED_CALL", onlyIf: "LAST_CALL_UNANSWERED" },
   { channel: "EMAIL", day: 3 },
   { channel: "CALL", day: 5 },

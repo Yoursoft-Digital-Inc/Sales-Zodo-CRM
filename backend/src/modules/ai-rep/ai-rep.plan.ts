@@ -54,7 +54,7 @@ export interface ResolvedPlan {
 /** The default plan when both calls and messaging are on (Phase 3). */
 export const DEFAULT_MESSAGING_PLAN: AiRepPlanStep[] = [
   { channel: 'EMAIL', day: 0 },
-  { channel: 'CALL', day: 1 },
+  { channel: 'CALL', day: 0 },
   { channel: 'WHATSAPP', day: 1, purpose: 'MISSED_CALL', onlyIf: 'LAST_CALL_UNANSWERED' },
   { channel: 'EMAIL', day: 3 },
   { channel: 'CALL', day: 5 },
@@ -62,9 +62,10 @@ export const DEFAULT_MESSAGING_PLAN: AiRepPlanStep[] = [
   { channel: 'EMAIL', day: 12 },
 ];
 
+/** The first day is an email and a call. The email is first: a call nobody picks up is tried again on later days, and must not hold the email back. */
 export const DEFAULT_PLAN: AiRepPlanStep[] = [
   { channel: 'EMAIL', day: 0 },
-  { channel: 'CALL', day: 1 },
+  { channel: 'CALL', day: 0 },
   { channel: 'EMAIL', day: 3 },
   { channel: 'CALL', day: 5 },
   { channel: 'EMAIL', day: 7 },

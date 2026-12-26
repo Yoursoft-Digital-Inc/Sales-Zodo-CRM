@@ -39,6 +39,12 @@ jest.mock('../../src/modules/ai-agent/lead-finder/safe-fetch', () => ({
   robotsAllows: jest.fn(async (_o: URL, paths: string[]) => Object.fromEntries(paths.map((p) => [p, true]))),
 }));
 
+const calls: any[] = [];
+jest.mock('../../src/modules/ai-rep/voice/voice-connection', () => ({
+  ...jest.requireActual('../../src/modules/ai-rep/voice/voice-connection'),
+  getVoiceClient: async () => ({ startCall: async (r: any) => { calls.push(r); return { callId: `call-${r.idempotencyKey}` }; }, cancelCall: async () => undefined }),
+}));
+
 const texts: string[] = [];
 jest.mock('../../src/modules/ai-rep/messaging/messaging-send', () => ({
   ...jest.requireActual('../../src/modules/ai-rep/messaging/messaging-send'),
@@ -65,7 +71,7 @@ d('AI Sales Rep: from lead to client', () => {
   let n = 0;
 
   beforeEach(() => {
-    sentEmails.length = 0; texts.length = 0; asked.length = 0; fetched.length = 0; site = {}; answers = {};
+    calls.length = 0; sentEmails.length = 0; texts.length = 0; asked.length = 0; fetched.length = 0; site = {}; answers = {};
   });
   afterAll(async () => {
     const ids = owners.map((o) => o.tenantId);
@@ -385,6 +391,49 @@ d('AI Sales Rep: from lead to client', () => {
       await run(w);
       expect(sentEmails[0].bodyText).toContain('12 King Street, Toronto');
       expect(sentEmails[0].bodyHtml).toContain('12 King Street, Toronto');
+    });
+  });
+
+  describe('the first day: an email and a call', () => {
+    const { DEFAULT_PLAN } = require('../../src/modules/ai-rep/ai-rep.plan');
+    const first = async (settings: any = {}, lead: any = {}) => {
+      const w = await seed({ settings: { plan: DEFAULT_PLAN, callsEnabled: true, voiceAgentId: 'agent', callStart: '09:00', callEnd: '18:00', callDays: [1, 2, 3, 4, 5], ...settings }, lead: { status: 'NEW', ...lead }, enrollment: { step: 0, startedAt: NOW, nextActionAt: NOW } });
+      await prisma.aiRepVoiceConnection.create({ data: { tenantId: w.owner.tenantId, baseUrl: 'https://voice.qa.example', apiKeyEncrypted: 'x', webhookSecretEncrypted: 'x' } as any });
+      answers.email_draft = { subject: 'Hello', body: 'Hi Priya, how do patients book with you today?' };
+      process.env.ANTHROPIC_API_KEY = 'not-a-key'; // the writer is a stub
+      try {
+        await run(w);
+        await run(w, new Date(NOW.getTime() + 60_000));
+      } finally {
+        delete process.env.ANTHROPIC_API_KEY;
+      }
+      return w;
+    };
+
+    it.each([['a cold lead', {}], ['a lead from a form', { leadSourceUTM: 'web form' }]])('%s gets both on the same day, with no recorded consent', async (_name, lead) => {
+      await first({}, lead);
+      expect(sentEmails).toHaveLength(1);
+      expect(calls).toHaveLength(1);
+    });
+
+    it('with the consent switch on, only the email goes out', async () => {
+      const w = await first({ requireCallConsent: true });
+      expect(sentEmails).toHaveLength(1);
+      expect(calls).toHaveLength(0);
+      expect((await events(w, 'SKIPPED'))[0].summary).toContain('consent');
+    });
+
+    it('a number on the do-not-call list, or a lead marked do not contact, is never phoned', async () => {
+      const w = await first({}, { doNotContact: true });
+      expect(calls).toHaveLength(0);
+      expect(sentEmails).toHaveLength(0);
+      const phone = '+16475559999';
+      const s = await seed({ settings: { plan: DEFAULT_PLAN, callsEnabled: true, voiceAgentId: 'agent' }, lead: { phone }, enrollment: { step: 1, planStep: 1, nextActionType: 'CALL', nextActionAt: NOW } });
+      await prisma.aiRepSuppression.create({ data: { tenantId: s.owner.tenantId, channel: 'PHONE', value: phone, reason: 'DO_NOT_CALL', source: 'qa' } as any });
+      await prisma.aiRepVoiceConnection.create({ data: { tenantId: s.owner.tenantId, baseUrl: 'https://voice.qa.example', apiKeyEncrypted: 'x', webhookSecretEncrypted: 'x' } as any });
+      await run(s);
+      expect(calls).toHaveLength(0);
+      expect(w).toBeTruthy();
     });
   });
 
