@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, readdirSync, existsSync, writeFileSync, renameSync, rmSync, copyFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { publicRoutes } from "../corporate-site/public-routes.mjs";
+import { publicRoutes, publicRedirects } from "../corporate-site/public-routes.mjs";
 
 export function serverBlocks(source) {
   const tokens = [...source.matchAll(/#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]|[^\s{};"'#]+/g)]
@@ -43,7 +43,10 @@ export function addPublicInclude(source, includePath) {
 export function renderPublicLocations(publicDir) {
   if (!/^\/var\/www\/sales-zodo-public-releases\/[a-f0-9]{40}$/.test(publicDir)) throw new Error("Invalid public release directory");
   const types = { ".html": "text/html", ".xml": "application/xml", ".txt": "text/plain", ".png": "image/png", ".ico": "image/x-icon" };
-  const routes = [...publicRoutes].map(([route, relative]) => `location = ${route} {\n    root ${publicDir};\n    try_files /${relative} =404;\n    default_type ${types[path.extname(relative)]};\n    expires -1;\n}`);
+  const movedTo = (route) => publicRedirects.get(route.replace(/\/$/, ""));
+  const routes = [...publicRoutes].map(([route, relative]) => movedTo(route)
+    ? `location = ${route} {\n    return 301 https://sales.zodo.ca${movedTo(route)}$is_args$args;\n}`
+    : `location = ${route} {\n    root ${publicDir};\n    try_files /${relative} =404;\n    default_type ${types[path.extname(relative)]};\n    expires -1;\n}`);
   return `# Generated Sales marketing routes. All other locations remain unchanged.\n${routes.join("\n")}\nlocation ^~ /zodo-site/assets/ {\n    alias ${publicDir}/assets/;\n    expires 1h;\n}\n`;
 }
 
