@@ -17,7 +17,11 @@ These are placeholders, or facts that could not be found. Your answers go in the
 | Stored in Canada | The main server is a Canadian host. The nightly copies and call recordings go to a storage bucket whose country is set only on the server. **Check that it is in Canada.** AI, WhatsApp, text and call companies handle data outside Canada. With the planned ElevenLabs voice, the words the AI speaks on calls are saved in the US. The Security page says these services can be outside Canada | `S3_REGION` / endpoint in the server's `.env` |
 | Team on the About page | Left out. The six people on the old page have stock photos. Send real names and photos to bring it back | `about` in `launch/library.mjs` |
 | Canadian anti-spam and calling rules | The WhatsApp article and the consent text come from CRTC pages. Ask a lawyer before the AI makes sales calls | `launch/articles.mjs` |
-| French | Not written yet. It follows once the English text is approved, and a French speaker should check it | |
+| French | 16 pages are written. **A French speaker should read them before launch.** The blog, tutorials, What's New, the legal pages, login, sign-up and the CRM itself are in English only. If you sell in Quebec, ask a lawyer what the law there needs in French | `launch/fr.json` and `launch/fr-live.json` |
+| Pictures in the home hero | "100+ Integrations" shows Gmail, Slack and Google Calendar with a "Planned" label. It is the live hero, so it was left as it is. Nothing in the code connects to Slack or Google Calendar | The live site's hero |
+| Legal pages | They tell Google that the main copy is on www.zodo.ca. Keep that only if both sites share the same terms | `corporate-site/build.mjs` |
+| Page not found | The site has its own "page not found" page, but the server may still show its own. Open a wrong address after launch and check | The server's nginx settings |
+| Footer and menu on tablets | Between about 770 and 1,240 pixels wide the footer heading runs into the links, and the Industries menu doesn't open. The live site does the same. It was left because the menu and footer were not to be changed | `reference/styles.css` |
 
 ## Fix first
 

@@ -3,7 +3,9 @@ import { access, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { publicRoutes, publicFileForPath } from "./public-routes.mjs";
-import { launchPages, movedPages } from "./launch/build-launch.mjs";
+import { launchPages as englishPages, frenchPages, movedPages } from "./launch/build-launch.mjs";
+
+const launchPages = [...englishPages, ...frenchPages];
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.join(siteDir, "dist");
@@ -110,6 +112,7 @@ for (const page of [...launchPages, ...kept]) {
 }
 for (const [page, html] of launchHtml) {
   assert.equal((html.match(/<h1\b/g) || []).length, 1, `${page} needs one main heading`);
+  assert.match(html, new RegExp(`<html lang="${page.startsWith("/fr") ? "fr" : "en"}-CA">`), `${page} names the wrong language`);
   assert.doesNotMatch(html, /coming soon/i, `${page} says coming soon`);
   assert.doesNotMatch(html, /quickbooks|\bslack\b|\bsso\b|google calendar|outlook|two-factor/i, `${page} claims a feature that isn't planned`);
   assert.doesNotMatch(html, /\{\{|undefined|\bNaN\b/, `${page} has an unfinished piece of text`);

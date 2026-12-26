@@ -1,4 +1,5 @@
 import { posts, tutorials } from "./launch/articles.mjs";
+import { frenchRoutes } from "./launch/french-routes.mjs";
 
 // Only marketing routes belong here; CRM, authentication and customer links stay in the SPA.
 export const publicRoutes = new Map([
@@ -16,6 +17,10 @@ export const publicRoutes = new Map([
     ]),
   // Articles and tutorials get their addresses from the list of texts.
   ...[...posts.map((post) => `blog/${post.slug}`), ...tutorials.map((tutorial) => `tutorials/${tutorial.slug}`)].flatMap((route) => [
+    [`/${route}`, `${route}/index.html`],
+    [`/${route}/`, `${route}/index.html`],
+  ]),
+  ...frenchRoutes.map((route) => (route === "/" ? "fr" : `fr${route}`)).flatMap((route) => [
     [`/${route}`, `${route}/index.html`],
     [`/${route}/`, `${route}/index.html`],
   ]),

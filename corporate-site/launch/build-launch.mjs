@@ -6,6 +6,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { tuneHero } from "./home.mjs";
 import { pages, FEATURE_NAMES, COLOURS } from "./pages.mjs";
+import { frenchRoutes } from "./french-routes.mjs";
+import { translator } from "./translate.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SITE = "https://sales.zodo.ca";
@@ -24,6 +26,7 @@ export const movedPages = new Map([
   ["/product/mobile-app", "/product"],
 ]);
 export const launchPages = [...pages.map((page) => page.route), "/book-demo", "/contact"];
+export const frenchPages = frenchRoutes.map((route) => `/fr${route === "/" ? "" : route}`);
 // The two legal pages keep their text. Only links to moved pages change.
 const keptPages = ["/privacy-policy", "/terms-of-service"];
 const relink = (html) => html
@@ -40,8 +43,8 @@ const structuredData = ({ route, title, body, trail: ownTrail, article }) => {
     graph.push({ "@type": "Organization", "@id": "https://www.zodo.ca/#organization", name: "ZODO", url: "https://www.zodo.ca/", logo: `${SITE}/zodo-site/assets/zodofavicon512by512gg.svg`, email: "support@zodo.ca" });
     graph.push({ "@type": "WebSite", name: "ZODO Sales", url: `${SITE}/`, publisher: { "@id": "https://www.zodo.ca/#organization" } });
     graph.push({ "@type": "SoftwareApplication", name: "ZODO Sales CRM", applicationCategory: "BusinessApplication", operatingSystem: "Web browser", url: `${SITE}/`, publisher: { "@id": "https://www.zodo.ca/#organization" } });
-  } else {
-    const trail = [["ZODO Sales", "/"], ...(ownTrail ?? (FEATURE_NAMES.has(route) ? [["Features", "/features"], [FEATURE_NAMES.get(route), route]] : [[SHORT[route] ?? title.split(" | ")[0], route]]))];
+  } else if (route !== "/fr") {
+    const trail = [["ZODO Sales", route.startsWith("/fr/") ? "/fr" : "/"], ...(ownTrail ?? (FEATURE_NAMES.has(route) ? [["Features", "/features"], [FEATURE_NAMES.get(route), route]] : [[SHORT[route] ?? title.split(" | ")[0], route]]))];
     graph.push({ "@type": "BreadcrumbList", itemListElement: trail.map(([name, href], index) => ({ "@type": "ListItem", position: index + 1, name, item: SITE + (href === "/" ? "/" : `${href}/`) })) });
   }
   if (article) graph.push({ "@type": "BlogPosting", headline: article.title, description: article.desc, datePublished: article.date, dateModified: article.date, inLanguage: "en-CA", mainEntityOfPage: `${SITE}${route}/`, image: `${SITE}${ASSETS}/share.jpg`, author: { "@type": "Organization", name: "ZODO", url: "https://www.zodo.ca/" }, publisher: { "@type": "Organization", "@id": "https://www.zodo.ca/#organization", name: "ZODO", url: "https://www.zodo.ca/" } });
@@ -77,18 +80,25 @@ const frameCss = (css, names) => {
 const FRAME = ".navbar-container,.section-hero,.section-footer,.zodo-mobile-menu";
 const FRAME_RESET = `:where(${FRAME}),:where(${FRAME}) :where(*){box-sizing:border-box;margin:0;padding:0}:where(${FRAME}){font:400 16px/normal Effra,sans-serif;color:#1f2937}:where(${FRAME}) :where(a){text-decoration:none;color:inherit}:where(${FRAME}) :where(button){cursor:pointer;border:none;font-family:inherit}:where(${FRAME}) :where(img){display:block;max-width:100%}\n.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}\n`;
 
-const document = ({ route, title, desc, body, trail, article, scripts = "" }, { version, header, footer, runtime }) => {
-  const url = SITE + (route === "/" ? "/" : `${route}/`);
+// Each page that exists in both languages names the other one, for search engines and for readers.
+const address = (route) => SITE + (route === "/" ? "/" : `${route}/`);
+const languages = (route) => `<link rel="alternate" hreflang="en-CA" href="${address(route)}"><link rel="alternate" hreflang="fr-CA" href="${address(`/fr${route === "/" ? "" : route}`)}"><link rel="alternate" hreflang="x-default" href="${address(route)}">`;
+const languageLink = (route, lang) => lang === "fr"
+  ? `<p class="wrap lang"><a href="${route === "/" ? "/" : `${route}/`}" lang="en-CA" hreflang="en-CA">English</a> <span>Les écrans de ZODO, le blogue et les tutoriels sont en anglais.</span></p>`
+  : `<p class="wrap lang"><a href="/fr${route === "/" ? "" : route}/" lang="fr-CA" hreflang="fr-CA">Français</a></p>`;
+
+const document = ({ route, title, desc, body, trail, article, scripts = "" }, { version, header, footer, runtime, lang = "en" }) => {
+  const url = address(route), fr = lang === "fr", base = fr ? route.slice(3) || "/" : route, both = frenchRoutes.includes(base);
   return `<!doctype html>
-<html lang="en-CA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="${fr ? "fr" : "en"}-CA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escape(title)}</title><meta name="description" content="${escape(desc)}">
-<link rel="canonical" href="${url}"><link rel="icon" type="image/png" href="/zodo-site/favicon.png">
-<meta property="og:type" content="${article ? "article" : "website"}"><meta property="og:site_name" content="ZODO Sales"><meta property="og:locale" content="en_CA"><meta property="og:title" content="${escape(title)}"><meta property="og:description" content="${escape(desc)}"><meta property="og:url" content="${url}"><meta property="og:image" content="${SITE}${ASSETS}/share.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="ZODO Sales, with the sales pipeline on screen"><meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="${url}">${both ? languages(base) : ""}<link rel="icon" type="image/png" href="/zodo-site/favicon.png">
+<meta property="og:type" content="${article ? "article" : "website"}"><meta property="og:site_name" content="ZODO Sales"><meta property="og:locale" content="${fr ? "fr" : "en"}_CA"><meta property="og:title" content="${escape(title)}"><meta property="og:description" content="${escape(desc)}"><meta property="og:url" content="${url}"><meta property="og:image" content="${SITE}${ASSETS}/share.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="${fr ? "ZODO Sales, avec le pipeline de ventes à l’écran" : "ZODO Sales, with the sales pipeline on screen"}"><meta name="twitter:card" content="summary_large_image">
 ${fonts}<link rel="stylesheet" href="${ASSETS}/launch.css?v=${version}">${noScript}
 ${structuredData({ route, title, body, trail, article })}
-</head><body class="${route === "/" ? "home a-blue" : COLOURS[route.replace("/features/", "")] ?? "a-blue"}"><a class="skip" href="#main">Skip to content</a>
-${route === "/" ? header : header.replace(`href="${route}"`, `href="${route}" class="active-nav" aria-current="page"`)}
-<main id="main">${body}</main>
+</head><body class="${base === "/" ? "home a-blue" : COLOURS[base.replace("/features/", "")] ?? "a-blue"}"><a class="skip" href="#main">${fr ? "Aller au contenu" : "Skip to content"}</a>
+${base === "/" ? header : header.replace(new RegExp(`href="${route}/?"`), (href) => `${href} class="active-nav" aria-current="page"`)}
+<main id="main">${body}${both ? languageLink(base, lang) : ""}</main>
 ${footer}
 <script src="${ASSETS}/site.js?v=${version}"></script>${runtime}${scripts}</body></html>`;
 };
@@ -137,7 +147,7 @@ export async function buildLaunchSite({ outputDir, writeRedirect, runtimeVersion
   const siteCss = async (name) => frameCss(await readFile(path.join(outputDir, "assets", name), "utf8"), names);
   const frame = [FRAME_RESET, await siteCss("styles.css"), await read("frame.css"), await siteCss("responsive-overrides.css"), await siteCss("sales-automation.css")].join("\n");
   const css = `${await read("theme.css")}\n${frame}`, js = await read("site.js");
-  const version = createHash("sha256").update(css).update(js).digest("hex").slice(0, 12);
+  const version = createHash("sha256").update(css).update(js).update(await read("fr.js")).update(await read("fr.json")).update(await read("fr-live.json")).digest("hex").slice(0, 12);
   const assets = path.join(outputDir, "assets/launch");
   await mkdir(assets, { recursive: true });
   await writeFile(path.join(assets, "launch.css"), css);
@@ -158,7 +168,31 @@ export async function buildLaunchSite({ outputDir, writeRedirect, runtimeVersion
     { route: "/contact", title: "Contact us | ZODO Sales", desc: "Ask about ZODO Sales, get help with your account or talk about a partnership. Send a message or write to support@zodo.ca.", body: contact },
   ];
   page.runtime = runtime;
-  for (const item of [...pages, ...forms]) await write(item.route, document(item.route === "/" ? { ...item, body: tuneHero(homeHero) + item.body } : item, page));
+  const all = [...pages, ...forms].map((item) => (item.route === "/" ? { ...item, body: tuneHero(homeHero) + item.body } : item));
+  for (const item of all) await write(item.route, document(item, page));
+
+  // French: the same pages with their text looked up in fr.json. A sentence that isn't there stops the build.
+  const list = JSON.parse(await read("fr.json")), live = JSON.parse(await read("fr-live.json"));
+  const french = translator(list), plain = (text) => text.replaceAll("&amp;", "&");
+  const toFrench = (html) => html.replace(/href="(\/[^"?#]*?)\/?([?#][^"]*)?"/g, (href, to, rest = "") => (frenchRoutes.includes(to || "/") ? `href="/fr${to === "/" ? "" : to}/${rest}"` : href));
+  const dollars = (html) => html.replace(/\$(\d{1,3}(?:,\d{3})*)/g, (price, n) => `${n.replaceAll(",", "\u00a0")}\u00a0$`);
+  const menu = header.indexOf('<div class="industries-mega-menu"');
+  // The industries menu is matched by its English names in site-runtime.js, so fr.js translates it in the browser.
+  const frHeader = toFrench(french.page(header.slice(0, menu))) + toFrench(header.slice(menu));
+  const FOOTER_LINKS = { "About Us": "/about", Contact: "/contact", "What's New": "/whats-new", Careers: "/contact?intent=careers", Product: "/product", Integrations: "/features#integrations", Price: "/pricing", "Privacy Policy": "/privacy-policy/", "Terms of Service": "/terms-of-service/" };
+  const frFooter = toFrench(french.page(footer.replace(/href="#"([^>]*)>(→\s*)?([^<]+)</g, (link, rest, arrow = "", name) => (FOOTER_LINKS[name.trim()] ? `href="${FOOTER_LINKS[name.trim()]}"${rest}>${arrow}${name}<` : link))));
+  const words = Object.fromEntries(Object.entries({ ...list, ...live }).filter(([text]) => !/[<|]/.test(text) && (live[text] || header.includes(text))).map(([text, value]) => [plain(text), plain(value)]));
+  await writeFile(path.join(assets, "fr.js"), (await read("fr.js")).replace("{/*LIST*/}", () => JSON.stringify(words)).replace("[/*PAGES*/]", () => JSON.stringify(frenchRoutes)));
+  const frPage = { ...page, lang: "fr", header: frHeader, footer: frFooter, runtime: `<script src="${ASSETS}/fr.js?v=${version}"></script>${runtime}` };
+  for (const item of all.filter(({ route }) => frenchRoutes.includes(route))) {
+    const route = `/fr${item.route === "/" ? "" : item.route}`, title = french.text(item.title);
+    let body = dollars(toFrench(french.page(item.body)));
+    body = body.replace("Choosing a time needs JavaScript. Please write to", "JavaScript est nécessaire pour choisir une heure. Écrivez à").replace("and we’ll set it up with you.", "et nous fixerons le rendez-vous avec vous.").replace("This form needs JavaScript. Please write to", "JavaScript est nécessaire pour ce formulaire. Écrivez à");
+    if (item.route === "/features/invoices") body = body.replaceAll(">Envoyée<", ">Envoyé<"); // a reminder, not a proposal
+    const trail = FEATURE_NAMES.has(item.route) ? [["Fonctions", "/fr/features"], [french.text(FEATURE_NAMES.get(item.route)), route]] : [[title.split(" | ")[0], route]];
+    await write(route, document({ ...item, route, title, desc: french.text(item.desc), body, trail }, frPage));
+  }
+  if (french.missing.size) throw new Error(`fr.json needs a translation for:\n${[...french.missing].join("\n")}`);
 
   for (const route of keptPages) {
     const file = path.join(outputDir, route.slice(1), "index.html");
@@ -167,7 +201,7 @@ export async function buildLaunchSite({ outputDir, writeRedirect, runtimeVersion
   for (const [from, to] of movedPages) await writeRedirect(`${from.slice(1)}/index.html`, to, "ZODO Sales");
   await writeRedirect("product.html", "/product", "ZODO Sales");
 
-  await writeFile(path.join(outputDir, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${launchPages.map((route) => `  <url><loc>${SITE}${route === "/" ? "/" : `${route}/`}</loc><lastmod>${LASTMOD}</lastmod></url>`).join("\n")}\n</urlset>\n`);
+  await writeFile(path.join(outputDir, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...launchPages, ...frenchPages].map((route) => `  <url><loc>${SITE}${route === "/" ? "/" : `${route}/`}</loc><lastmod>${LASTMOD}</lastmod></url>`).join("\n")}\n</urlset>\n`);
   await writeFile(path.join(outputDir, "404.html"), document({ route: "/404", title: "Page not found | ZODO Sales", desc: "This page isn’t here.", body: '<section class="lost"><div class="wrap"><h1>This page isn’t here</h1><p class="lead">It may have moved, or the address may have a typo.</p><p><a class="btn" href="/features">See the features</a></p></div></section>' }, page).replace(/<link rel="canonical"[^>]*>/, '<meta name="robots" content="noindex">').replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, ""));
   return (await readdir(assets)).length;
 }

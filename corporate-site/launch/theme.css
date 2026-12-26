@@ -614,7 +614,7 @@ fieldset{border:0;margin:0;padding:0}legend{font-weight:600;padding:0;margin-bot
   .day td:empty{display:none}
   .day tr>:last-child{background:none}
   .day td::before{content:attr(data-lane);display:block;font-size:13.5px;color:var(--soft)}
-  .day td[data-lane=You]::before{color:var(--accent);font-weight:700}
+  .day td:is([data-lane=You],[data-lane=Vous])::before{color:var(--accent);font-weight:700}
   .now{top:0}
 }
 .seg{position:relative;width:min(480px,100%);max-width:none;background:#e8edf4;border-radius:12px;padding:4px;margin-bottom:22px;overflow:visible}
@@ -711,6 +711,9 @@ fieldset{border:0;margin:0;padding:0}legend{font-weight:600;padding:0;margin-bot
 /* the hero's phone layout kept a row for the older AI banner, which now sits under the button */
 @media(max-width:768px){main .section-hero .hero-wrapper{grid-template-rows:190px auto 154px}}
 @media(max-width:359px){main .section-hero .hero-wrapper{grid-template-rows:166px auto 130px}}
+
+/* the other language */
+.lang{padding-block:0 26px;font-size:15.5px;color:var(--soft)}.lang a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;margin-right:14px}
 
 /* small screens and spacing */
 .read-next li{flex-wrap:wrap;gap:2px 20px}.read-next li a{flex:1 1 220px;min-width:0}

@@ -280,7 +280,7 @@
       if (step !== "details") active?.closest(".panel")?.scrollIntoView({ block: "start" });
     };
 
-    const formatMeeting = (iso, options) => new Intl.DateTimeFormat(undefined, {
+    const formatMeeting = (iso, options) => new Intl.DateTimeFormat(document.documentElement.lang === "fr-CA" ? "fr-CA" : undefined, {
       timeZone: timezoneSelect?.value || detectedTimezone,
       ...options,
     }).format(new Date(iso));
