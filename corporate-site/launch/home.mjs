@@ -29,7 +29,7 @@ const PIPE = [
   ["slip", `<p class="row-s"><b>Invoice</b><span class="paid">Paid</span></p><p>$9,492</p><p class="cap">You recorded the payment. The reminders stopped.</p>`],
 ];
 const NAMES = ["New lead", "WhatsApp", "AI call", "Meeting", "Proposal", "Invoice"];
-const pipeline = `<section class="dots pipeline"><div class="wrap">${head("From lead to paid", "ZODO runs your pipeline, from new lead to paid", "Maya wants a new reception area. ZODO answers her, calls her, books the visit and sends the reminders. You set the price and do the work.")}
+const pipeline = `<section class="pipeline"><div class="wrap">${head("From lead to paid", "ZODO runs your pipeline, from new lead to paid", "Maya wants a new reception area. ZODO answers her, calls her, books the visit and sends the reminders. You set the price and do the work.")}
 <div class="pipe play"><span class="line" aria-hidden="true"><i></i></span><ol>${PIPE.map(([kind, body], i) => `<li style="--k:${i}"><span class="dot" aria-hidden="true"></span><strong class="st">${NAMES[i]}</strong><div class="obj ${kind}">${body}</div></li>`).join("")}</ol><span class="rider" aria-hidden="true"><span><i>MC</i>Maya Chen</span></span></div>
 <div class="under">${again}${more("/product", "See how ZODO works")}</div></div></section>`;
 
