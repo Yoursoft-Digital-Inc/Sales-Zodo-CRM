@@ -102,6 +102,6 @@ jobs:
           vps="$RUNNER_TEMP/vps"; RELEASE=/var/www/ai-agent-platform-releases/ec4fd7e-$GITHUB_RUN_ID
           "$vps" "mkdir -p $RELEASE ~/.calling-install"
           tar -C "$RUNNER_TEMP/calling" --exclude=./.git --exclude=./apps/web/.next/cache --exclude=.turbo -czf - . | "$vps" "tar -C $RELEASE -xzf -"
-          tar -C deploy/calling -cf - update-calling.sh try-voice.cjs | "$vps" 'tar -C ~/.calling-install -xf -'
+          tar -C deploy/calling -cf - update-calling.sh try-voice.cjs trace-voice.cjs | "$vps" 'tar -C ~/.calling-install -xf -'
           printf '%s' "$ELEVENLABS_API_KEY" | "$vps" 'umask 077; cat > ~/.calling-install/voice.key'
           "$vps" "flock -w 600 /home/zodo/sales-zodo-crm-deploy.lock bash ~/.calling-install/update-calling.sh $RELEASE"

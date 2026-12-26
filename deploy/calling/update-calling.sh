@@ -39,7 +39,7 @@ KEYF=$HOME/.calling-install/voice.key; VOICEF=$B/voice.id
 [ -s "$KEYF" ] || { echo 'the key did not arrive'; exit 1; }
 KEY=$(tr -d ' \r\n' < "$KEYF"); rm -f "$KEYF"
 ln -sfn "$ENVF" "$R/.env"
-try() { (cd "$R/apps/api" && ELEVENLABS_API_KEY="$KEY" "$NODE" "$HOME/.calling-install/try-voice.cjs" "$1" "$VOICEF"); }
+try() { (cd "$R/apps/api" && ELEVENLABS_API_KEY="$KEY" "$NODE" "$HOME/.calling-install/trace-voice.cjs" "$1" "$VOICEF"); }
 try find; try speak
 # Only the owner's own business gets this voice for now. An empty list would mean every business, so anything but one is refused.
 OWN=$(q "select distinct o.id from \"Organization\" o join phone_numbers p on p.\"organizationId\"=o.id where o.\"externalTenantId\" is not null and p.status='ACTIVE' and p.\"deletedAt\" is null")
