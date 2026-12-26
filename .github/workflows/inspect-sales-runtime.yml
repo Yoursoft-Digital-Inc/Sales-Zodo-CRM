@@ -26,14 +26,15 @@ jobs:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
         run: |
           here=$PWD; git clone -q https://github.com/yoursoftdigitalcanada/ai-agent-platform.git "$RUNNER_TEMP/app"; cd "$RUNNER_TEMP/app"
-          git checkout -q bbfe2a7; git apply "$here/deploy/calling/calling-changes.patch"
+          git fetch -q origin bbfe2a776e0f691911a3aa39549faf1c0200c9e1 && git checkout -q bbfe2a776e0f691911a3aa39549faf1c0200c9e1; git apply "$here/deploy/calling/calling-changes.patch"
           mkdir -p "$RUNNER_TEMP/t"; cd "$RUNNER_TEMP/t"; npm init -y >/dev/null
           npm install --silent ws@8 @types/ws typescript@5 @types/node@22 @nestjs/common@11 @nestjs/config@4 @nestjs/core@11 reflect-metadata rxjs
-          mkdir -p src/modules/realtime src/common/metrics
+          mkdir -p src/modules/realtime src/common/metrics src/modules/prompt-engine/orchestrator
+          cp ../app/apps/api/src/modules/prompt-engine/orchestrator/sales-call-prompt.ts src/modules/prompt-engine/orchestrator/
           cp ../app/apps/api/src/modules/realtime/{elevenlabs-speech.service,speech-text}.ts src/modules/realtime/
           echo 'export class RealtimeMetricsService { now(){return 0} observe(...a: unknown[]){} increment(...a: unknown[]){} }' > src/common/metrics/realtime-metrics.service.ts
           echo 'export type RealtimeAgentContext = any;' > src/modules/realtime/realtime.types.ts
-          npx tsc --outDir dist --rootDir src --module commonjs --target es2022 --experimentalDecorators --emitDecoratorMetadata --esModuleInterop --skipLibCheck src/modules/realtime/elevenlabs-speech.service.ts
+          npx tsc --noCheck --outDir dist --rootDir src --module commonjs --target es2022 --experimentalDecorators --emitDecoratorMetadata --esModuleInterop --skipLibCheck src/modules/realtime/elevenlabs-speech.service.ts
           cp "$here"/deploy/calling/{try-voice,trace-voice}.cjs .
           node -r reflect-metadata try-voice.cjs find voice.id
           for i in 1 2 3; do echo "try $i"; node -r reflect-metadata trace-voice.cjs speak voice.id || true; done; rm -f voice.id
