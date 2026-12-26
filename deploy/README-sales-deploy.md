@@ -38,4 +38,6 @@ node deploy/nginx-web-hardening.mjs install   # or: remove
 
 It backs up the nginx files to `/var/backups/sales-zodo-web`, runs `nginx -t`, checks the login page, home page and main script, and puts the old files back if anything fails. Running it again after changing the policy updates it. `node deploy/test-nginx-web-hardening.mjs` tests it on a local nginx.
 
+The policy knows the website pages by the first word of their address (`/blog/…`, `/fr/…`); after adding a new first word, run it again.
+
 When the app starts loading something from a new address, add that address to the policy in the same file.

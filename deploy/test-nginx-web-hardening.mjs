@@ -63,6 +63,7 @@ try {
   assert.match(get("/forms/abc123/edit"), /frame-ancestors 'self'/);
   assert.match(get("/"), /script-src 'self' 'unsafe-inline'/);
   assert.match(get("/pricing?ref=a"), /script-src 'self' 'unsafe-inline'/);
+  assert.match(get("/blog/an-article-written-later"), /script-src 'self' 'unsafe-inline'/);
   assert.match(get("/pricing-plans"), /script-src 'self' https:\/\/maps/);
   assert.doesNotMatch(get("/", "other.zodo.ca"), /content-security/);
 
