@@ -16,7 +16,7 @@ const perms = vi.hoisted(() => ({ isOwnerOrAdmin: true }));
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("../services/ai-rep-service", () => ({ aiRepApi: api }));
 vi.mock("@/components/ui/use-toast", () => ({ useToast: () => ({ toast }) }));
-vi.mock("@/components/ui/confirm-dialog", () => ({ confirmDialog: vi.fn() }));
+vi.mock("@/components/ui/confirm-dialog", () => ({ confirmDialog: vi.fn(async () => true) }));
 vi.mock("@/hooks/usePermissionAccess", () => ({ usePermissionSnapshot: () => ({ isOwnerOrAdmin: perms.isOwnerOrAdmin, permissions: [] }), useCanPerformAction: () => true }));
 vi.mock("./CallsSettings", () => ({ CallsSettings: () => null }));
 vi.mock("./MessagingSettings", () => ({ MessagingSettings: () => null }));

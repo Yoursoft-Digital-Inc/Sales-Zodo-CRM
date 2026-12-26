@@ -20,13 +20,13 @@ export function useAiRepSettings() {
  * Runs a mutation, refreshes every AI Sales Rep query, and shows a toast. With reloadOnError the queries are also
  * refreshed after a refusal, for actions where the server may have changed something while refusing.
  */
-export function useAiRepAction<V>(fn: (vars: V) => Promise<unknown>, success: string, { reloadOnError = false, failed = "Could not save" } = {}) {
+export function useAiRepAction<V>(fn: (vars: V) => Promise<unknown>, success: string | ((vars: V) => string), { reloadOnError = false, failed = "Could not save" } = {}) {
   const client = useQueryClient();
   const { toast } = useToast();
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => {
-      toast({ title: success });
+    onSuccess: (_data, vars) => {
+      toast({ title: typeof success === "string" ? success : success(vars) });
       void client.invalidateQueries({ queryKey: aiRepKeys.all });
     },
     onError: (error) => {
