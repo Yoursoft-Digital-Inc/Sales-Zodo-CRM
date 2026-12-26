@@ -5,6 +5,7 @@
 import { Router } from 'express';
 import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
+import { recordLinkUnsubscribe } from '../ai-rep/ai-rep.unsubscribed';
 import { outreachService, readUnsubscribeToken } from './outreach.service';
 
 const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title}</title>
@@ -37,6 +38,8 @@ unsubscribePublicRoutes.post('/unsubscribe/:token', async (req, res) => {
         logger.error('[Unsubscribe] could not record', { error: (error as Error).message });
         return res.status(500).type('html').send(page('Try again', '<h1>Something went wrong</h1><p>Please try again, or reply to the email and ask to be removed.</p>'));
     }
+    // The address is blocked by now: a failure to note it on the lead is only logged.
+    await recordLinkUnsubscribe(data.tenantId, data.email).catch((error) => logger.warn('[Unsubscribe] could not note it on the lead', { error: (error as Error).message }));
     const name = escape(await workspaceName(data.tenantId));
     return res.type('html').send(page('Unsubscribed', `<h1>You're unsubscribed</h1><p>${escape(data.email)} will not get more sales emails from ${name}.</p>`));
 });

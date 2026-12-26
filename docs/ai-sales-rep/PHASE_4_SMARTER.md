@@ -49,7 +49,7 @@ commented routes back on without reading what they do and testing them.
     choosing one ("Thursday 2 pm works") is booked by the AI and confirmed.
   - Calls: see Part B.
 - **After booking:** a `CalendarEvent` for the owner, a confirmation to the
-  lead on the channel they used (with an `.ics` file by email), the enrollment
+  lead on the channel they used (by email with a link to the manage page, where the `.ics` file downloads), the enrollment
   moves to `COMPLETED` with outcome `MEETING_BOOKED`, the lead's status becomes
   `QUALIFIED`, a notification to the owner, and a reminder to the lead 24 hours
   and 1 hour before (email, plus message if consented).
@@ -351,6 +351,12 @@ classified before this release is taken as read, unless it is longer than 3,000 
 most one a day for an owner and one for a lead about the same emails. A notification when a reply has waited over an hour in an
 outage, once for a lead.
 
+**Several unread emails.** One rule wherever they are read: those tried least often come first and one failing email never
+keeps the others from being read, as a failed one waits for its time. When the model cannot be reached, no other undecided one is
+tried in that pass. An undecided
+unreadable email holds the lead; a decided one does not, but every decided one is tried before the lead is contacted. When the
+newest reply cannot be read and a person decided about it, the replies that came with it are still handled.
+
 **A person's decision.** Only for an email a notification naming that lead told the owner about: resuming the run or adding the
 lead again records who decided, for that email only. It is still read once more right before every contact; the decision
 counts when that read fails, and a stop read in it always counts.
@@ -361,7 +367,12 @@ counts when that read fails, and a stop read in it always counts.
 - With the AI Sales Rep off for a business nothing is read; a stop found earlier still holds its reminders.
 - Limits: only mail synced into the CRM is seen. An email that can never be read holds its lead until a person who was told
   about it decides, so with many held leads some wait days to be named. An away message older than a newer text never brings
-  the next contact forward. The engine's search for new replies does not use the sender index (about 40 ms at 300,000 emails).
+  the next contact forward. A lead with more than ten decided unreadable emails waits until they can be read. The engine's search for new replies does not use the sender index (about 40 ms at 300,000 emails).
+
+An unsubscribe through the link is noted on the lead (`OPT_OUT`, `ai-rep.unsubscribed.ts`), so Results counts it after a run
+has ended too, once for a lead. Limits of that count: a lead who wrote first by SMS or WhatsApp and was never written to by the
+AI on that channel can show as opted out with nobody contacted; a request to stop found only in an email after a run ended is not
+counted.
 
 ### D4 as built (questions the AI could not answer)
 

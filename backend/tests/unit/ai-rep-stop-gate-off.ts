@@ -11,6 +11,7 @@ export const decideUnreadable = async () => undefined;
 export const notRead = () => false;
 export const ownSentTexts = async () => [];
 export const takeRead = () => true;
+export const readUnread = async () => ({ stop: null, waiting: [], holding: [], left: 0, results: new Map() });
 export const tellReplyWaiting = async () => undefined;
 export const readChecks = async () => [];
 export const modelUnavailable = () => false;

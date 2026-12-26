@@ -337,6 +337,60 @@ export async function tellReplyWaiting(input: GateInput, receivedAt: Date): Prom
   }
 }
 
+type Check = Awaited<ReturnType<typeof readChecks>>[number];
+export interface UnreadRead {
+  /** The email found to ask to stop (its addresses are blocked already). */
+  stop: MailToRead | null;
+  /** When the emails that still hold the lead are tried again, and which they are. */
+  waiting: Date[];
+  holding: string[];
+  /** Emails not reached this time: the lead waits for them. */
+  left: number;
+  results: Map<string, ReplyClassification>;
+}
+
+/**
+ * The one rule for reading a lead's unread emails (newest first) before anything goes out.
+ * - An undecided email that cannot be read holds the lead; it is not tried before its time.
+ * - An email a person decided about does not hold, and is tried again before every contact.
+ * - One failing email never keeps the others from being read: those tried least often come first, and a failed one waits for
+ *   its time. After a failure for want of the model no other undecided one is tried in this pass, nor a decided one while
+ *   the lead is held anyway. A decided one is never left out when the lead would otherwise be contacted.
+ */
+export async function readUnread(input: GateInput, emails: MailToRead[], checks: Check[]): Promise<UnreadRead> {
+  const { tenantId, now } = input;
+  const known = new Map(checks.map((c) => [c.emailId, c]));
+  const out: UnreadRead = { stop: null, waiting: [], holding: [], left: 0, results: new Map() };
+  const decided = (email: MailToRead) => Boolean(known.get(email.id)?.decidedAt);
+  const attempts = (email: MailToRead) => known.get(email.id)?.attempts ?? 0;
+  const order = [...emails].sort((a, b) => Number(decided(a)) - Number(decided(b)) || attempts(a) - attempts(b));
+  let reads = 0;
+  let down = false;
+  for (const email of order) {
+    const mayPass = decided(email);
+    const due = known.get(email.id)?.nextTryAt;
+    const early = Boolean(due && due.getTime() > now.getTime());
+    if (!mayPass && early) {
+      out.waiting.push(due as Date);
+      out.holding.push(email.id);
+      continue;
+    }
+    if (!mayPass && down) { out.left++; continue; }
+    if (mayPass && (out.waiting.length || out.left) && (down || early)) continue;
+    if (reads >= STOP_READS_PER_PASS || !takeRead(tenantId, now)) { out.left++; continue; }
+    reads++;
+    const { result, retryAt } = await readForStop(input, email);
+    out.results.set(email.id, result);
+    if (result.category === 'unsubscribe') return { ...out, stop: email };
+    down = down || modelUnavailable(result);
+    if (notRead(result) && retryAt && !mayPass) {
+      out.waiting.push(retryAt);
+      out.holding.push(email.id);
+    }
+  }
+  return out;
+}
+
 async function judge(input: GateInput): Promise<StopGate> {
   const { tenantId, lead, enrollment, settings, now } = input;
   const stopped: StopGate = { ok: false, block: 'STOP', reason: STOPPED_REASON, outcome: 'OPTED_OUT' };
@@ -369,36 +423,16 @@ async function judge(input: GateInput): Promise<StopGate> {
     unread = unread.filter((m) => m.id !== email.id);
   }
 
-  const waiting: Date[] = [];
-  const holding: string[] = [];
-  let reads = 0;
-  let left = 0;
-  let down = false;
-  for (const email of unread) {
-    const due = checked.get(email.id)?.nextTryAt;
-    // A person decided this one may no longer hold contact. It is still tried once more right before every contact, for a
-    // stop, and the decision counts only if that fails.
-    const decided = Boolean(checked.get(email.id)?.decidedAt);
-    if (!decided && due && due.getTime() > now.getTime()) { waiting.push(due); holding.push(email.id); continue; }
-    // While the model is down one try per pass is enough.
-    if (down) { if (!decided) left++; continue; }
-    if (reads >= STOP_READS_PER_PASS || !takeRead(tenantId, now)) { left++; continue; }
-    reads++;
-    const { result, retryAt } = await readForStop(input, email);
-    if (result.category === 'unsubscribe') {
-      await prisma.email.updateMany({ where: { tenantId, id: email.id, leadId: null }, data: { leadId: lead.id } });
-      await note(input, `An email from ${email.fromAddress || 'this lead'} asks to stop: the AI will not contact this lead again`);
-      if (enrollment) {
-        await notificationsService
-          .create({ userId: enrollment.ownerUserId, tenantId, title: 'A lead asked to stop', message: 'An email that had not been acted on asks to stop. Nothing was sent. Please read it.', type: 'INFO', actionUrl: `/leads/${lead.id}`, actionLabel: 'Open lead', metadata: { source: 'ai-rep', enrollmentId: enrollment.id } })
-          .catch(() => undefined);
-      }
-      return stopped;
+  const { stop, waiting, holding, left } = await readUnread(input, unread, rows);
+  if (stop) {
+    await prisma.email.updateMany({ where: { tenantId, id: stop.id, leadId: null }, data: { leadId: lead.id } });
+    await note(input, `An email from ${stop.fromAddress || 'this lead'} asks to stop: the AI will not contact this lead again`);
+    if (enrollment) {
+      await notificationsService
+        .create({ userId: enrollment.ownerUserId, tenantId, title: 'A lead asked to stop', message: 'An email that had not been acted on asks to stop. Nothing was sent. Please read it.', type: 'INFO', actionUrl: `/leads/${lead.id}`, actionLabel: 'Open lead', metadata: { source: 'ai-rep', enrollmentId: enrollment.id } })
+        .catch(() => undefined);
     }
-    if (notRead(result)) {
-      if (retryAt && !decided) { waiting.push(retryAt); holding.push(email.id); }
-      down = modelUnavailable(result);
-    }
+    return stopped;
   }
   if (waiting.length) return holdUnread(input, new Date(Math.min(...waiting.map((d) => d.getTime()))), holding);
   if (left) return { ok: false, retryAt: new Date(now.getTime() + MINUTE), reason: 'Contact waits: earlier emails from this lead are still being checked' };

@@ -25,6 +25,7 @@ jest.mock('../../src/modules/ai-agent/agent-llm', () => ({
           if (name === 'ai_rep_reply') {
             const reply = user.split('<reply>')[1].split('</reply>')[0].split('--- Earlier')[0];
             reads.push(reply);
+            if (reply.includes('BROKEN')) throw Object.assign(new Error('broken'), { status: 500 });
             if (reply.includes('REFUSED')) throw Object.assign(new Error('refused'), { status: 400 });
             if (slow) await slow;
             if (modelDown) throw new Error('model down');
@@ -470,6 +471,109 @@ d('AI Rep P4: a request to stop is noticed before the next contact', () => {
     }
     expect(statuses).toEqual(['WAITING_HUMAN', 'WAITING_HUMAN', 'ACTIVE']);
     expect(outbox).toEqual([]);
+  });
+
+  /** Unreadable emails a person has decided about, already handled, newest last. */
+  const decidedMails = async (w: World, texts: string[]) => {
+    for (const [i, text] of texts.entries()) {
+      const mail = await w.receive(text, w.lead.email, { receivedAt: after(i) });
+      if (text.includes('BROKEN')) await prisma.aiRepMailCheck.create({ data: { tenantId: w.o.tenantId, leadId: w.lead.id, emailId: mail.id, verdict: 'UNREADABLE', attempts: 3, toldAt: NOW, decidedAt: NOW, decidedByUserId: w.o.userId } });
+    }
+    await prisma.aiRepEnrollment.update({ where: { id: w.row.id }, data: { lastInboundAt: after(60) } });
+  };
+
+  it('failing emails a person decided about never hide an older stop', async () => {
+    const w = await world();
+    await decidedMails(w, ['STOPNOW', 'BROKEN one', 'BROKEN two', 'BROKEN three']);
+    await w.run(after(100));
+    await stoppedWithNothingSent(w);
+  });
+
+  it('an email that always fails does not keep an older one from being read, and then does not hold a decided lead', async () => {
+    const w = await world();
+    await decidedMails(w, ['send me the details', 'BROKEN one']);
+    await w.run(after(100));
+    expect(reads.some((t) => t.includes('send me the details'))).toBe(true);
+    expect(outbox).toEqual([w.lead.email]);
+  });
+
+  it('while undecided, a failing email holds the lead but the older one is read on the next pass; after a resume the lead is contacted', async () => {
+    const w = await world();
+    const older = await w.receive('send me the details', w.lead.email, { receivedAt: after(0) });
+    await w.receive('BROKEN always', w.lead.email, { receivedAt: after(1) });
+    await w.handledUpTo(after(60));
+    await w.run(after(100));
+    await w.run(after(300));
+    expect(await prisma.aiRepMailCheck.findFirst({ where: { tenantId: w.o.tenantId, emailId: older.id } })).toMatchObject({ verdict: 'CLEAR' });
+    expect(outbox).toEqual([]);
+    await aiRepService.pause(w.o.tenantId, w.row.id, w.actor);
+    await aiRepService.resume(w.o.tenantId, w.row.id, w.actor);
+    await prisma.aiRepEnrollment.update({ where: { id: w.row.id }, data: { nextActionAt: DUE } });
+    await w.run(after(600));
+    expect(outbox).toEqual([w.lead.email]);
+  });
+
+  it('a reply that came with a decided, unreadable newest one is still handled', async () => {
+    const w = await world();
+    await w.receive('how much is it?', w.lead.email, { receivedAt: after(-3) });
+    const broken = await w.receive('BROKEN', w.lead.email, { receivedAt: after(-2) });
+    await prisma.aiRepMailCheck.create({ data: { tenantId: w.o.tenantId, leadId: w.lead.id, emailId: broken.id, verdict: 'UNREADABLE', attempts: 3, toldAt: NOW, decidedAt: NOW, decidedByUserId: w.o.userId } });
+    await w.run();
+    expect(await prisma.aiRepEvent.count({ where: { tenantId: w.o.tenantId, type: 'REPLY_RECEIVED' } })).toBe(1);
+    expect(outbox).toEqual([w.lead.email]);
+  });
+
+  it('in an outage one email of a lead is tried a pass, and an undecided lead stays held', async () => {
+    const w = await world();
+    for (let i = 0; i < 6; i++) await w.receive(`note ${i}`);
+    await prisma.aiRepEnrollment.update({ where: { id: w.row.id }, data: { lastInboundAt: NOW } });
+    modelDown = true;
+    await w.run();
+    expect(reads).toHaveLength(1);
+    await w.run(after(10));
+    expect(reads).toHaveLength(2);
+    expect(outbox).toEqual([]);
+  });
+
+  describe('unsubscribing with the link', () => {
+    const app = () => {
+      const express = require('express');
+      const { unsubscribePublicRoutes } = require('../../src/modules/ai-agent/unsubscribe.public-routes');
+      return express().use(unsubscribePublicRoutes);
+    };
+    const press = async (w: World) => {
+      const { unsubscribeToken } = require('../../src/modules/ai-agent/outreach.service');
+      const server = app().listen(0, '127.0.0.1');
+      await new Promise((r) => server.once('listening', r));
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/unsubscribe/${unsubscribeToken(w.o.tenantId, w.lead.email)}`, { method: 'POST' });
+      await new Promise((r) => server.close(r));
+      expect(res.status).toBe(200);
+    };
+    const optOuts = async (w: World) => {
+      const { getResults } = require('../../src/modules/ai-rep/reports/reports.service');
+      const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+      const report = await getResults(w.o.tenantId, { from: day(-60), to: day(1) });
+      return report.optOuts.find((o: any) => o.channel === 'EMAIL').optedOut;
+    };
+    const noted = (w: World) => prisma.aiRepEvent.count({ where: { tenantId: w.o.tenantId, type: 'OPT_OUT' } });
+
+    it('is counted once after the run ended, however often the button is pressed', async () => {
+      const w = await world({ status: 'COMPLETED', outcome: 'NO_RESPONSE', nextActionAt: null });
+      await press(w);
+      await press(w);
+      expect(await noted(w)).toBe(1);
+      expect(await optOuts(w)).toBe(1);
+      expect(await w.blocked()).toEqual([w.lead.email]);
+    });
+
+    it('is still counted once when a run is active and then stops for it', async () => {
+      const w = await world();
+      await press(w);
+      await w.run();
+      expect((await w.current()).outcome).toBe('OPTED_OUT');
+      expect(await optOuts(w)).toBe(1);
+      expect(outbox).toEqual([]);
+    });
   });
 
   it('do not contact stops a lead as before, without the model', async () => {

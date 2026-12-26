@@ -6,7 +6,7 @@
 import { bookingActive, bookingStep, readOffered, stripQuoted } from './booking/booking.engine';
 import { fillEmptyBodies } from './ai-rep.email-text';
 import { stripOurQuotes } from './ai-rep.quotes';
-import { blockAfterStop, holdUnread, markTold, modelUnavailable, notRead, readChecks, readForStop, readState, recordRead, ownSentTexts, stopGate, tellReplyWaiting, takeRead, type GateInput } from './ai-rep.stop-gate';
+import { blockAfterStop, holdUnread, markTold, modelUnavailable, notRead, readChecks, readForStop, readState, recordRead, readUnread, ownSentTexts, stopGate, tellReplyWaiting, type GateInput } from './ai-rep.stop-gate';
 import { gapCandidate } from './ai-rep.gaps';
 import { CallFacts, decideReply } from './ai-rep.reply-brain';
 import { decideStep } from './ai-rep.step-brain';
@@ -543,38 +543,21 @@ async function stopAmongUnread(
   if (!others.length) return null;
   const tenantId = enrollment.tenantId;
   const input = gateInput(enrollment, lead, settings, now);
-  const known = await readChecks(tenantId, others.map((r) => r.id));
-  const read = new Map<string, ReplyClassification>();
-  let stop = false;
-  let retryAt: Date | null = null;
-  let later = false; // over this minute's reads for the business
-  const holding: string[] = [];
-  for (const reply of others) {
-    const before = known.find((row) => row.emailId === reply.id);
-    if (before && !['UNREADABLE', 'TOO_LONG'].includes(before.verdict)) {
-      stop = stop || before.verdict === 'STOP';
-      continue;
-    }
-    const decided = Boolean(before?.decidedAt);
-    // A decided one is tried once more before the answer goes out, whatever its retry time.
-    if (!decided && before?.verdict === 'TOO_LONG') {
-      retryAt = before.nextTryAt ?? now;
-      holding.push(reply.id);
-      continue;
-    }
-    if (!decided && before?.nextTryAt && before.nextTryAt.getTime() > now.getTime()) {
-      retryAt = before.nextTryAt;
-      holding.push(reply.id);
-      continue;
-    }
-    if (!takeRead(tenantId, now)) { later = true; continue; }
-    const done = await readForStop(input, reply);
-    read.set(reply.id, done.result);
-    if (done.result.category === 'unsubscribe') stop = true;
-    else if (done.retryAt && !decided) { retryAt = done.retryAt; holding.push(reply.id); }
-    if (modelUnavailable(done.result)) break;
+  const known = await readChecks(tenantId, batch.map((r) => r.id));
+  const verdict = (id: string) => known.find((row) => row.emailId === id)?.verdict;
+  const open = (reply: FoundReply) => ['UNREADABLE', 'TOO_LONG'].includes(verdict(reply.id) ?? 'UNREADABLE');
+  const first = await readUnread(input, others.filter(open).reverse(), known);
+  const read = first.results;
+  let stop = Boolean(first.stop) || others.some((r) => verdict(r.id) === 'STOP');
+  const retryAt = first.waiting.length ? new Date(Math.min(...first.waiting.map((d) => d.getTime()))) : null;
+  const newest = batch[batch.length - 1];
+  // Another email holds the reply back: the newest is still read for a stop, so that one email never hides another.
+  if (!stop && retryAt && !verdict(newest.id) && ![...read.values()].some(modelUnavailable)) {
+    const also = await readUnread(input, [newest], known);
+    also.results.forEach((value, id) => read.set(id, value));
+    stop = Boolean(also.stop);
   }
-  if (!stop && !retryAt) return later ? waitForReading(enrollment, new Date(now.getTime() + 60_000)) : null;
+  if (!stop && !retryAt) return first.left ? waitForReading(enrollment, new Date(now.getTime() + 60_000)) : null;
   await assertLease(enrollment);
   if (stop) {
     // The addresses are blocked already; readAfterEnd records every unread message and tells the owner.
@@ -583,7 +566,7 @@ async function stopAmongUnread(
     await readAfterEnd(enrollment, lead, settings, async () => unread, read);
     return { outcome: 'reply', detail: 'unsubscribe' };
   }
-  await holdUnread(input, retryAt as Date, holding);
+  await holdUnread(input, retryAt as Date, first.holding);
   await tellReplyWaiting(input, batch[batch.length - 1].at);
   return waitForReading(enrollment, retryAt as Date);
 }
@@ -625,6 +608,8 @@ async function handleReplies(
   // A person decided to go on without this email: it still cannot be read, so it is passed over.
   if (before.decided && notRead(result)) {
     await recordRead(enrollment.tenantId, lead.id, newest, result, now);
+    // The others that came with it are still answered or passed to a person.
+    if (replies.length > 1) return handleReplies(enrollment, lead, settings, replies.slice(0, -1), now);
     await assertLease(enrollment);
     await save(enrollment, { lastInboundAt });
     return { outcome: 'reply', detail: 'passed_unread' };
