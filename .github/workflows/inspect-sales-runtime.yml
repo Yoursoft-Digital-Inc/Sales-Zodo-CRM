@@ -5,12 +5,23 @@ on:
       step:
         description: 'check: read only. install: new calling build with the ElevenLabs voice'
         type: choice
-        options: [check, install]
+        options: [check, voice, install]
         default: check
 permissions:
   contents: read
 jobs:
+  voice:
+    if: inputs.step == 'voice'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: What does ElevenLabs answer?
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+        run: cd deploy/calling && npm install --no-save --silent ws@8 && node probe-voice.cjs
   calling:
+    if: inputs.step != 'voice'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
