@@ -11,6 +11,10 @@ echo "of these with a working number: $(q "select count(distinct o.id) from \"Or
 echo "of these that ever made a call: $(q "select count(distinct o.id) from \"Organization\" o join outbound_calls c on c.\"organizationId\"=o.id where o.\"externalTenantId\" is not null")"
 echo "calls in the last 7 days: $(q "select count(*) from outbound_calls where \"createdAt\">now()-interval '7 days'")"
 echo "calls made in the last 10 minutes: $(q "select count(*) from outbound_calls where \"createdAt\">now()-interval '10 minutes'")"
+SW=$(date -u -r "$CONF" '+%Y-%m-%d %H:%M:%S')
+echo "since the last build switch ($SW UTC): outbound calls $(q "select count(*) from outbound_calls where \"createdAt\">'$SW'"), call sessions $(q "select count(*) from call_sessions where \"createdAt\">'$SW'"), last session at $(q "select coalesce(to_char(max(\"createdAt\"),'HH24:MI'),'-') from call_sessions where \"createdAt\">'$SW'") UTC"
+echo "ElevenLabs problems in the calling log: $(pm2 logs zodo-calling-api --nostream --lines 3000 --raw 2>/dev/null | grep -c 'ElevenLabs')"
+echo "calling metrics: $(curl -s -m 5 http://127.0.0.1:4100/api/v1/metrics 2>/dev/null | grep -oE 'elevenlabs_[a-z_]+"?[: ]+[0-9.]+' | head -8 | tr '\n' ';')"
 echo "calls running now: $(q "select count(*) from call_sessions where \"disconnectedAt\" is null and \"createdAt\">now()-interval '1 hour'")"
 echo '== Sales CRM after Phase 4 (read only, counts only)'
 CRM=/var/www/sales-zodo-crm/backend; DB=$(sed -nE 's/^DATABASE_URL=//p' "$CRM/.env" | tail -1 | tr -d "\"'\r" | sed -E 's#^.*/([^/?]+)(\?.*)?$#\1#')
