@@ -194,27 +194,6 @@ export class AnalyticsRepository {
         };
     }
 
-    /** Paid revenue for each month, read with one query for the whole range. */
-    private async revenueByMonth(tenantId: string, months: { start: Date; end: Date }[]): Promise<number[]> {
-        const totals = months.map(() => 0);
-        if (!months.length) return totals;
-        const payments = await prisma.invoicePayment.groupBy({
-            by: ['paymentDate'],
-            where: {
-                tenantId,
-                status: { in: ['SUCCESSFUL', 'PAID'] },
-                paymentDate: { gte: months[0].start, lte: months[months.length - 1].end },
-            },
-            _sum: { amount: true },
-        });
-        for (const payment of payments) {
-            const at = payment.paymentDate;
-            const index = at ? months.findIndex((month) => at >= month.start && at <= month.end) : -1;
-            if (index >= 0) totals[index] += Number(payment._sum.amount) || 0;
-        }
-        return totals.map((total) => Math.round(total * 100) / 100);
-    }
-
     // ── Monthly Revenue Trends (last 6 months) ────────────────────────────
 
     async getMonthlyRevenueTrend(tenantId: string) {
@@ -228,8 +207,21 @@ export class AnalyticsRepository {
             months.push({ label, start, end });
         }
 
-        const revenue = await this.revenueByMonth(tenantId, months);
-        return months.map((m, i) => ({ month: m.label, revenue: revenue[i] }));
+        const results = await Promise.all(
+            months.map(async (m) => {
+                const agg = await prisma.invoicePayment.aggregate({
+                    where: {
+                        tenantId,
+                        status: { in: ['SUCCESSFUL', 'PAID'] },
+                        paymentDate: { gte: m.start, lte: m.end },
+                    },
+                    _sum: { amount: true },
+                });
+                return { month: m.label, revenue: Number(agg._sum.amount) || 0 };
+            }),
+        );
+
+        return results;
     }
 
     // ── Expense Stats ─────────────────────────────────────────────────────
@@ -434,7 +426,15 @@ export class AnalyticsRepository {
         }
 
         // Revenue from actual payments
-        const revenueResults = await this.revenueByMonth(tenantId, months);
+        const revenueResults = await Promise.all(
+            months.map(async (m) => {
+                const agg = await prisma.invoicePayment.aggregate({
+                    where: { tenantId, status: { in: ['SUCCESSFUL', 'PAID'] }, paymentDate: { gte: m.start, lte: m.end } },
+                    _sum: { amount: true },
+                });
+                return Number(agg._sum.amount) || 0;
+            }),
+        );
 
         // Target: average contractValue of completed projects / month as estimate
         const completedProjects = await prisma.project.findMany({

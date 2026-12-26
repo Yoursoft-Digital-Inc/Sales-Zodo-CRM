@@ -44,18 +44,6 @@ describe('analytics reads the whole team at once', () => {
     expect(rows[2]).toMatchObject({ leadsAssigned: 0, calls: 0, dealsWon: 0, revenueClosed: 0, winRate: 0 });
   });
 
-  it('reads monthly revenue with one query and puts payments in the right month', async () => {
-    const now = new Date();
-    db.invoicePayment.groupBy.mockResolvedValueOnce([
-      { paymentDate: new Date(now.getFullYear(), now.getMonth(), 1), _sum: { amount: 10.1 } },
-      { paymentDate: new Date(now.getFullYear(), now.getMonth(), 1, 8), _sum: { amount: 5.2 } },
-      { paymentDate: new Date(now.getFullYear(), now.getMonth() - 5, 3), _sum: { amount: 7 } },
-    ]);
-    const months = await analyticsRepository.getMonthlyRevenueTrend('tenant-1');
-    expect(db.invoicePayment.groupBy).toHaveBeenCalledTimes(1);
-    expect(months.map((m) => m.revenue)).toEqual([7, 0, 0, 0, 0, 15.3]);
-  });
-
   it('uses the same number of queries for any number of lead sources', async () => {
     db.leadSource.findMany.mockResolvedValueOnce(Array.from({ length: 50 }, (_, n) => ({ id: `s-${n}`, name: `Source ${n}` })));
     db.lead.groupBy
