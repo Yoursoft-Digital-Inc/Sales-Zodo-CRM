@@ -1,5 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { crewService } from './crew.service';
+import { clockInSchema, clockOutSchema, locationPingSchema } from './crew.validation';
+import { validate } from '../../common/middleware/validate.middleware';
 import { requirePermission } from '../../common/middleware/permission.middleware';
 import { loadEmployee } from '../../common/middleware/auth.middleware';
 import { PERMISSIONS } from '../../common/constants/permissions';
@@ -84,11 +86,11 @@ router.post('/jobs/:id/notes', requirePermission(PERMISSIONS.TASKS_UPDATE), asyn
 });
 
 // ── Time Tracking ─────────────────────────────────────────────────
-router.post('/time/clock-in', requirePersonalTimeAccess, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/time/clock-in', requirePersonalTimeAccess, validate(clockInSchema), async (req: Request, res: Response, next: NextFunction) => {
     try { ok(res, await crewService.clockIn(empId(req), tid(req), req.body), 'Clocked in'); } catch (e: any) { res.status(400).json({ success: false, message: e.message }); }
 });
 
-router.post('/time/clock-out', requirePersonalTimeAccess, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/time/clock-out', requirePersonalTimeAccess, validate(clockOutSchema), async (req: Request, res: Response, next: NextFunction) => {
     try { ok(res, await crewService.clockOut(empId(req), tid(req), req.body), 'Clocked out'); } catch (e: any) { res.status(400).json({ success: false, message: e.message }); }
 });
 
@@ -114,7 +116,7 @@ router.delete('/time/entries/:id', requirePersonalTimeAccess, async (req: Reques
     try { ok(res, await crewService.deleteManualTimeEntry(req.params.id, empId(req), tid(req)), 'Time entry deleted'); } catch (e: any) { res.status(400).json({ success: false, message: e.message }); }
 });
 
-router.post('/time/location-ping', requirePersonalTimeAccess, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/time/location-ping', requirePersonalTimeAccess, validate(locationPingSchema), async (req: Request, res: Response, next: NextFunction) => {
     try { ok(res, await crewService.sendLocationPing(empId(req), tid(req), req.body), 'Ping recorded'); } catch (e) { next(e); }
 });
 
