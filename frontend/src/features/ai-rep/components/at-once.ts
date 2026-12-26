@@ -24,7 +24,7 @@ export function confirmTurnOn(key: AtOnceKey, settings: AiRepSettings): Promise<
   const approveFirst = settings.mode === "APPROVE_FIRST";
   // As the engine does it: "Approve first" holds only the first email to a lead (and answers to replies).
   const approval = approveFirst
-    ? "Approve first is on: you approve the first email to each lead before it goes. Later emails, and any calls or messages in your plan, are sent without asking you."
+    ? "Approve first is on: you approve the first email to each lead and the answers the AI writes to email replies. Planned follow-ups, and any calls or messages in your plan, go without asking you."
     : "Autopilot is on: emails, and any calls or messages in your plan, are sent without anyone approving them.";
   const who: Partial<Record<AtOnceKey, string>> = {
     autoAssignNewLeads:
