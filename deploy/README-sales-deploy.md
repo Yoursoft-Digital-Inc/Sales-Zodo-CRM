@@ -27,3 +27,7 @@ The `Back up Sales CRM` workflow runs every night and on demand. It sends `deplo
 The `Check Sales CRM backup restore` workflow proves that the newest backup can be restored. It sends `deploy/check-backup-restore.cjs` to the server, which restores the copy into a temporary PostgreSQL of its own (no network port, removed afterwards), compares tables and row counts with the live database by reading only, and prints the backup reference to give to `Deploy to VPS`. It refuses a backup older than three hours and stops when disk space is short. It also prints the server's December time for British Columbia. Run it after a fresh backup and before a release that changes the database.
 
 To restore the database, download a dump and run `pg_restore --no-owner -d <empty database> <file>`, check the result, and only then point the app at it. Never restore straight over the live database.
+
+## Claude key
+
+The AI Sales Rep reads `ANTHROPIC_API_KEY` from the live `backend/.env`. Save it as a repository secret with that name; each release copies it there with `deploy/set-live-key.py` before the restart. The value is sent on standard input and never printed. Without the secret the live file is not touched. To change the key, replace the secret and release again. Removing the secret does not remove the key from the server.
