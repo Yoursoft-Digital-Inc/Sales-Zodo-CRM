@@ -9,6 +9,7 @@ import { agentConfig } from '../ai-agent/agent-config';
 import { countTokens, openai } from '../ai-agent/agent-llm';
 import type { Enrollment } from './ai-rep.actions';
 import { receivedText } from './ai-rep.email-text';
+import { GAP_INSTRUCTION, gapAnswer, withGapField } from './ai-rep.gap-prompt';
 import { knowledgeText } from './ai-rep.replies';
 import { tagSafe } from './ai-rep.text';
 import { AiRepKnowledge, AiRepReplyCategory } from './ai-rep.types';
@@ -31,6 +32,8 @@ export interface ReplyDecision {
   /** A number they wrote as the one to call, and where they say they are (IANA name). Empty when not said. */
   leadPhone: string;
   leadTimeZone: string;
+  /** Phase 4 D4: the question the knowledge could not answer (only asked for while the switch is on). */
+  unansweredQuestion?: string;
 }
 
 /** What the AI must know to talk about calls honestly. */
@@ -111,7 +114,7 @@ async function conversation(enrollment: Enrollment, currentIds: string[]): Promi
       type: { in: ['EMAIL_SENT', 'AUTO_REPLIED', 'REPLY_RECEIVED', 'MEETING_OFFERED'] },
       createdAt: { gte: enrollment.startedAt },
     },
-    select: { type: true, emailId: true, summary: true },
+    select: { type: true, emailId: true, summary: true, metadata: true },
     orderBy: { createdAt: 'desc' },
     take: MAX_LINES,
   });
@@ -126,7 +129,10 @@ async function conversation(enrollment: Enrollment, currentIds: string[]): Promi
     .map((e) => {
       const email = e.emailId ? byId.get(e.emailId) : undefined;
       const text = email ? `${email.subject || ''}\n${receivedText(email)}` : e.summary;
-      return `${e.type === 'REPLY_RECEIVED' ? 'Lead' : 'Us'}: ${tagSafe(text.slice(0, MAX_LINE_CHARS))}`;
+      // D3: a reply linked by its thread came from somebody else; their words are not the lead's.
+      const other = (e.metadata as { matchedBy?: string } | null)?.matchedBy === 'THREAD';
+      const who = e.type !== 'REPLY_RECEIVED' ? 'Us' : other ? 'Someone else in the thread (not the lead)' : 'Lead';
+      return `${who}: ${tagSafe(text.slice(0, MAX_LINE_CHARS))}`;
     });
 }
 
@@ -174,6 +180,7 @@ export async function decideReply(input: {
   /** Earlier SMS / WhatsApp lines ("Lead: ...", "Us: ..."), oldest first. */
   messages?: string[];
   now: Date;
+  gaps?: boolean;
 }): Promise<ReplyDecision | null> {
   const { enrollment, lead, knowledge } = input;
   try {
@@ -200,9 +207,9 @@ export async function decideReply(input: {
       `<new_reply>\n${tagSafe(input.reply)}\n</new_reply>\n\nThe reply was first sorted as "${input.category}"; correct that if you read it differently. Decide the next move.`;
     const response = await openai().chat.completions.create({
       model: agentConfig.model,
-      response_format: { type: 'json_schema', json_schema: { name: 'ai_rep_next_move', strict: true, schema: schema(moves) } },
+      response_format: { type: 'json_schema', json_schema: { name: 'ai_rep_next_move', strict: true, schema: input.gaps ? withGapField(schema(moves)) : schema(moves) } },
       messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'system', content: input.gaps ? SYSTEM_PROMPT + GAP_INSTRUCTION : SYSTEM_PROMPT },
         { role: 'user', content: user },
       ],
     });
@@ -223,6 +230,7 @@ export async function decideReply(input: {
       cancelCall: parsed.cancel_call === true,
       leadPhone: text(parsed.lead_phone),
       leadTimeZone: text(parsed.lead_time_zone),
+      ...(input.gaps ? gapAnswer(parsed) : {}),
     };
   } catch (error) {
     logger.warn(`AI Rep could not think about a reply: ${error instanceof Error ? error.message : 'unknown error'}`);

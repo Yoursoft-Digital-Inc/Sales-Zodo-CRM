@@ -50,10 +50,10 @@ export function LeadsTab() {
     getNextPageParam: (last) => last.nextCursor || undefined,
   });
 
-  const pause = useAiRepAction((id: string) => aiRepApi.pause(id), "Paused");
-  const resume = useAiRepAction((id: string) => aiRepApi.resume(id), "Resumed");
-  const stop = useAiRepAction((id: string) => aiRepApi.stop(id), "Stopped");
-  const takeover = useAiRepAction((id: string) => aiRepApi.takeover(id), "You took over this lead");
+  const pause = useAiRepAction((id: string) => aiRepApi.pause(id), "Paused", { failed: "Could not pause" });
+  const resume = useAiRepAction((id: string) => aiRepApi.resume(id), "Resumed", { failed: "Could not resume" });
+  const stop = useAiRepAction((id: string) => aiRepApi.stop(id), "Stopped", { failed: "Could not stop" });
+  const takeover = useAiRepAction((id: string) => aiRepApi.takeover(id), "You took over this lead", { failed: "Could not take over" });
 
   const askStop = async (row: AiRepEnrollment) => {
     const name = row.lead?.name || "this lead";
@@ -90,19 +90,19 @@ export function LeadsTab() {
       ) : (
         <>
           <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Lead</th>
-                  <th>Company</th>
-                  <th>Status</th>
-                  <th>Emails sent</th>
-                  <th>Next action</th>
-                  <th>Outcome</th>
-                  <th aria-label="Actions" />
+            <table role="table" className="table ai-rep-stack">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader">Lead</th>
+                  <th role="columnheader">Company</th>
+                  <th role="columnheader">Status</th>
+                  <th role="columnheader">Emails sent</th>
+                  <th role="columnheader">Next action</th>
+                  <th role="columnheader">Outcome</th>
+                  <th role="columnheader" aria-label="Actions" />
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {rows.map((row) => {
                   const open = !["STOPPED", "COMPLETED"].includes(row.status);
                   const actions = [
@@ -112,16 +112,16 @@ export function LeadsTab() {
                     open ? { label: "Take over", icon: "user", run: () => void askTakeover(row) } : null,
                   ].filter(Boolean);
                   return (
-                    <tr key={row.id}>
-                      <td>
+                    <tr role="row" key={row.id}>
+                      <td role="cell" data-label="Lead">
                         {row.lead ? <Link to={`/leads/${encodeURIComponent(row.lead.id)}`} className="wtp-strong">{row.lead.name}</Link> : <span className="wtp-muted">Lead removed</span>}
                       </td>
-                      <td>{row.lead?.companyName || ""}</td>
-                      <td><Chip tone={statusTone(row.status)} dot>{statusLabel(row.status)}</Chip></td>
-                      <td>{stepLabel(row.step, row.emailSteps)}</td>
-                      <td>{nextActionText(row)}</td>
-                      <td>{outcomeLabel(row.outcome)}</td>
-                      <td>{actions.length ? <Menu items={actions} label="Lead actions" /> : null}</td>
+                      <td role="cell" data-label="Company">{row.lead?.companyName || ""}</td>
+                      <td role="cell" data-label="Status"><Chip tone={statusTone(row.status)} dot>{statusLabel(row.status)}</Chip>{row.reengaged ? <> <Chip tone="accent" className="ai-rep-chip">Re-engaged</Chip></> : null}</td>
+                      <td role="cell" data-label="Emails sent">{stepLabel(row.step, row.emailSteps)}</td>
+                      <td role="cell" data-label="Next action">{nextActionText(row)}</td>
+                      <td role="cell" data-label="Outcome">{outcomeLabel(row.outcome)}</td>
+                      <td role="cell">{actions.length ? <Menu items={actions} label="Lead actions" /> : null}</td>
                     </tr>
                   );
                 })}

@@ -59,6 +59,9 @@ export function countryInfo(country: string | null | undefined): CountryInfo | n
   return COUNTRIES.find((c) => c.names.includes(key)) ?? null;
 }
 
+/** [name as Lead.country may hold it, lower case; zone] for every country that has exactly one time zone. */
+export const SINGLE_ZONE_COUNTRIES: Array<[string, string]> = COUNTRIES.flatMap((c) => (c.zone ? c.names.map((name): [string, string] => [name, c.zone as string]) : []));
+
 /** The IANA zone for a country that has exactly one, else null. */
 export function singleZoneForCountry(country: string | null | undefined): string | null {
   return countryInfo(country)?.zone ?? null;

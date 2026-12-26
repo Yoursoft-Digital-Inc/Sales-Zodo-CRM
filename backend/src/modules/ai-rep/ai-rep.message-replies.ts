@@ -6,6 +6,7 @@
 import { logger } from '../../common/utils/logger';
 import { agentConfig } from '../ai-agent/agent-config';
 import { countTokens, openai } from '../ai-agent/agent-llm';
+import { GAP_INSTRUCTION, gapAnswer, withGapField } from './ai-rep.gap-prompt';
 import { knowledgeText, touchesNeverSay } from './ai-rep.replies';
 import { stripControl, tagSafe } from './ai-rep.text';
 import { AiRepKnowledge, AiRepReplyCategory, REPLY_CATEGORIES } from './ai-rep.types';
@@ -30,6 +31,8 @@ export interface MessageClassification {
   confident: boolean;
   /** The lead clearly asks to stop ALL contact (every channel), not just this one. */
   stopAll: boolean;
+  /** Phase 4 D4: the question the knowledge could not answer (only asked for while the switch is on). */
+  unansweredQuestion?: string;
 }
 
 const FALLBACK: MessageClassification = { category: 'other', summary: '', answer: null, confident: false, stopAll: false };
@@ -109,7 +112,7 @@ export function cleanAnswer(raw: string | null | undefined, channel: MessagingCh
 
 export async function classifyMessage(
   tenantId: string,
-  input: { channel: MessagingChannel; messages: string[]; history: ConversationLine[]; knowledge: AiRepKnowledge },
+  input: { channel: MessagingChannel; messages: string[]; history: ConversationLine[]; knowledge: AiRepKnowledge; gaps?: boolean },
 ): Promise<MessageClassification> {
   const neverSay = (input.knowledge.neverSay || []).filter((t) => typeof t === 'string' && t.trim());
   const messages = input.messages.map((m) => plainText(m).slice(0, MAX_MESSAGE_CHARS)).filter(Boolean);
@@ -126,9 +129,9 @@ export async function classifyMessage(
       `<new_messages>\n${messages.map((m) => tagSafe(m)).join('\n---\n')}\n</new_messages>\n\nClassify the new messages and, for a question, draft the answer.`;
     const response = await openai().chat.completions.create({
       model: agentConfig.model,
-      response_format: { type: 'json_schema', json_schema: { name: 'ai_rep_message_reply', strict: true, schema: SCHEMA } },
+      response_format: { type: 'json_schema', json_schema: { name: 'ai_rep_message_reply', strict: true, schema: input.gaps ? withGapField(SCHEMA) : SCHEMA } },
       messages: [
-        { role: 'system', content: systemPrompt(input.channel) },
+        { role: 'system', content: input.gaps ? systemPrompt(input.channel) + GAP_INSTRUCTION : systemPrompt(input.channel) },
         { role: 'user', content: user },
       ],
     });
@@ -146,6 +149,7 @@ export async function classifyMessage(
       answer,
       confident,
       stopAll: parsed.stopAll === true && parsed.category === 'unsubscribe',
+      ...(input.gaps ? gapAnswer(parsed) : {}),
     };
   } catch (error) {
     logger.warn(`AI Rep message classification failed: ${error instanceof Error ? error.message : 'unknown error'}`);

@@ -5,6 +5,9 @@
 
 import { bookingActive, bookingStep, readOffered, stripQuoted } from './booking/booking.engine';
 import { fillEmptyBodies } from './ai-rep.email-text';
+import { stripOurQuotes } from './ai-rep.quotes';
+import { blockAfterStop, holdUnread, markTold, modelUnavailable, notRead, readChecks, readForStop, readState, recordRead, readUnread, ownSentTexts, stopGate, tellReplyWaiting, type GateInput } from './ai-rep.stop-gate';
+import { gapCandidate } from './ai-rep.gaps';
 import { CallFacts, decideReply } from './ai-rep.reply-brain';
 import { decideStep } from './ai-rep.step-brain';
 import { chooseMessageChannel } from './ai-rep.message-channel';
@@ -18,9 +21,12 @@ import { assertLease, attachLease, LeaseLostError } from './ai-rep.lease';
 import { createOwnerTask, Enrollment, handOver, leadName, notifyOwner, save, stopEnrollment } from './ai-rep.actions';
 import { handleOpenCall, runCallStep } from './ai-rep.call-engine';
 import { addWorkingDays, callTimeZone, check, GuardResult, GuardSettings, resolveTimeZone } from './ai-rep.guard';
-import { classifyReply, findNewReplies, FoundReply, ReplyClassification, SentContext } from './ai-rep.replies';
+import { classifyReply, findNewReplies, MAX_REPLY_CHARS, FoundReply, ReplyClassification, SentContext } from './ai-rep.replies';
+import { nextReplyBatch } from './ai-rep.reply-batch';
+import { isReengagedRun, reengageAllowedAfterRun, reengageBlockedNow, writeReengageEmail } from './ai-rep.reengage';
 import { emailCount, nextPlanAction, planPosition, resolvePlan } from './ai-rep.plan';
 import { getSettings } from './ai-rep.settings';
+import { introEventMetadata, introForFirstEmail } from './ai-rep.intro-test';
 import { leadCallNumber } from './voice/phone';
 import { callNote, localLabel, missingForCall, prepareCall, requestedCall, SOON_MS } from './ai-rep.call-request';
 import { fillLeadDetails, learnFromReply } from './ai-rep.lead-details';
@@ -131,6 +137,23 @@ export function guardSettings(settings: Settings): GuardSettings {
     maxPerTenantPerDay: settings.maxPerTenantPerDay,
     allowPersonalEmails: settings.allowPersonalEmails,
   };
+}
+
+const gateInput = (enrollment: Enrollment, lead: EngineLead, settings: Settings, now: Date): GateInput => ({ tenantId: enrollment.tenantId, lead, enrollment, settings, now });
+
+/** Right before a contact: the guard, then whether an unhandled email asks to stop. */
+async function allowed(settings: Settings, cfg: GuardSettings, enrollment: Enrollment, lead: EngineLead, now: Date): Promise<GuardResult> {
+  const verdict = await check(cfg, enrollment, lead, now);
+  if (!verdict.ok) return verdict;
+  const gate = await stopGate(gateInput(enrollment, lead, settings, now));
+  return gate.ok ? verdict : gate;
+}
+
+/** An email that could not be read: nothing is done with it or planned until it can be. */
+async function waitForReading(enrollment: Enrollment, retryAt: Date): Promise<EngineResult> {
+  const later = enrollment.status === 'ACTIVE' && (!enrollment.nextActionAt || enrollment.nextActionAt.getTime() < retryAt.getTime());
+  await save(enrollment, later ? { nextActionAt: retryAt } : {});
+  return { outcome: 'retry_later', detail: retryAt.toISOString() };
 }
 
 /** Emails already sent by the AI to this lead, oldest first, for the classifier's context. */
@@ -276,6 +299,8 @@ async function thinkAndAct(ctx: {
   now: Date;
   planned: { at: Date } | null;
   offerMeeting: () => Promise<EngineResult | null>;
+  /** Every email handled in this run, so none of them is repeated as history. */
+  batchIds: string[];
 }): Promise<EngineResult | null> {
   const { enrollment, lead, settings, replies, category, summary, guardCfg, timeZone, now } = ctx;
   if (enrollment.status !== 'ACTIVE') return null;
@@ -289,16 +314,19 @@ async function thinkAndAct(ctx: {
     lead,
     knowledge,
     reply: replyText(said),
-    replyIds: replies.map((r) => r.id),
+    replyIds: ctx.batchIds,
     category,
     channel: 'EMAIL',
     canCall: callsOpen(enrollment, settings),
     calls: callFactsFor(lead, planned, now),
     meetingsAutomatic: settings.bookingEnabled && Boolean(await bookingActive(enrollment.tenantId, enrollment.ownerUserId)),
     now,
+    ...(settings.knowledgeGapsEnabled === true ? { gaps: true } : {}),
   });
   if (!decision) return null;
   const { move } = decision;
+  // D4: once the thinking step ran, its value counts, not the first classifier's.
+  const missing = category === 'wrong_person' ? null : gapCandidate(decision.unansweredQuestion, { knowledge, lead, reply: said.map((r) => r.bodyText).join('\n') });
   let { message } = decision;
   const thinking = decision.thinking || summary;
   await assertLease(enrollment);
@@ -319,7 +347,7 @@ async function thinkAndAct(ctx: {
 
   const hot = category === 'interested' || category === 'meeting_request' || move === 'offer_meeting' || move === 'call';
   if (hot) await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
-  if (move === 'hand_over') return toPerson(thinking);
+  if (move === 'hand_over') return toPerson(thinking, undefined, missing);
   if (move === 'call') {
     const request = await prepareCall({ enrollment, lead, settings, otherNumber: learned.otherNumber, callAt: decision.callAt, now });
     if (request.kind === 'person') return toPerson(`${request.reason}: ${thinking}`);
@@ -327,7 +355,7 @@ async function thinkAndAct(ctx: {
       const later = request.at.getTime() - now.getTime() > SOON_MS;
       let confirmed: Prisma.AiRepEnrollmentUpdateManyMutationInput = {};
       // A call that is not right now is confirmed by email, when an email may go out now.
-      if (later && settings.mode !== 'APPROVE_FIRST' && (await check(guardCfg, enrollment, lead, now)).ok) {
+      if (later && settings.mode !== 'APPROVE_FIRST' && (await allowed(settings, guardCfg, enrollment, lead, now)).ok) {
         await assertLease(enrollment);
         const sent = await sendAsOwner(enrollment, lead, { subject: replySubject(newest.subject), bodyText: callNote(lead.firstName, request) });
         await logEvent(enrollment, 'AUTO_REPLIED', `AI Sales Rep told ${leadName(lead)} when it will call`, { channel: 'EMAIL', emailId: sent.id, metadata: { callAt: request.at.toISOString() } });
@@ -350,14 +378,14 @@ async function thinkAndAct(ctx: {
     const offered = await ctx.offerMeeting();
     if (offered) return offered;
   }
-  if (!message) return toPerson(`the AI had no answer it could be sure of: ${thinking}`);
+  if (!message) return toPerson(`the AI had no answer it could be sure of: ${thinking}`, undefined, missing);
 
   const answer = { subject: replySubject(newest.subject), bodyText: message, thinking };
   const draft = { subject: answer.subject, bodyText: message, kind: 'REPLY' } as Prisma.InputJsonValue;
   if (settings.mode === 'APPROVE_FIRST') return toPerson(`the AI wrote an answer for you to approve: ${thinking}`, draft);
   if ((await countAutoAnswers(enrollment)) >= MAX_THOUGHT_ANSWERS) return toPerson(`the AI already answered ${MAX_THOUGHT_ANSWERS} times: ${thinking}`, draft);
 
-  const guard = await check(guardCfg, enrollment, lead, now);
+  const guard = await allowed(settings, guardCfg, enrollment, lead, now);
   if (guard.ok) {
     await sendAnswer(enrollment, lead, answer, guardCfg, timeZone, now, { lastInboundAt, ...(planned && !keepCallAt ? { nextActionType: 'EMAIL' } : {}) }, keepCallAt);
     if (hot) await notifyOwner(enrollment, `${leadName(lead)} is interested`, `The AI answered: ${thinking}`);
@@ -377,11 +405,34 @@ async function thinkAndAct(ctx: {
   });
   return { outcome: 'reply', detail: 'answer_scheduled' };
 
-  async function toPerson(reason: string, kept?: Prisma.InputJsonValue): Promise<EngineResult> {
-    await handOver(enrollment, lead, reason, { lastInboundAt, ...(kept ? { draft: kept } : {}), ...(hot ? { outcome: 'INTERESTED' as const } : {}) });
+  async function toPerson(reason: string, kept?: Prisma.InputJsonValue, gapQuestion?: string | null): Promise<EngineResult> {
+    await handOver(enrollment, lead, reason, { lastInboundAt, gapQuestion, ...(kept ? { draft: kept } : {}), ...(hot ? { outcome: 'INTERESTED' as const } : {}) });
     if (hot) await createOwnerTask(enrollment, lead, summary);
     return { outcome: 'reply', detail: 'handover' };
   }
+}
+
+const readingAfterEnd = new Map<string, Promise<void>>();
+
+/**
+ * For an ending outside this file (a call result): reads the emails still unread, as readAfterEnd does. The caller need not
+ * wait for it (a webhook must answer quickly): whoever looks at the run next does.
+ */
+export function readEmailsAfterEnd(tenantId: string, enrollmentId: string): Promise<void> {
+  const work = (async () => {
+    const enrollment = await prisma.aiRepEnrollment.findFirst({ where: { id: enrollmentId, tenantId, status: { in: ['COMPLETED', 'STOPPED'] } } });
+    if (!enrollment) return;
+    const lead = (await prisma.lead.findFirst({ where: { id: enrollment.leadId, tenantId }, select: LEAD_SELECT })) as EngineLead | null;
+    if (!lead) return;
+    const settings = await getSettings(tenantId);
+    await readAfterEnd(enrollment, lead, settings, () => findNewReplies(enrollment, lead, { byThread: settings.threadMatchEnabled === true }));
+  })()
+    .catch((error) => {
+      logger.warn('[AI Rep] could not read the emails left after the run ended', { enrollmentId, error: (error as Error).message });
+    })
+    .finally(() => readingAfterEnd.delete(enrollmentId));
+  readingAfterEnd.set(enrollmentId, work);
+  return work;
 }
 
 /** The newest reply first; earlier ones follow, marked as context. */
@@ -392,9 +443,132 @@ function replyText(replies: FoundReply[]): string {
   if (earlier.length) {
     text +=
       '\n\n--- Earlier messages from the same lead (context only) ---\n' +
-      earlier.map((r) => `Subject: ${r.subject}\n${r.bodyText}`).join('\n---\n');
+      earlier.map((r) => `${r.matchedBy === 'THREAD' && newest.matchedBy !== 'THREAD' ? '(written by someone else in this email thread)\n' : ''}Subject: ${r.subject}\n${r.bodyText}`).join('\n---\n');
   }
   return text.slice(0, MAX_CONTEXT_REPLY_CHARS);
+}
+
+/**
+ * D3: emails still unread when the run has just ended: the ones held back behind the lead's own reply, or waiting while a
+ * text message was handled. A finished run is never checked again, so they are read now: linked to the lead, logged, the
+ * owner told, and a request to stop blocks further email. Nothing is sent and the run keeps its status and outcome.
+ */
+async function readAfterEnd(
+  enrollment: Enrollment,
+  lead: EngineLead,
+  settings: Settings,
+  unread: () => Promise<FoundReply[]>,
+  alreadyRead?: Map<string, ReplyClassification>,
+): Promise<void> {
+  const tenantId = enrollment.tenantId;
+  try {
+    const row = await prisma.aiRepEnrollment.findFirst({ where: { id: enrollment.id, tenantId }, select: { status: true } });
+    if (row?.status !== 'COMPLETED' && row?.status !== 'STOPPED') return;
+    const replies = await unread();
+    if (!replies.length) return;
+    await fillEmptyBodies(tenantId, replies);
+    const knowledge = settings.knowledge as AiRepKnowledge;
+    const sent = await sentContext(enrollment);
+    // Each one is read by itself: a request to stop must not be hidden by a later message.
+    const ours = await ownSentTexts(tenantId, lead.id);
+    const stoppers = new Map<string, FoundReply>();
+    const failed: string[] = [];
+    let shown = { reply: replies[replies.length - 1], result: null as ReplyClassification | null };
+    for (const reply of replies) {
+      const from = reply.fromAddress.trim().toLowerCase();
+      if (stoppers.has(from)) continue;
+      let result = alreadyRead?.get(reply.id);
+      if (!result) {
+        const text = replyText([{ ...reply, bodyText: stripOurQuotes(reply.bodyText, ours) }]);
+        result = await classifyReply(tenantId, { reply: text, sent, knowledge });
+        if (result.category === 'unsubscribe') await blockAfterStop(tenantId, lead.email, reply.fromAddress);
+        // The run is over, so a failed read sets no pause: the next contact of this lead reads it at once.
+        await recordRead(tenantId, lead.id, reply, result, new Date(0), text.length < MAX_REPLY_CHARS);
+      }
+      if (notRead(result)) failed.push(reply.id);
+      if (result.category === 'unsubscribe') {
+        stoppers.set(from, reply);
+        shown = { reply, result };
+      } else if (reply === shown.reply) shown.result = result;
+    }
+    // The stop is recorded first: it matters more than the history.
+    if (stoppers.size) {
+      if (lead.email) await outreachService.suppress(tenantId, lead.email, 'UNSUBSCRIBED', 'ai-rep');
+      for (const reply of stoppers.values()) await outreachService.suppress(tenantId, reply.fromAddress, 'UNSUBSCRIBED', 'ai-rep');
+    }
+    const threadIds = replies.filter((r) => r.matchedBy === 'THREAD').map((r) => r.id);
+    if (threadIds.length) await prisma.email.updateMany({ where: { tenantId, id: { in: threadIds }, leadId: null }, data: { leadId: lead.id } });
+    const { reply, result } = shown;
+    const other = reply.matchedBy === 'THREAD';
+    const who = other ? `${reply.fromAddress || 'another address'}, linked by the email thread` : reply.fromAddress;
+    const stopped = stoppers.size ? ' Asked to stop: no more email will be sent.' : '';
+    const unreadable = failed.length ? ' The AI could not read it: check whether it asks to stop.' : '';
+    await logEvent(enrollment, 'REPLY_RECEIVED', `${leadName(lead)} replied: ${result?.summary || 'A message arrived'} (from ${who}, after the AI had finished).${stopped}`, {
+      channel: 'EMAIL',
+      emailId: reply.id,
+      metadata: {
+        category: result?.category ?? 'other',
+        confident: result?.confident ?? false,
+        afterEnd: true,
+        ...(threadIds.length ? { linkedByThread: threadIds.length } : {}),
+        ...(other ? { matchedBy: 'THREAD', fromAddress: reply.fromAddress.slice(0, 320) } : {}),
+      },
+    });
+    await notifyOwner(
+      enrollment,
+      threadIds.length ? `Someone else also wrote about ${leadName(lead)}` : `${leadName(lead)} also wrote`,
+      `An email arrived that the AI does not answer: it has finished with this lead. Please read it.${stopped}${unreadable}`,
+    );
+    if (failed.length) await markTold(tenantId, failed);
+  } catch (error) {
+    // The run has ended and must stay as it is, so this is not recorded as a failure of the enrollment.
+    logger.warn('[AI Rep] could not read the emails left after the run ended', { enrollmentId: enrollment.id, error: (error as Error).message });
+  }
+}
+
+/**
+ * Only the newest email of a batch is classified with the others as context, so a request to stop in an earlier one would
+ * be lost. Each earlier one is read on its own first. A request to stop ends the run; a message that cannot be read holds
+ * everything until it can. Null when the batch can be handled as usual.
+ */
+async function stopAmongUnread(
+  enrollment: Enrollment,
+  lead: EngineLead,
+  settings: Settings,
+  batch: FoundReply[],
+  unread: FoundReply[],
+  now: Date,
+): Promise<EngineResult | null> {
+  const others = batch.slice(0, -1);
+  if (!others.length) return null;
+  const tenantId = enrollment.tenantId;
+  const input = gateInput(enrollment, lead, settings, now);
+  const known = await readChecks(tenantId, batch.map((r) => r.id));
+  const verdict = (id: string) => known.find((row) => row.emailId === id)?.verdict;
+  const open = (reply: FoundReply) => ['UNREADABLE', 'TOO_LONG'].includes(verdict(reply.id) ?? 'UNREADABLE');
+  const first = await readUnread(input, others.filter(open).reverse(), known);
+  const read = first.results;
+  let stop = Boolean(first.stop) || others.some((r) => verdict(r.id) === 'STOP');
+  const retryAt = first.waiting.length ? new Date(Math.min(...first.waiting.map((d) => d.getTime()))) : null;
+  const newest = batch[batch.length - 1];
+  // Another email holds the reply back: the newest is still read for a stop, so that one email never hides another.
+  if (!stop && retryAt && !verdict(newest.id) && ![...read.values()].some(modelUnavailable)) {
+    const also = await readUnread(input, [newest], known);
+    also.results.forEach((value, id) => read.set(id, value));
+    stop = Boolean(also.stop);
+  }
+  if (!stop && !retryAt) return first.left ? waitForReading(enrollment, new Date(now.getTime() + 60_000)) : null;
+  await assertLease(enrollment);
+  if (stop) {
+    // The addresses are blocked already; readAfterEnd records every unread message and tells the owner.
+    if (lead.email) await outreachService.suppress(tenantId, lead.email, 'UNSUBSCRIBED', 'ai-rep');
+    await stopEnrollment(enrollment, 'The lead asked not to be emailed again', 'OPTED_OUT', now);
+    await readAfterEnd(enrollment, lead, settings, async () => unread, read);
+    return { outcome: 'reply', detail: 'unsubscribe' };
+  }
+  await holdUnread(input, retryAt as Date, first.holding);
+  await tellReplyWaiting(input, batch[batch.length - 1].at);
+  return waitForReading(enrollment, retryAt as Date);
 }
 
 async function handleReplies(
@@ -407,26 +581,82 @@ async function handleReplies(
   const knowledge = settings.knowledge as AiRepKnowledge;
   const newest = replies[replies.length - 1];
   const lastInboundAt = newest.at;
+  // D3: the newest reply came from another address and was linked by its thread headers (a colleague, a personal account).
+  // Nothing the AI does by itself may rest on such a reply (answer, booking, call, phone or time zone): a person takes over.
+  const otherSender = newest.matchedBy === 'THREAD';
+  // When the lead wrote too, only the lead's own words decide and are acted on.
+  const deciding = otherSender ? replies : replies.filter((r) => r.matchedBy !== 'THREAD');
   await fillEmptyBodies(enrollment.tenantId, replies);
+  const input = gateInput(enrollment, lead, settings, now);
+  // The model was down the last time this email was tried: not before its time, so an outage costs little.
+  const before = await readState(enrollment.tenantId, newest.id);
+  if (!before.decided && before.nextTryAt && before.nextTryAt.getTime() > now.getTime()) {
+    await tellReplyWaiting(input, newest.at);
+    return waitForReading(enrollment, before.nextTryAt);
+  }
+  // Our own quoted email and footer are not the sender's words.
+  const ours = await ownSentTexts(enrollment.tenantId, lead.id);
+  const theirs = (reply: FoundReply): FoundReply => ({ ...reply, bodyText: stripOurQuotes(reply.bodyText, ours) });
+  const whole = replyText([theirs(newest)]).length < MAX_REPLY_CHARS;
+  const gaps = settings.knowledgeGapsEnabled === true;
   const result: ReplyClassification = await classifyReply(enrollment.tenantId, {
-    reply: replyText(replies),
+    reply: replyText(deciding.map(theirs)),
     sent: await sentContext(enrollment),
     knowledge,
+    ...(gaps ? { gaps } : {}),
   });
-  const summary = result.summary || 'The lead replied';
+  // A person decided to go on without this email: it still cannot be read, so it is passed over.
+  if (before.decided && notRead(result)) {
+    await recordRead(enrollment.tenantId, lead.id, newest, result, now);
+    // The others that came with it are still answered or passed to a person.
+    if (replies.length > 1) return handleReplies(enrollment, lead, settings, replies.slice(0, -1), now);
+    await assertLease(enrollment);
+    await save(enrollment, { lastInboundAt });
+    return { outcome: 'reply', detail: 'passed_unread' };
+  }
+  // An outage holds the email and tries again; it does not hand every lead to a person.
+  if (modelUnavailable(result)) {
+    const retryAt = (await recordRead(enrollment.tenantId, lead.id, newest, result, now)) ?? new Date(now.getTime() + 5 * 60_000);
+    await assertLease(enrollment);
+    await holdUnread(input, retryAt, [newest.id]);
+    await tellReplyWaiting(input, newest.at);
+    return waitForReading(enrollment, retryAt);
+  }
+  if (result.category === 'unsubscribe') await blockAfterStop(enrollment.tenantId, lead.email, newest.matchedBy === 'THREAD' ? newest.fromAddress : '');
+  await recordRead(enrollment.tenantId, lead.id, newest, result, now, whole);
+  /** D4: the classifier's unanswered question, for the hand-overs below that happen because an answer is missing. */
+  const missing = gapCandidate(result.unansweredQuestion, { knowledge, lead, reply: deciding.map((r) => `${r.subject}\n${r.bodyText}`).join('\n') });
+  const threadIds = replies.filter((r) => r.matchedBy === 'THREAD').map((r) => r.id);
+  const fromNote = otherSender ? ` (from ${newest.fromAddress || 'another address'}, linked by the email thread)` : '';
+  const summary = (result.summary || 'The lead replied') + fromNote;
   await assertLease(enrollment); // before the first write of the reply path (the event, the lead's temperature)
   await logEvent(enrollment, 'REPLY_RECEIVED', `${leadName(lead)} replied: ${summary}`, {
     channel: 'EMAIL',
     emailId: newest.id,
-    metadata: { category: result.category, confident: result.confident },
+    metadata: {
+      category: result.category,
+      confident: result.confident,
+      ...(threadIds.length ? { linkedByThread: threadIds.length } : {}),
+      ...(otherSender ? { matchedBy: 'THREAD', fromAddress: newest.fromAddress.slice(0, 320) } : {}),
+    },
   });
+  // Thread-matched replies are linked to the lead in the mailbox too (only when not linked to anything else already).
+  if (threadIds.length) {
+    await prisma.email.updateMany({ where: { tenantId: enrollment.tenantId, id: { in: threadIds }, leadId: null }, data: { leadId: lead.id } });
+  }
 
-  await fillLeadDetails(enrollment, lead, true);
+  // Someone else also wrote in the thread before the lead did: the AI acts on the lead's words, a person reads the other.
+  if (!otherSender && threadIds.length) {
+    await notifyOwner(enrollment, `Someone else also wrote about ${leadName(lead)}`, 'A message from another address is in the same email thread. The AI does not answer it: please read it.');
+  }
+
+  if (!otherSender) await fillLeadDetails(enrollment, lead, true);
   const planned = await requestedCall(enrollment);
   const timeZone = await resolveTimeZone(enrollment.tenantId, lead);
   const guardCfg: GuardSettings = { ...guardSettings(settings), answeringLead: true };
-  // A reply makes an answer that was still waiting for its sending time out of date.
-  if (waitingAnswer(enrollment)) await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId }, data: { pendingDraft: Prisma.DbNull } });
+  // A reply makes an answer that was still waiting for its sending time out of date. A colleague's away message does not:
+  // the lead is still waiting for that answer.
+  if (waitingAnswer(enrollment) && !(otherSender && result.category === 'out_of_office')) await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId }, data: { pendingDraft: Prisma.DbNull } });
 
   const meetingStep = async (category: string): Promise<EngineResult | null> => {
     const step = await bookingStep({
@@ -444,16 +674,16 @@ async function handleReplies(
     return step.handled ? { outcome: 'reply', detail: step.detail } : null;
   };
 
-  const meetingCategory = result.category === 'interested' || result.category === 'meeting_request' || result.category === 'other';
+  const meetingCategory = !otherSender && (result.category === 'interested' || result.category === 'meeting_request' || result.category === 'other');
   // Times were offered: first see whether the reply picks one.
   const choosing = meetingCategory && readOffered(enrollment.offeredSlots, now).length > 0;
   if (choosing) {
     const booked = await meetingStep(result.category);
     if (booked) return booked;
   }
-  if (result.category !== 'unsubscribe' && result.category !== 'out_of_office') {
+  if (!otherSender && result.category !== 'unsubscribe' && result.category !== 'out_of_office') {
     const done = await thinkAndAct({
-      enrollment, lead, settings, replies, category: result.category, summary, guardCfg, timeZone, now, planned,
+      enrollment, lead, settings, replies: deciding, batchIds: replies.map((r) => r.id), category: result.category, summary, guardCfg, timeZone, now, planned,
       offerMeeting: () => (choosing ? Promise.resolve(null) : meetingStep('meeting_request')),
     });
     if (done) return done;
@@ -471,23 +701,25 @@ async function handleReplies(
     case 'meeting_request': {
       await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
       const reason = result.category === 'meeting_request' ? `wants a meeting: ${summary}` : `is interested: ${summary}`;
-      await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', lastInboundAt });
+      await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', lastInboundAt, gapQuestion: missing });
       await createOwnerTask(enrollment, lead, summary);
       return { outcome: 'reply', detail: result.category };
     }
 
     case 'question': {
-      const draft = result.answer
+      // An approved answer goes to the lead's address, so none is kept for a question that came from another one.
+      const draft = result.answer && !otherSender
         ? ({ subject: result.answer.subject, bodyText: result.answer.body, kind: 'REPLY' } as Prisma.InputJsonValue)
         : undefined;
       const autoAnswers = await countAutoAnswers(enrollment);
       let reason = '';
-      if (!result.answer || !result.confident) reason = `asked something the AI could not answer for sure: ${summary}`;
+      if (otherSender) reason = `asked a question from another address (a person answers): ${summary}`;
+      else if (!result.answer || !result.confident) reason = `asked something the AI could not answer for sure: ${summary}`;
       else if (autoAnswers >= MAX_AUTO_ANSWERS) reason = `asked another question (the AI answers at most ${MAX_AUTO_ANSWERS}): ${summary}`;
       else if (enrollment.status !== 'ACTIVE') reason = `asked a question while the AI was not working this lead: ${summary}`;
 
       if (!reason) {
-        const guard = await check(guardCfg, enrollment, lead, now);
+        const guard = await allowed(settings, guardCfg, enrollment, lead, now);
         if (guard.ok) {
           await assertLease(enrollment);
           const sent = await sendAsOwner(enrollment, lead, { subject: result.answer!.subject, bodyText: result.answer!.body });
@@ -513,17 +745,35 @@ async function handleReplies(
         // Not allowed to send now (hours, limits) or mailbox missing: a person answers instead.
         reason = `asked a question that could not be answered right now: ${summary}`;
       }
-      await handOver(enrollment, lead, reason, { draft, lastInboundAt });
+      // A limit, the sending hours or the mailbox is not a missing answer.
+      const unanswered = otherSender || !result.answer || !result.confident;
+      await handOver(enrollment, lead, reason, { draft, lastInboundAt, gapQuestion: unanswered ? missing : null });
       return { outcome: 'reply', detail: 'handover' };
     }
 
     case 'out_of_office': {
+      // D3: an away message from another address (a colleague in the thread) says nothing about the lead: the plan goes on.
+      if (otherSender) {
+        await save(enrollment, { lastInboundAt });
+        return { outcome: 'reply', detail: 'out_of_office_other' };
+      }
       if (planned) {
         // An automatic away message does not undo a call the lead asked for.
         await save(enrollment, { lastInboundAt });
         return { outcome: 'reply', detail: 'out_of_office' };
       }
       const next = addWorkingDays(now, OUT_OF_OFFICE_WORKING_DAYS, guardCfg, timeZone);
+      // An away message read after a newer text from the lead ("next month") must not bring the next contact forward.
+      const newerText =
+        messagingOn(settings) &&
+        (await prisma.aiRepMessage.findFirst({
+          where: { tenantId: enrollment.tenantId, leadId: lead.id, direction: 'INBOUND', createdAt: { gt: lastInboundAt } },
+          select: { id: true },
+        }));
+      if (newerText && enrollment.nextActionAt && enrollment.nextActionAt.getTime() >= next.getTime()) {
+        await save(enrollment, { lastInboundAt });
+        return { outcome: 'reply', detail: 'out_of_office' };
+      }
       await save(enrollment, { lastInboundAt, nextActionAt: next });
       await logEvent(enrollment, 'RESCHEDULED', `${leadName(lead)} is away; next email moved to ${next.toISOString().slice(0, 10)}`, {
         channel: 'EMAIL',
@@ -549,6 +799,8 @@ async function handleReplies(
 
     case 'unsubscribe': {
       if (lead.email) await outreachService.suppress(enrollment.tenantId, lead.email, 'UNSUBSCRIBED', 'ai-rep');
+      // D3: the person who asked wrote from another address, so that one is never emailed either.
+      if (otherSender && newest.fromAddress) await outreachService.suppress(enrollment.tenantId, newest.fromAddress, 'UNSUBSCRIBED', 'ai-rep');
       await save(enrollment, { lastInboundAt });
       await stopEnrollment(enrollment, 'The lead asked not to be emailed again', 'OPTED_OUT', now);
       return { outcome: 'reply', detail: 'unsubscribe' };
@@ -558,7 +810,9 @@ async function handleReplies(
     case 'other':
     default: {
       const reason = result.category === 'wrong_person' ? `says they are the wrong person: ${summary}` : `replied: ${summary}`;
-      await handOver(enrollment, lead, reason, { lastInboundAt });
+      await handOver(enrollment, lead, reason, { lastInboundAt, gapQuestion: result.category === 'wrong_person' ? null : missing });
+      // The hand-over tells the owner about an email the AI could not read.
+      if (notRead(result)) await markTold(enrollment.tenantId, [newest.id]);
       return { outcome: 'reply', detail: result.category };
     }
   }
@@ -605,6 +859,13 @@ function callsCanReach(settings: Settings, lead: EngineLead): boolean {
   if (!settings.callsEnabled) return false;
   const plan = resolvePlan(settings);
   return plan.custom && plan.steps.some((step) => step.channel === 'CALL') && Boolean(leadCallNumber(lead));
+}
+
+/** A re-engaged lead that may not be contacted: the run stops, and an opt-out is recorded as one. */
+async function stopReengaged(enrollment: Enrollment, blocked: string, now: Date): Promise<EngineResult> {
+  const optedOut = /do not contact|do-not-email|opted out/i.test(blocked);
+  await stopEnrollment(enrollment, blocked, optedOut ? 'OPTED_OUT' : null, now);
+  return { outcome: 'blocked', detail: blocked };
 }
 
 async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
@@ -673,12 +934,22 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   // without messaging never read message rows. A lead's refusal in free words is handled here, before anything is sent.
   if (messagingOn(settings) || enrollment.messageDueAt) {
     const inbound = await handleInboundMessages(enrollment, lead, settings, now);
-    if (inbound) return { outcome: inbound.outcome as EngineOutcome, detail: inbound.detail };
+    if (inbound) {
+      await readAfterEnd(enrollment, lead, settings, () => findNewReplies(enrollment, lead, { byThread: settings.threadMatchEnabled === true }));
+      return { outcome: inbound.outcome as EngineOutcome, detail: inbound.detail };
+    }
   }
 
   // 3. Replies. Never send a scheduled step in the same run as a reply.
-  const replies = await findNewReplies(enrollment, lead);
-  if (replies.length) return handleReplies(enrollment, lead, settings, replies, now);
+  const replies = await findNewReplies(enrollment, lead, { byThread: settings.threadMatchEnabled === true });
+  if (replies.length) {
+    const batch = nextReplyBatch(replies);
+    const stopped = await stopAmongUnread(enrollment, lead, settings, batch, replies, now);
+    if (stopped) return stopped;
+    const handled = await handleReplies(enrollment, lead, settings, batch, now);
+    await readAfterEnd(enrollment, lead, settings, async () => replies.slice(batch.length));
+    return handled;
+  }
 
   // 4. Status gate.
   if (enrollment.status !== 'ACTIVE') {
@@ -691,6 +962,10 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     await save(enrollment, {});
     return { outcome: 'not_due' };
   }
+
+  // 5a. Before anything planned: an email that asks to stop and was not acted on (held back, after an earlier run, ...).
+  const gate = await stopGate(gateInput(enrollment, lead, settings, now));
+  if (!gate.ok) return guardStop(enrollment, lead, gate, now);
 
   // 5b. An answer to the lead that waited for the sending hours goes before any planned step.
   const answer = waitingAnswer(enrollment);
@@ -713,6 +988,7 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       stopReason: null,
       endedAt: now,
       nextActionAt: null,
+      reengageAllowed: await reengageAllowedAfterRun(enrollment, settings),
     });
     await prisma.lead.updateMany({
       where: { id: lead.id, tenantId: enrollment.tenantId, status: { in: ['NEW', 'CONTACTED'] } },
@@ -722,6 +998,15 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       metadata: { outcome: 'NO_RESPONSE' },
     });
     return { outcome: 'completed' };
+  }
+
+  // Phase 4 D5: a lead that was started again is checked once more before every planned contact.
+  const reengaged = isReengagedRun(enrollment);
+  if (reengaged) {
+    const blocked = await reengageBlockedNow(enrollment, lead, now);
+    if (blocked) {
+      return stopReengaged(enrollment, blocked, now);
+    }
   }
 
   // A call the lead asked for is a promise: it takes this step, whatever channel was planned here.
@@ -737,7 +1022,8 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   let focus = '';
   const plannedStep = plan.steps[position];
   // Approve first: nothing may go out before the owner approved the first email, so that step is not changed.
-  const fixed = settings.mode === 'APPROVE_FIRST' && enrollment.step === 0;
+  // The first step of a re-engaged run is not changed either.
+  const fixed = (settings.mode === 'APPROVE_FIRST' && enrollment.step === 0) || (reengaged && position === 0);
   const pointless = plannedStep?.onlyIf === 'LAST_CALL_UNANSWERED' && !(await lastCallUnanswered(enrollment));
   const channels = plannedStep && !fixed && !pointless ? await possibleChannels(enrollment, lead, settings, plan.custom, now) : [];
   // A planned channel that is not possible is skipped by its own step, with the reason; it does not become one more email.
@@ -838,12 +1124,47 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
         select: { status: true, startedAt: true, durationSeconds: true, summary: true, nextAction: true, salesOutcome: true },
       })
     : [];
-  const written = await writeStepEmail(enrollment, lead, { knowledge, emailSteps: Math.max(totalEmails, enrollment.step + 1), calls, ...(focus ? { focus } : {}) });
+  // Phase 4 D2: the first email may use one of the owner's two intro versions (null when the intro test is off).
+  const intro = enrollment.step === 0 && !reengaged ? await introForFirstEmail(enrollment) : null;
+  // Stored before anything can fail, so every retry (the model, the mailbox, "not now") uses the same version. It counts as
+  // a send in the report only once the email has gone.
+  if (intro) {
+    await assertLease(enrollment);
+    const assigned = { introVariant: intro.variant, introTestId: intro.testId };
+    await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId }, data: assigned });
+    Object.assign(enrollment, assigned);
+  } else if (enrollment.step === 0 && !reengaged && enrollment.introVariant) {
+    // Stored by a failed attempt, and the test is off now: this email does not contain that version.
+    await assertLease(enrollment);
+    const cleared = { introVariant: null, introTestId: null };
+    await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId }, data: cleared });
+    Object.assign(enrollment, cleared);
+  }
+  const writerSettings = {
+    knowledge,
+    emailSteps: Math.max(totalEmails, enrollment.step + 1),
+    calls,
+    introApproach: intro?.text,
+    reengageEnabled: settings.reengageEnabled === true,
+    ...(focus ? { focus } : {}),
+  };
+  const { email: written, repeatedSubject } = await writeReengageEmail(enrollment, (extra) =>
+    writeStepEmail(enrollment, lead, { ...writerSettings, ...(extra ? { extraInstruction: extra } : {}) }),
+  );
   if (chosenProduct) {
     await assertLease(enrollment);
     await logEvent(enrollment, 'PRODUCT_CHOSEN', `AI Sales Rep chose to pitch ${chosenProduct.product}`, {
       metadata: { product: chosenProduct.product, reason: chosenProduct.reason },
     });
+  }
+
+  const draft = { subject: written.subject, bodyText: written.bodyText, bodyHtml: written.bodyHtml, kind: 'STEP', stopPromise: written.stopPromise };
+  if (repeatedSubject) {
+    await handOver(enrollment, lead, 'the new email repeats the subject of an earlier one, so it was not sent', {
+      draft,
+      data: { product: enrollment.product, productReason: enrollment.productReason },
+    });
+    return { outcome: 'waiting', detail: 'handover' };
   }
 
   // 10. Approve or send.
@@ -852,11 +1173,11 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       product: enrollment.product,
       productReason: enrollment.productReason,
       status: 'PENDING_APPROVAL',
-      pendingDraft: { subject: written.subject, bodyText: written.bodyText, bodyHtml: written.bodyHtml, kind: 'STEP' },
+      pendingDraft: draft,
     });
     await logEvent(enrollment, 'DRAFT_READY', `AI Sales Rep wrote the first email to ${leadName(lead)}: waiting for approval`, {
       channel: 'EMAIL',
-      metadata: { subject: written.subject },
+      metadata: { subject: written.subject, ...introEventMetadata(intro) },
     });
     await notifyOwner(
       enrollment,
@@ -867,8 +1188,13 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   }
 
   // Right before sending: the guard again, this time counting the send against the tenant's daily limit.
-  const sendGuard = await check(guardSettings(settings), enrollment, lead, now);
+  const sendGuard = await allowed(settings, guardSettings(settings), enrollment, lead, now);
   if (!sendGuard.ok) return guardStop(enrollment, lead, sendGuard, now);
+  // Phase 4 D5: an opt-out by text or WhatsApp can arrive while the email is being written.
+  if (reengaged) {
+    const blocked = await reengageBlockedNow(enrollment, lead, now);
+    if (blocked) return stopReengaged(enrollment, blocked, now);
+  }
 
   await assertLease(enrollment); // a run that lost its lease while writing must not send
   const sent = await sendAsOwner(enrollment, lead, { subject: written.subject, bodyText: written.bodyText });
@@ -888,7 +1214,7 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   await logEvent(enrollment, 'EMAIL_SENT', `AI Sales Rep sent email ${stepNumber} of ${Math.max(totalEmails, stepNumber)} to ${leadName(lead)}: ${written.subject}`, {
     channel: 'EMAIL',
     emailId: sent.id,
-    metadata: { step: stepNumber, subject: written.subject },
+    metadata: { step: stepNumber, subject: written.subject, stopPromise: written.stopPromise, ...introEventMetadata(intro) },
   });
   await prisma.lead.updateMany({
     where: { id: lead.id, tenantId: enrollment.tenantId, status: 'NEW' },
@@ -936,6 +1262,7 @@ export async function processEnrollment(id: string, now: Date = new Date()): Pro
   if (!enrollment) return { outcome: 'missing' };
   attachLease(enrollment);
   if (enrollment.status === 'COMPLETED' || enrollment.status === 'STOPPED') {
+    await readingAfterEnd.get(id);
     if (enrollment.leaseUntil) await save(enrollment, {});
     return { outcome: 'finished' };
   }

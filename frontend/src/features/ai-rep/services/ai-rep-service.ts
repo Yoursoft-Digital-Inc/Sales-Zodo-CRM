@@ -28,6 +28,9 @@ import type {
   WhatsAppTemplateInput,
   LeadMessaging,
   ConversationPage,
+  AiRepGapList,
+  AiRepGapResponse,
+  AiRepGapStatus,
 } from "../types";
 
 const unwrap = (response: any) => response.data?.data || response.data;
@@ -66,6 +69,19 @@ export const aiRepApi = {
   },
   async takeover(id: string) {
     return unwrap(await api.post(`/ai-rep/enrollments/${encodeURIComponent(id)}/takeover`));
+  },
+  // ── Questions the AI could not answer (owner or admin) ───────────────
+  async gaps(status: AiRepGapStatus): Promise<AiRepGapList> {
+    return unwrap(await api.get("/ai-rep/gaps", { params: { status } }));
+  },
+  async answerGap(id: string, input: { question: string; answer: string }): Promise<AiRepGapResponse> {
+    return unwrap(await api.post(`/ai-rep/gaps/${encodeURIComponent(id)}/answer`, input));
+  },
+  async dismissGap(id: string): Promise<AiRepGapResponse> {
+    return unwrap(await api.post(`/ai-rep/gaps/${encodeURIComponent(id)}/dismiss`));
+  },
+  async restoreGap(id: string): Promise<AiRepGapResponse> {
+    return unwrap(await api.post(`/ai-rep/gaps/${encodeURIComponent(id)}/restore`));
   },
   async pauseAll(): Promise<AiRepSettings> {
     return unwrap(await api.post("/ai-rep/pause-all"));

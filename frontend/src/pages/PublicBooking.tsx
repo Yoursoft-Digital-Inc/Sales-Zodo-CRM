@@ -39,12 +39,13 @@ function Notice({ tone = "error", children, action }: { tone?: "error" | "info";
   );
 }
 
-function Unavailable({ message }: { message: string }) {
+function Unavailable({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <Shell>
       <Panel>
         <h1 className="text-xl font-bold text-foreground">This page is not available</h1>
         <p className="mt-2 text-sm text-muted-foreground">{message}</p>
+        {onRetry ? <Button type="button" variant="outline" size="lg" className="mt-4" onClick={onRetry}>Try again</Button> : null}
       </Panel>
     </Shell>
   );
@@ -161,15 +162,17 @@ function BookView({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [done, setDone] = useState<PublicMeeting | null>(null);
 
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    setPageError(null);
     publicBookingApi.page(token).then(setPage).catch((e) => setPageError(e instanceof PublicBookingError ? e : new PublicBookingError(fail(e), "ERROR", 0)));
-  }, [token]);
+  }, [token, attempt]);
 
   const load = useCallback((z: string) => publicBookingApi.slots(token, { tz: z }), [token]);
   const slots = useSlots(load, zone);
   const list = slots.data?.slots ?? [];
 
-  if (pageError) return <Unavailable message={pageError.status === 404 ? "This booking link is not available. Ask the person who sent it for a new one." : pageError.message} />;
+  if (pageError) return <Unavailable message={pageError.status === 404 ? "This booking link is not available. Ask the person who sent it for a new one." : pageError.message} onRetry={pageError.status === 404 ? undefined : () => setAttempt((n) => n + 1)} />;
   if (!page) return <Shell><Panel><p role="status" className="text-sm text-muted-foreground">Loading…</p></Panel></Shell>;
 
   if (done) {
@@ -265,15 +268,28 @@ function ManageView({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    setLoadError(null);
     publicBookingApi.meeting(token).then(setMeeting).catch((e) => setLoadError(e instanceof PublicBookingError ? e : new PublicBookingError(fail(e), "ERROR", 0)));
-  }, [token]);
+  }, [token, attempt]);
+
+  // Cancelling swaps buttons in and out: keyboard focus follows to the next sensible place instead of the page body.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const yesRef = useRef<HTMLButtonElement>(null);
+  const [focusOn, setFocusOn] = useState<"yes" | "cancel" | "heading" | null>(null);
+  useEffect(() => {
+    if (!focusOn) return;
+    ({ yes: yesRef, cancel: cancelRef, heading })[focusOn].current?.focus();
+    setFocusOn(null);
+  }, [focusOn]);
 
   const load = useCallback(() => publicBookingApi.meetingSlots(token), [token]);
   // Only fetched once the guest asks to move, and not again on a zone change (these slots ignore the zone).
   const slots = useSlots(load, zone, { enabled: moving, zoneDependent: false });
 
-  if (loadError) return <Unavailable message={loadError.status === 404 ? "This link is not valid. Use the link in your confirmation message." : loadError.message} />;
+  if (loadError) return <Unavailable message={loadError.status === 404 ? "This link is not valid. Use the link in your confirmation message." : loadError.message} onRetry={loadError.status === 404 ? undefined : () => setAttempt((n) => n + 1)} />;
   if (!meeting) return <Shell><Panel><p role="status" className="text-sm text-muted-foreground">Loading…</p></Panel></Shell>;
 
   const cancelled = meeting.status === "CANCELLED";
@@ -304,6 +320,7 @@ function ManageView({ token }: { token: string }) {
       setMeeting(await publicBookingApi.cancel(token));
       setConfirmCancel(false);
       setNotice("Your meeting was cancelled.");
+      setFocusOn("heading");
     } catch (e) {
       setError(fail(e));
     } finally {
@@ -315,7 +332,7 @@ function ManageView({ token }: { token: string }) {
     <Shell>
       <Panel>
         <p className="text-sm font-medium text-muted-foreground">{meeting.businessName}</p>
-        <h1 className="mt-1 text-xl font-bold text-foreground">{cancelled ? "Meeting cancelled" : "Your meeting"}</h1>
+        <h1 ref={heading} tabIndex={-1} className="mt-1 text-xl font-bold text-foreground">{cancelled ? "Meeting cancelled" : "Your meeting"}</h1>
         <p className="mt-2 text-sm text-foreground">{meeting.title}{meeting.hostName ? ` with ${meeting.hostName}` : ""}</p>
         <p className={`mt-1 text-base font-semibold ${cancelled ? "text-muted-foreground line-through" : "text-foreground"}`} data-testid="meeting-time">
           {dateTimeLabel(meeting.startsAt, zone)} <span className="text-sm font-normal text-muted-foreground">{zoneName(meeting.startsAt, zone)}</span>
@@ -329,15 +346,15 @@ function ManageView({ token }: { token: string }) {
         <div className="mt-4 flex flex-col gap-2 sm:flex-row">
           <Button asChild variant="outline" size="lg"><a href={publicBookingApi.icsUrl(token)}>{cancelled ? "Download cancellation" : "Add to calendar"}</a></Button>
           {meeting.canChange && meeting.bookingOpen ? <Button type="button" variant="outline" size="lg" onClick={() => { setMoving((m) => !m); setPicked(null); setNotice(""); setError(""); }}>{moving ? "Keep this time" : "Pick another time"}</Button> : null}
-          {meeting.canChange && !confirmCancel ? <Button type="button" variant="outline" size="lg" onClick={() => { setConfirmCancel(true); setNotice(""); setError(""); }}>Cancel meeting</Button> : null}
+          {meeting.canChange && !confirmCancel ? <Button ref={cancelRef} type="button" variant="outline" size="lg" onClick={() => { setConfirmCancel(true); setNotice(""); setError(""); setFocusOn("yes"); }}>Cancel meeting</Button> : null}
         </div>
         {meeting.canChange && !meeting.bookingOpen ? <p className="mt-3 text-sm text-muted-foreground">New times are not being offered right now. You can still cancel.</p> : null}
 
         {confirmCancel ? (
           <Notice action={
             <span className="flex gap-2">
-              <Button type="button" size="sm" disabled={busy} onClick={() => void cancel()}>{busy ? "Cancelling…" : "Yes, cancel it"}</Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => setConfirmCancel(false)}>Keep it</Button>
+              <Button ref={yesRef} type="button" size="sm" aria-busy={busy} onClick={() => void cancel()}>{busy ? "Cancelling…" : "Yes, cancel it"}</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => { setConfirmCancel(false); setFocusOn("cancel"); }}>Keep it</Button>
             </span>
           }>Cancel this meeting?</Notice>
         ) : null}

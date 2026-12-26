@@ -14,6 +14,11 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../../config/database';
 import { BadRequestError } from '../../../common/errors/HttpErrors';
 import { validTimeZone, zonedInstant } from '../ai-rep.guard';
+import { answerStatsByHour, BEST_TIME_LOOKBACK_DAYS, BEST_TIME_MIN_ANSWERED, BEST_TIME_MIN_PLACED_PER_HOUR, rankHours } from '../ai-rep.best-time';
+import { IntroTestReport, introTestReport } from '../ai-rep.intro-test';
+import { gapsReport } from '../ai-rep.gaps';
+import { reengageReport } from '../ai-rep.reengage';
+import { GapsReport, ReengageReport } from '../ai-rep.types';
 import { DEFAULT_WARN, getReportSettings, ReportSettings } from './reports.settings';
 
 export const MAX_RANGE_DAYS = 366;
@@ -150,6 +155,26 @@ export interface ResultsReport {
     note: string;
   };
   timeSaved: { actions: number; breakdown: Array<{ key: string; label: string; count: number }> };
+  /** D1: best time to call. The data is the last `lookbackDays` up to now (not the chosen range); the retries are those in the range. */
+  bestTime: {
+    enabled: boolean;
+    minimumAnswered: number;
+    minimumPerHour: number;
+    lookbackDays: number;
+    answeredCalls: number;
+    placedCalls: number;
+    ready: boolean;
+    topHours: Array<TimeBucket & { hour: number }>;
+    retries: { bestHour: number; alternate: number };
+  };
+  /** D2: the intro test. The whole current test since it started (not the chosen range); the owner picks the version to keep. */
+  introTest: IntroTestReport;
+  /** D3: reply matching by thread. Email replies in the range, and those linked by their thread headers from another address. */
+  threadMatch: { enabled: boolean; emailReplies: number; byThread: number; leadsByThread: number };
+  /** D5: re-engagement in the range. */
+  reengage: ReengageReport;
+  /** D4: questions the AI could not answer, in the range. */
+  gaps: GapsReport;
 }
 
 // ---------------------------------------------------------------- queries
@@ -162,7 +187,7 @@ const lo = (w: Window) => Prisma.sql`(${w.from.toISOString()}::timestamptz AT TI
 const hi = (w: Window) => Prisma.sql`(${w.to.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
 
 /** The enrollments started in the window, as a sub-select: reached by the database, never listed in a query. */
-const cohort = (w: Window) => Prisma.sql`SELECT e.id, e."leadId", e.product, e.outcome FROM "AiRepEnrollment" e WHERE e."tenantId" = ${w.tenantId} AND e."startedAt" >= ${lo(w)} AND e."startedAt" < ${hi(w)}`;
+const cohort = (w: Window) => Prisma.sql`SELECT e.id, e."leadId", e.product, e.outcome, e."startedAt" FROM "AiRepEnrollment" e WHERE e."tenantId" = ${w.tenantId} AND e."startedAt" >= ${lo(w)} AND e."startedAt" < ${hi(w)}`;
 
 
 async function funnelAndProducts(w: Window): Promise<{ funnel: Omit<FunnelStage, 'label' | 'pctOfEnrolled' | 'pctOfPrevious' | 'key'> & Record<string, number>; products: ProductRow[] }> {
@@ -173,13 +198,16 @@ async function funnelAndProducts(w: Window): Promise<{ funnel: Omit<FunnelStage,
         bool_or(x.type IN ('EMAIL_SENT', 'MESSAGE_SENT', 'CALL_STARTED')) AS contact,
         bool_or(x.type IN ('REPLY_RECEIVED', 'MESSAGE_RECEIVED') OR (x.type = 'CALL_FINISHED' AND x.metadata->>'status' = 'COMPLETED')) AS replied
       FROM "AiRepEvent" x
-      WHERE x."tenantId" = ${w.tenantId} AND x."enrollmentId" IN (SELECT id FROM cohort)
+      -- this run only: a lead added again keeps the events of its earlier runs on the same row
+      JOIN cohort k ON k.id = x."enrollmentId" AND x."createdAt" >= k."startedAt"
+      WHERE x."tenantId" = ${w.tenantId}
         AND x.type IN ('EMAIL_SENT', 'MESSAGE_SENT', 'CALL_STARTED', 'REPLY_RECEIVED', 'MESSAGE_RECEIVED', 'CALL_FINISHED')
       GROUP BY x."enrollmentId"
     ),
     mt AS (
       SELECT DISTINCT m."enrollmentId" AS id FROM "AiRepMeeting" m
-      WHERE m."tenantId" = ${w.tenantId} AND m.status = 'BOOKED' AND m."enrollmentId" IN (SELECT id FROM cohort)
+      JOIN cohort k ON k.id = m."enrollmentId" AND m."createdAt" >= k."startedAt"
+      WHERE m."tenantId" = ${w.tenantId} AND m.status = 'BOOKED'
     ),
     flags AS (
       SELECT c.product,
@@ -327,7 +355,11 @@ async function timeBuckets(w: Window, tenantZoneName: string): Promise<ResultsRe
       SELECT c.status,
         (c."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE COALESCE(z.name, ${tenantZoneName}) AS local_at
       FROM "AiRepCall" c
-      LEFT JOIN "Lead" l ON l.id = c."leadId" AND l."tenantId" = ${w.tenantId}
+      -- OFFSET 0 keeps the lookup on the lead's primary key, also while table statistics are out of date.
+      LEFT JOIN LATERAL (
+        SELECT x.timezone FROM (SELECT y."tenantId", y.timezone FROM "Lead" y WHERE y.id = c."leadId" OFFSET 0) x
+        WHERE x."tenantId" = ${w.tenantId}
+      ) l ON true
       LEFT JOIN zones z ON z.name = l.timezone
       WHERE c."tenantId" = ${w.tenantId} AND c."startedAt" >= ${lo(w)} AND c."startedAt" < ${hi(w)}
         AND c.status IN ('COMPLETED', 'NO_ANSWER', 'BUSY', 'VOICEMAIL')
@@ -354,12 +386,14 @@ async function stepStats(w: Window): Promise<StepRow[]> {
       SELECT x.id, x."enrollmentId" AS eid, x."createdAt" AS at,
         CASE WHEN x.type = 'EMAIL_SENT' THEN 'EMAIL' WHEN x.type = 'CALL_STARTED' THEN 'CALL' ELSE COALESCE(x.channel, 'MESSAGE') END AS ch
       FROM "AiRepEvent" x
-      WHERE x."tenantId" = ${w.tenantId} AND x."enrollmentId" IN (SELECT id FROM cohort) AND x.type IN ('EMAIL_SENT', 'MESSAGE_SENT', 'CALL_STARTED')
+      JOIN cohort k ON k.id = x."enrollmentId" AND x."createdAt" >= k."startedAt"
+      WHERE x."tenantId" = ${w.tenantId} AND x.type IN ('EMAIL_SENT', 'MESSAGE_SENT', 'CALL_STARTED')
     ),
     numbered AS (SELECT s.*, row_number() OVER (PARTITION BY s.eid, s.ch ORDER BY s.at, s.id) AS step FROM sent s),
     replies AS (
       SELECT x.id, x."enrollmentId" AS eid, x."createdAt" AS at FROM "AiRepEvent" x
-      WHERE x."tenantId" = ${w.tenantId} AND x."enrollmentId" IN (SELECT id FROM cohort)
+      JOIN cohort k ON k.id = x."enrollmentId" AND x."createdAt" >= k."startedAt"
+      WHERE x."tenantId" = ${w.tenantId}
         AND (x.type IN ('REPLY_RECEIVED', 'MESSAGE_RECEIVED') OR (x.type = 'CALL_FINISHED' AND x.metadata->>'status' = 'COMPLETED'))
     ),
     credited AS (
@@ -478,6 +512,41 @@ function costLines(settings: ReportSettings, email: { sent: number; autoReplies:
   };
 }
 
+/** D1: what the best-time rule knows today, and how the missed-call retries in the range were timed. */
+async function bestTimeStats(w: Window, enabled: boolean, callWindow: { callStart: string; callEnd: string }, now: Date): Promise<ResultsReport['bestTime']> {
+  const stats = await answerStatsByHour(w.tenantId, now);
+  const rows = await prisma.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
+    SELECT x.metadata->>'timing' AS timing, count(*) AS c
+    FROM "AiRepEvent" x
+    WHERE x."tenantId" = ${w.tenantId} AND x."createdAt" >= ${lo(w)} AND x."createdAt" < ${hi(w)} AND x.type = 'RESCHEDULED' AND x.metadata->>'timing' IN ('BEST_HOUR', 'ALTERNATE')
+    GROUP BY 1`);
+  const count = (t: string) => n(rows.find((r) => r.timing === t)?.c);
+  const ranked = rankHours(stats, callWindow);
+  return {
+    enabled,
+    minimumAnswered: BEST_TIME_MIN_ANSWERED,
+    minimumPerHour: BEST_TIME_MIN_PLACED_PER_HOUR,
+    lookbackDays: BEST_TIME_LOOKBACK_DAYS,
+    answeredCalls: stats.answered,
+    placedCalls: stats.placed,
+    ready: stats.answered >= BEST_TIME_MIN_ANSWERED && ranked.length > 0,
+    topHours: ranked.slice(0, 3).map((h) => ({ hour: h.hour, placed: h.placed, answered: h.answered, answerRate: rate(h.answered, h.placed) })),
+    retries: { bestHour: count('BEST_HOUR'), alternate: count('ALTERNATE') },
+  };
+}
+
+/** D3: email replies handled in the range, and how many of them were linked by thread from another address (this tenant only). */
+async function threadMatchStats(w: Window, enabled: boolean): Promise<ResultsReport['threadMatch']> {
+  const rows = await prisma.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
+    SELECT count(*) AS replies,
+           count(*) FILTER (WHERE x.metadata->>'linkedByThread' IS NOT NULL) AS thread,
+           count(DISTINCT x."leadId") FILTER (WHERE x.metadata->>'linkedByThread' IS NOT NULL) AS leads
+    FROM "AiRepEvent" x
+    WHERE x."tenantId" = ${w.tenantId} AND x."createdAt" >= ${lo(w)} AND x."createdAt" < ${hi(w)} AND x.type = 'REPLY_RECEIVED' AND x.channel = 'EMAIL'`);
+  const r = rows[0] ?? {};
+  return { enabled, emailReplies: n(r.replies), byThread: n(r.thread), leadsByThread: n(r.leads) };
+}
+
 // ---------------------------------------------------------------- the report
 
 export async function getResults(tenantId: string, input: { from?: string; to?: string; days?: number } = {}, now: Date = new Date()): Promise<ResultsReport> {
@@ -485,8 +554,9 @@ export async function getResults(tenantId: string, input: { from?: string; to?: 
   const range = resolveRange(zone, input, now);
   const w: Window = { tenantId, from: range.fromUtc, to: range.toUtc };
   const settings = await getReportSettings(tenantId);
+  const rep = await prisma.aiRepSettings.findUnique({ where: { tenantId }, select: { bestCallTimeEnabled: true, threadMatchEnabled: true, callStart: true, callEnd: true } });
 
-  const [fp, email, calls, messages, time, steps, optOuts, meetings, callTools, actions] = await Promise.all([
+  const [fp, email, calls, messages, time, steps, optOuts, meetings, callTools, actions, bestTime, introTest, threadMatch, reengage, gaps] = await Promise.all([
     funnelAndProducts(w),
     emailStats(w),
     callStats(w),
@@ -497,6 +567,11 @@ export async function getResults(tenantId: string, input: { from?: string; to?: 
     meetingStats(w),
     toolStats(w),
     actionCounts(w),
+    bestTimeStats(w, Boolean(rep?.bestCallTimeEnabled), { callStart: rep?.callStart ?? '09:30', callEnd: rep?.callEnd ?? '17:30' }, now),
+    introTestReport(tenantId),
+    threadMatchStats(w, Boolean(rep?.threadMatchEnabled)),
+    reengageReport(tenantId, { from: w.from, to: w.to }, now),
+    gapsReport(tenantId, { from: w.from, to: w.to }),
   ]);
 
   const f = fp.funnel as unknown as Record<string, number>;
@@ -534,5 +609,10 @@ export async function getResults(tenantId: string, input: { from?: string; to?: 
       actions: SAVED_ACTIONS.reduce((s, a) => s + (actions.get(a.type) ?? 0), 0),
       breakdown: SAVED_ACTIONS.map((a) => ({ key: a.key, label: a.label, count: actions.get(a.type) ?? 0 })),
     },
+    bestTime,
+    introTest,
+    threadMatch,
+    reengage,
+    gaps,
   };
 }

@@ -9,6 +9,7 @@ import { logger } from '../../common/utils/logger';
 import { createOwnerTask, Enrollment, handOver, leadName, NamedLead, save, stopEnrollment } from './ai-rep.actions';
 import { CALL_OUTCOME_SOURCE, notifyPlatform } from './ai-rep.dnc';
 import { logEvent } from './ai-rep.events';
+import { bestRetryHour, retryAtHour } from './ai-rep.best-time';
 import { addWorkingDays, callTimeZone, inWindow, localParts, nextWindowStart, resolveTimeZone, withLocalTime } from './ai-rep.guard';
 import { emailCount, nextPlanAction, planPosition, resolvePlan } from './ai-rep.plan';
 import { getSettings } from './ai-rep.settings';
@@ -24,6 +25,8 @@ const MAX_TRANSCRIPT_LINES = 3000; // the platform sends at most 3000 segments
 const MAX_TRANSCRIPT_TEXT = 2000;
 /** The enrollment is still being worked on by the AI, so a result may change its plan. */
 const ACTIVE_STATUSES = ['ACTIVE', 'PAUSED', 'PENDING_APPROVAL'];
+/** The lead was rung but did not pick up: the retry may use the best time to call (D1). */
+const MISSED_STATUSES = ['NO_ANSWER', 'BUSY', 'VOICEMAIL'];
 
 type Call = Prisma.AiRepCallGetPayload<Record<string, never>>;
 type Settings = Awaited<ReturnType<typeof getSettings>>;
@@ -158,11 +161,20 @@ async function suppressPhone(tenantId: string, number: string, reason: string, s
 export async function countAttempt(enrollment: Enrollment, call: Call, settings: Settings, timeZone: string, now: Date, label: string) {
   const attempts = enrollment.callAttempts + 1;
   if (attempts < settings.maxCallAttempts) {
-    const at = retryAfterNoAnswer(call, settings, timeZone, now);
+    // D1: a missed call (not a failed one) is retried at the tenant's best answering hour when that is on and has enough data.
+    const missed = MISSED_STATUSES.includes(call.status);
+    const best = missed ? await bestRetryHour(enrollment.tenantId, settings, call.startedAt, timeZone, now) : null;
+    const at = best ? retryAtHour(call.startedAt, best.hour, settings, timeZone, now) : retryAfterNoAnswer(call, settings, timeZone, now);
+    const why = best ? ` (best time to call: ${String(best.hour).padStart(2, '0')}:00, ${Math.round(best.answerRate * 100)}% of ${best.placed} calls answered)` : '';
     await save(enrollment, { callAttempts: attempts, nextActionType: 'CALL', nextActionAt: at, lastActionAt: now });
-    await logEvent(enrollment, 'RESCHEDULED', `${label}: call attempt ${attempts} of ${settings.maxCallAttempts}; next call ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`, {
+    await logEvent(enrollment, 'RESCHEDULED', `${label}: call attempt ${attempts} of ${settings.maxCallAttempts}; next call ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC${why}`, {
       channel: 'CALL',
-      metadata: { attempts, nextActionAt: at.toISOString() },
+      metadata: {
+        attempts,
+        nextActionAt: at.toISOString(),
+        ...(missed ? { timing: best ? 'BEST_HOUR' : 'ALTERNATE' } : {}),
+        ...(best ? { bestHour: best.hour, bestHourAnswerRate: Math.round(best.answerRate * 10_000) / 10_000, bestHourPlaced: best.placed } : {}),
+      },
     });
     return;
   }
@@ -402,6 +414,11 @@ export async function applyCallResult(
   });
   await act(fresh, enrollment, lead, settings, now, failureStreak);
   if (late) await dropPendingRetry(fresh, enrollment, now);
+  // A result that ended the run: a finished run is not checked again, so unread emails (a "stop") are read now.
+  // Loaded here because the engine itself imports this file.
+  const { readEmailsAfterEnd } = await import('./ai-rep.engine');
+  // Not awaited: reading asks the model, and the webhook must answer quickly.
+  void readEmailsAfterEnd(tenantId, enrollment.id);
   return { acted: true };
 }
 

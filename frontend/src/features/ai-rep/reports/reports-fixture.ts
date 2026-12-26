@@ -55,6 +55,19 @@ export function sampleReport(over: Partial<ResultsReport> = {}): ResultsReport {
       note: "An estimate from the prices you entered.",
     },
     timeSaved: { actions: 80, breakdown: [{ key: "emails", label: "Emails written and sent", count: 50 }, { key: "calls", label: "Calls", count: 10 }] },
+    bestTime: {
+      enabled: true, minimumAnswered: 50, minimumPerHour: 10, lookbackDays: 180, answeredCalls: 64, placedCalls: 130, ready: true,
+      topHours: [{ hour: 14, placed: 50, answered: 30, answerRate: 0.6 }, { hour: 10, placed: 60, answered: 28, answerRate: 0.4667 }],
+      retries: { bestHour: 5, alternate: 2 },
+    },
+    threadMatch: { enabled: true, emailReplies: 25, byThread: 3, leadsByThread: 2 },
+    introTest: {
+      enabled: true, testing: true, minimumSends: 100, startedAt: "2026-11-01T00:00:00.000Z", winner: null, pickedAt: null, ready: true, leader: "B", canPick: true,
+      variants: [
+        { variant: "A", text: "Open with a question about their busiest season.", sends: 120, replied: 12, replyRate: 0.1, positive: 4, positiveRate: 0.0333 },
+        { variant: "B", text: "Open with a one-line customer story.", sends: 118, replied: 21, replyRate: 0.178, positive: 9, positiveRate: 0.0763 },
+      ],
+    },
     ...over,
   };
 }
@@ -70,5 +83,14 @@ export function emptyReport(): ResultsReport {
   r.meetings = { booked: 0, cancelled: 0, bySource: {}, bookedOnCalls: 0 };
   r.callTools = { total: 0, succeeded: 0, byTool: [], followUps: 0 };
   r.timeSaved = { actions: 0, breakdown: [] };
+  r.introTest = {
+    enabled: false, testing: false, minimumSends: 100, startedAt: null, winner: null, pickedAt: null, ready: false, leader: null, canPick: false,
+    variants: [
+      { variant: "A", text: "", sends: 0, replied: 0, replyRate: null, positive: 0, positiveRate: null },
+      { variant: "B", text: "", sends: 0, replied: 0, replyRate: null, positive: 0, positiveRate: null },
+    ],
+  };
+  r.threadMatch = { enabled: false, emailReplies: 0, byThread: 0, leadsByThread: 0 };
+  r.bestTime = { enabled: false, minimumAnswered: 50, minimumPerHour: 10, lookbackDays: 180, answeredCalls: 0, placedCalls: 0, ready: false, topHours: [], retries: { bestHour: 0, alternate: 0 } };
   return r;
 }

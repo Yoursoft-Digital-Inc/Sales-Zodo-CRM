@@ -5,6 +5,7 @@
 //   interested / wants a meeting  -> offer up to three free times (numbered), remember them on the enrollment
 //   reply to an offer             -> read which one was picked (choice.ts), book it, confirm; or offer new times
 //   anything unclear / no times / not allowed to send right now / too many tries -> not handled: a person takes over
+import { stopGate } from '../ai-rep.stop-gate';
 import { prisma } from '../../../config/database';
 import { logger } from '../../../common/utils/logger';
 import { Enrollment, leadName, NamedLead } from '../ai-rep.actions';
@@ -83,6 +84,8 @@ async function offer(ctx: StepContext, availability: NonNullable<Awaited<ReturnT
     ctx.channel,
     again,
   );
+  // Not clear to write (an email asks to stop, or is not read yet): no offer; the engine's own path decides.
+  if (!(await stopGate({ tenantId: enrollment.tenantId, lead, enrollment, settings: ctx.settings, now })).ok) return NO;
   const sent = await sendToGuest({
     tenantId: enrollment.tenantId,
     ownerUserId: enrollment.ownerUserId,
@@ -108,6 +111,7 @@ async function offer(ctx: StepContext, availability: NonNullable<Awaited<ReturnT
   });
   await logEvent(enrollment, 'MEETING_OFFERED', `AI Sales Rep offered ${picks.length} meeting time${picks.length === 1 ? '' : 's'} to ${leadName(lead)}`, {
     channel: ctx.channel,
+    emailId: sent.emailId,
     metadata: { slots: picks.map((p) => p.startsAt.toISOString()), attempt: enrollment.bookingAttempts + 1 },
   });
   return { handled: true, detail: 'meeting_offered' };

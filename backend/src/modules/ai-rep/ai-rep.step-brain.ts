@@ -8,6 +8,7 @@ import { logger } from '../../common/utils/logger';
 import { agentConfig } from '../ai-agent/agent-config';
 import { countTokens, openai } from '../ai-agent/agent-llm';
 import type { Enrollment } from './ai-rep.actions';
+import { isReengagedRun } from './ai-rep.reengage';
 import { knowledgeText } from './ai-rep.replies';
 import type { BrainLead } from './ai-rep.reply-brain';
 import { tagSafe } from './ai-rep.text';
@@ -50,12 +51,19 @@ export async function decideStep(input: {
   now: Date;
 }): Promise<StepDecision | null> {
   const { enrollment, lead, knowledge, planned, position, channels, now } = input;
+  // Phase 4 D5: the first step of a re-engaged run goes out as planned.
+  if (position === 0 && isReengagedRun(enrollment)) return null;
   try {
-    const events = await prisma.aiRepEvent.findMany({
+    const found = await prisma.aiRepEvent.findMany({
       where: { tenantId: enrollment.tenantId, enrollmentId: enrollment.id, type: { in: MEANINGFUL }, createdAt: { gte: enrollment.startedAt } },
       orderBy: { createdAt: 'desc' },
       take: MAX_EVENTS,
       select: { type: true, channel: true, summary: true, metadata: true, createdAt: true },
+    });
+    // D3: a colleague's away message says nothing about the lead, so it must not change the plan.
+    const events = found.filter((e) => {
+      const m = (e.metadata ?? {}) as { matchedBy?: string; category?: string };
+      return !(e.type === 'REPLY_RECEIVED' && m.matchedBy === 'THREAD' && m.category === 'out_of_office');
     });
     const last = events[0];
     const meta = last?.type === 'DECIDED' ? ((last.metadata ?? {}) as { move?: string; position?: number; thinking?: string; focus?: string }) : null;

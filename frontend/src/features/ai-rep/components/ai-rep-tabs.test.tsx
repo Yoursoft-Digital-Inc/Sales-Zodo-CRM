@@ -676,6 +676,117 @@ describe("SettingsTab", () => {
     await vi.waitFor(() => expect(api.resumeAll).toHaveBeenCalled());
   });
 
+  it("the two lead switches save on their own, and a later Save settings does not carry or undo them", async () => {
+    let stored = { autoAssignNewLeads: false, allowPersonalEmails: false };
+    api.getSettings.mockImplementation(async () => settingsResponse(stored));
+    api.updateSettings.mockImplementation(async (patch: Record<string, unknown>) => {
+      stored = { ...stored, ...patch };
+      return { settings: settingsFixture(stored), knowledgeReady: true };
+    });
+    confirmDialog.mockResolvedValue(true);
+    await render(<SettingsTab />);
+    await vi.waitFor(() => expect(button("Save settings")).toBeTruthy());
+    const sw = (label: string) => document.body.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement;
+    for (const [label, key, sent] of [
+      ["Assign new leads automatically", "autoAssignNewLeads", 1],
+      ["Allow personal email addresses", "allowPersonalEmails", 2],
+    ] as const) {
+      await click(sw(label));
+      expect(confirmDialog).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ title: `Turn on "${label}"?` }));
+      expect(confirmDialog).toHaveBeenCalledTimes(sent);
+      await vi.waitFor(() => expect(api.updateSettings).toHaveBeenCalledTimes(sent));
+      expect(api.updateSettings.mock.calls[sent - 1][0]).toEqual({ [key]: true });
+      await vi.waitFor(() => expect(sw(label).closest('[aria-busy="true"]')).toBeNull());
+      expect(sw(label).getAttribute("aria-checked")).toBe("true");
+    }
+    await click(button("Save settings"));
+    await vi.waitFor(() => expect(api.updateSettings).toHaveBeenCalledTimes(3));
+    expect(api.updateSettings.mock.calls[2][0]).not.toHaveProperty("autoAssignNewLeads");
+    expect(api.updateSettings.mock.calls[2][0]).not.toHaveProperty("allowPersonalEmails");
+    expect(stored).toMatchObject({ autoAssignNewLeads: true, allowPersonalEmails: true });
+  });
+
+  it("a lead switch sends nothing on a second press while saving, and goes back when the save fails", async () => {
+    let reject!: (e: unknown) => void;
+    api.getSettings.mockResolvedValue(settingsResponse());
+    api.updateSettings.mockImplementation(() => new Promise((_, r) => (reject = r)));
+    confirmDialog.mockResolvedValue(true);
+    await render(<SettingsTab />);
+    await vi.waitFor(() => expect(button("Save settings")).toBeTruthy());
+    for (const label of ["Assign new leads automatically", "Allow personal email addresses"]) {
+      api.updateSettings.mockClear();
+      confirmDialog.mockClear();
+      const sw = () => document.body.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement;
+      await click(sw());
+      await vi.waitFor(() => expect(sw().closest('[aria-busy="true"]')).not.toBeNull());
+      await click(sw());
+      expect(api.updateSettings).toHaveBeenCalledTimes(1);
+      expect(confirmDialog).toHaveBeenCalledTimes(1);
+      expect(sw().getAttribute("aria-checked")).toBe("true");
+      await act(async () => reject(new Error("no")));
+      await vi.waitFor(() => expect(sw().getAttribute("aria-checked")).toBe("false"));
+      await vi.waitFor(() => expect(sw().closest('[aria-busy="true"]')).toBeNull());
+    }
+  });
+
+  it("Cancel at the question sends nothing and leaves the switch off", async () => {
+    api.getSettings.mockResolvedValue(settingsResponse());
+    confirmDialog.mockResolvedValue(false);
+    await render(<SettingsTab />);
+    await vi.waitFor(() => expect(button("Save settings")).toBeTruthy());
+    for (const label of ["Assign new leads automatically", "Allow personal email addresses", "Write again to quiet leads"]) {
+      confirmDialog.mockClear();
+      const sw = () => document.body.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement;
+      await click(sw());
+      expect(confirmDialog).toHaveBeenCalledTimes(1);
+      expect(sw().getAttribute("aria-checked")).toBe("false");
+    }
+    expect(api.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("while the question is open, more presses ask nothing more and send nothing", async () => {
+    let answer!: (ok: boolean) => void;
+    api.getSettings.mockResolvedValue(settingsResponse());
+    confirmDialog.mockImplementation(() => new Promise((r) => (answer = r)));
+    await render(<SettingsTab />);
+    await vi.waitFor(() => expect(button("Save settings")).toBeTruthy());
+    const sw = (label: string) => document.body.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement;
+    await click(sw("Assign new leads automatically"));
+    await click(sw("Assign new leads automatically"));
+    await click(sw("Allow personal email addresses"));
+    await click(sw("Write again to quiet leads"));
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(api.updateSettings).not.toHaveBeenCalled();
+    await act(async () => answer(false));
+    expect(api.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("turning the three switches off asks nothing and saves only that setting", async () => {
+    let stored = { autoAssignNewLeads: true, allowPersonalEmails: true, reengageEnabled: true };
+    api.getSettings.mockImplementation(async () => settingsResponse(stored));
+    api.updateSettings.mockImplementation(async (patch: Record<string, unknown>) => {
+      stored = { ...stored, ...patch };
+      return { settings: settingsFixture(stored), knowledgeReady: true };
+    });
+    await render(<SettingsTab />);
+    await vi.waitFor(() => expect(button("Save settings")).toBeTruthy());
+    let sent = 0;
+    for (const [label, key] of [
+      ["Assign new leads automatically", "autoAssignNewLeads"],
+      ["Allow personal email addresses", "allowPersonalEmails"],
+      ["Write again to quiet leads", "reengageEnabled"],
+    ] as const) {
+      const sw = () => document.body.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement;
+      await click(sw());
+      sent += 1;
+      await vi.waitFor(() => expect(api.updateSettings).toHaveBeenCalledTimes(sent));
+      expect(api.updateSettings.mock.calls[sent - 1][0]).toEqual({ [key]: false });
+      await vi.waitFor(() => expect(sw().closest('[aria-busy="true"]')).toBeNull());
+      expect(sw().getAttribute("aria-checked")).toBe("false");
+    }
+    expect(confirmDialog).not.toHaveBeenCalled();
+  });
+
   it("save sends the full patch with sorted days and parsed gaps", async () => {
     api.getSettings.mockResolvedValue(settingsResponse({ sendDays: [5, 1, 3] }));
     api.updateSettings.mockResolvedValue({ settings: settingsFixture(), knowledgeReady: false });
@@ -686,7 +797,6 @@ describe("SettingsTab", () => {
     await vi.waitFor(() => expect(api.updateSettings).toHaveBeenCalled());
     expect(api.updateSettings.mock.calls[0][0]).toEqual({
       mode: "AUTOPILOT",
-      autoAssignNewLeads: false,
       emailSteps: 4,
       stepGapDays: [0, 3, 7, 12],
       quietStart: "09:00",
@@ -694,7 +804,6 @@ describe("SettingsTab", () => {
       sendDays: [1, 3, 5],
       maxPerLeadPerDay: 1,
       maxPerTenantPerDay: 100,
-      allowPersonalEmails: false,
     });
     // `enabled` and `paused` are never part of a plain save.
     expect(api.updateSettings.mock.calls[0][0]).not.toHaveProperty("enabled");

@@ -19,6 +19,7 @@ const logEvent = jest.fn();
 const busHandlers: Record<string, (e: any) => Promise<void>> = {};
 
 const queryRaw = jest.fn();
+jest.mock('../../src/modules/ai-rep/ai-rep.stop-gate', () => require('./ai-rep-stop-gate-off'));
 jest.mock('../../src/config/database', () => ({
   prisma: {
     $queryRaw: (...a: unknown[]) => queryRaw(...a),

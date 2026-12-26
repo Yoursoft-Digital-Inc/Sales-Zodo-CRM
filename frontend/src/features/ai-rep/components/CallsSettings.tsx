@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useReportDirty } from "./dirty";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardHead, Chip, Field, Select, Toggle } from "@/components/planora/tpl/ui";
 import { TplAlert, TplLoading } from "@/pages/workspace-tpl/parts";
@@ -52,8 +53,9 @@ export function CallsSettings({ settings, readOnly }: { settings: AiRepSettings;
   const saveConnection = useAiRepAction(
     () => aiRepApi.saveVoiceConnection({ baseUrl: baseUrl.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), ...(secret.trim() ? { webhookSecret: secret.trim() } : {}) }),
     "Connection saved",
+    { failed: "Could not save the connection" },
   );
-  const removeConnection = useAiRepAction(() => aiRepApi.removeVoiceConnection(), "Connection removed");
+  const removeConnection = useAiRepAction(() => aiRepApi.removeVoiceConnection(), "Connection removed", { failed: "Could not remove the connection" });
   const [testing, setTesting] = useState(false);
 
   // Call settings draft.
@@ -65,7 +67,20 @@ export function CallsSettings({ settings, readOnly }: { settings: AiRepSettings;
   // The switch has its own state: it changes (or reverts) on its own and never touches the form fields.
   const [switchOn, setSwitchOn] = useState(settings.callsEnabled);
   useEffect(() => { setSwitchOn(settings.callsEnabled); }, [settings.callsEnabled]);
-  const save = useAiRepAction((patch: Partial<AiRepSettings>) => aiRepApi.updateSettings(patch), "Call settings saved");
+  const save = useAiRepAction((patch: Partial<AiRepSettings>) => aiRepApi.updateSettings(patch), "Call settings saved", { failed: "Could not save the call settings" });
+  // Best time to call (D1) has its own switch, saved at once like the calls switch.
+  const [bestOn, setBestOn] = useState(settings.bestCallTimeEnabled === true);
+  useEffect(() => { setBestOn(settings.bestCallTimeEnabled === true); }, [settings.bestCallTimeEnabled]);
+  const toggleBest = (on: boolean) => {
+    if (readOnly || save.isPending) return;
+    setBestOn(on);
+    save.mutate({ bestCallTimeEnabled: on }, { onError: () => setBestOn(settings.bestCallTimeEnabled === true) });
+  };
+
+  const typed = JSON.stringify([{ ...draft, callsEnabled: false, callDays: [...draft.callDays].sort() }, plan]);
+  const stored = JSON.stringify([{ ...pick(settings), callsEnabled: false, callDays: [...pick(settings).callDays].sort() }, settings.plan ?? null]);
+  const connectionTyped = Boolean(apiKey || secret) || (connection.data ? baseUrl.trim() !== (saved?.baseUrl ?? "") : false);
+  useReportDirty("calls", !readOnly && (typed !== stored || connectionTyped));
 
   const hoursOk = draft.callStart < draft.callEnd;
   const problem = plan ? planProblem(plan) : null;
@@ -89,7 +104,7 @@ export function CallsSettings({ settings, readOnly }: { settings: AiRepSettings;
   };
 
   const toggleCalls = (on: boolean) => {
-    if (readOnly) return;
+    if (readOnly || save.isPending) return;
     setSwitchOn(on);
     save.mutate({ callsEnabled: on }, { onError: () => setSwitchOn(settings.callsEnabled) });
   };
@@ -159,14 +174,14 @@ export function CallsSettings({ settings, readOnly }: { settings: AiRepSettings;
             </div>
             {saved?.lastError ? <small role="status">Last problem: {saved.lastError}</small> : null}
             <Field label="Address of the AI calling service" hint={addressProblem ?? "For example https://voice.example.com"}>
-              <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://voice.example.com" autoComplete="off" aria-invalid={Boolean(addressProblem)} />
+              <input className="input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://voice.example.com" autoComplete="off" aria-invalid={Boolean(addressProblem)} />
             </Field>
             <div className="ai-rep-grid">
               <Field label="API key" hint={saved?.hasApiKey ? "A key is saved. Type a new one only to replace it." : "From the AI calling service"}>
-                <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={saved?.hasApiKey ? "Saved" : ""} autoComplete="new-password" />
+                <input className="input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={saved?.hasApiKey ? "Saved" : ""} autoComplete="new-password" />
               </Field>
               <Field label="Webhook secret" hint={saved?.hasWebhookSecret ? "A secret is saved. Type a new one only to replace it." : "Used to check that results really come from it"}>
-                <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={saved?.hasWebhookSecret ? "Saved" : ""} autoComplete="new-password" />
+                <input className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={saved?.hasWebhookSecret ? "Saved" : ""} autoComplete="new-password" />
               </Field>
             </div>
             {connection.data ? (
@@ -190,7 +205,7 @@ export function CallsSettings({ settings, readOnly }: { settings: AiRepSettings;
           </div>
         )}
 
-        <div className="ai-rep-switch">
+        <div className="ai-rep-switch" aria-busy={save.isPending}>
           <div>
             <strong>Make phone calls</strong>
             <small>
@@ -201,19 +216,31 @@ export function CallsSettings({ settings, readOnly }: { settings: AiRepSettings;
                   : "Off. No lead is called."}
             </small>
           </div>
-          <Toggle on={switchOn} onChange={toggleCalls} disabled={readOnly || save.isPending || (!switchOn && !ready)} label="Make phone calls" />
+          <Toggle on={switchOn} onChange={toggleCalls} disabled={readOnly || (!switchOn && !ready)} label="Make phone calls" />
+        </div>
+
+        <div className="ai-rep-switch" aria-busy={save.isPending}>
+          <div>
+            <strong>Best time to call</strong>
+            <small>
+              {bestOn
+                ? "On. After a missed call, the next try goes to the hour your leads answer most, once there are 50 answered calls. Until then it alternates morning and afternoon. See Results."
+                : "Off. After a missed call, the next try is on the next calling day, in the other half of the day."}
+            </small>
+          </div>
+          <Toggle on={bestOn} onChange={toggleBest} disabled={readOnly} label="Best time to call" />
         </div>
 
         <fieldset className="ai-rep-form" disabled={readOnly}>
           <Field label="Voice agent" hint="The agent on the AI calling service that makes the calls (its ID)">
-            <input value={draft.voiceAgentId ?? ""} onChange={(e) => setDraft({ ...draft, voiceAgentId: e.target.value })} placeholder="Agent ID" autoComplete="off" />
+            <input className="input" value={draft.voiceAgentId ?? ""} onChange={(e) => setDraft({ ...draft, voiceAgentId: e.target.value })} placeholder="Agent ID" autoComplete="off" />
           </Field>
           <div className="ai-rep-grid">
             <Field label="Calling starts" hint="Lead's local time">
-              <input type="time" value={draft.callStart} onChange={(e) => setDraft({ ...draft, callStart: e.target.value })} />
+              <input className="input" type="time" value={draft.callStart} onChange={(e) => setDraft({ ...draft, callStart: e.target.value })} />
             </Field>
             <Field label="Calling ends" hint={hoursOk ? undefined : "Must be later than the start"}>
-              <input type="time" value={draft.callEnd} onChange={(e) => setDraft({ ...draft, callEnd: e.target.value })} aria-invalid={!hoursOk} />
+              <input className="input" type="time" value={draft.callEnd} onChange={(e) => setDraft({ ...draft, callEnd: e.target.value })} aria-invalid={!hoursOk} />
             </Field>
           </div>
           <FieldGroup label="Calling days">
@@ -237,10 +264,10 @@ export function CallsSettings({ settings, readOnly }: { settings: AiRepSettings;
           </FieldGroup>
           <div className="ai-rep-grid">
             <Field label="Most call attempts per lead" hint={attemptsOk ? "1 to 10" : "Enter a whole number from 1 to 10"}>
-              <input type="number" min={1} max={10} value={draft.maxCallAttempts} onChange={(e) => setDraft({ ...draft, maxCallAttempts: Number(e.target.value) })} aria-invalid={!attemptsOk} />
+              <input className="input" type="number" min={1} max={10} value={draft.maxCallAttempts} onChange={(e) => setDraft({ ...draft, maxCallAttempts: Number(e.target.value) })} aria-invalid={!attemptsOk} />
             </Field>
             <Field label="Most calls per day, all leads" hint={perDayOk ? "1 to 1000" : "Enter a whole number from 1 to 1000"}>
-              <input type="number" min={1} max={1000} value={draft.maxCallsPerDay} onChange={(e) => setDraft({ ...draft, maxCallsPerDay: Number(e.target.value) })} aria-invalid={!perDayOk} />
+              <input className="input" type="number" min={1} max={1000} value={draft.maxCallsPerDay} onChange={(e) => setDraft({ ...draft, maxCallsPerDay: Number(e.target.value) })} aria-invalid={!perDayOk} />
             </Field>
           </div>
 
@@ -258,7 +285,7 @@ export function CallsSettings({ settings, readOnly }: { settings: AiRepSettings;
                   <div className="ai-rep-plan-row" key={index}>
                     <span>{index + 1}</span>
                     <Select value={step.channel} options={CHANNELS} label={`Step ${index + 1} type`} block onChange={(v: string) => updateStep(index, { channel: v as AiRepPlanStep["channel"] })} />
-                    <input type="number" min={0} max={90} value={step.day} aria-label={`Step ${index + 1} day`} onChange={(e) => updateStep(index, { day: Number(e.target.value) })} />
+                    <input className="input" type="number" min={0} max={90} value={step.day} aria-label={`Step ${index + 1} day`} onChange={(e) => updateStep(index, { day: Number(e.target.value) })} />
                     <button type="button" className="btn ghost sm" aria-label={`Remove step ${index + 1}`} onClick={() => setPlan(plan.filter((_, i) => i !== index))}>Remove</button>
                     {isMessage(step.channel) ? (
                       <div className="ai-rep-plan-extra">
@@ -291,7 +318,7 @@ export function CallsSettings({ settings, readOnly }: { settings: AiRepSettings;
       </div>
 
       {!readOnly ? (
-        <div className="wtp-pad wtp-row">
+        <div className="wtp-pad wtp-row ai-rep-save">
           <button type="button" className="btn accent" disabled={!canSave} onClick={onSave}>{save.isPending ? "Saving…" : "Save call settings"}</button>
         </div>
       ) : null}

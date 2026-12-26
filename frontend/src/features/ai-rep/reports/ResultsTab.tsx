@@ -8,7 +8,9 @@ import { useToast } from "@/components/ui/use-toast";
 import { errorText } from "../ai-rep-format";
 import { downloadCsv } from "./reports-csv";
 import { channelName, countText, isEmptyReport, resultsKeys, durationText, hourText, moneyText, NOT_MEASURED, outcomeName, pctText, sourceName, toolName, WEEKDAYS } from "./reports-format";
-import { reportsApi, type ReportSettings, type ResultsReport } from "./reports-service";
+import { reportsApi, type BestTime, type IntroTestReport, type IntroVariant, type ReportSettings, type ResultsReport, type ThreadMatch } from "./reports-service";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
+import type { GapsReport, ReengageReport } from "../types";
 
 type Preset = "7" | "30" | "90" | "custom";
 const PRESETS = [
@@ -55,7 +57,7 @@ function PricesModal({ open, onClose }: { open: boolean; onClose: () => void }) 
 
   const price = (key: keyof ReportSettings["prices"], label: string, unit: string) => (
     <Field label={`${label} (${unit})`} hint="Leave empty if you do not want it counted">
-      <input
+      <input className="input"
         inputMode="decimal"
         value={draft?.prices[key] === null || draft?.prices[key] === undefined ? "" : String(draft.prices[key])}
         aria-label={`${label} price`}
@@ -89,7 +91,7 @@ function PricesModal({ open, onClose }: { open: boolean; onClose: () => void }) 
       {draft ? (
         <div className="ai-rep-form">
           <Field label="Currency" hint="A 3-letter code, for example USD">
-            <input value={draft.currency} maxLength={3} aria-label="Currency" onChange={(e) => setDraft({ ...draft, currency: e.target.value.toUpperCase() })} />
+            <input className="input" value={draft.currency} maxLength={3} aria-label="Currency" onChange={(e) => setDraft({ ...draft, currency: e.target.value.toUpperCase() })} />
           </Field>
           <div className="ai-rep-grid">
             {price("email", "Email", "per email")}
@@ -99,10 +101,10 @@ function PricesModal({ open, onClose }: { open: boolean; onClose: () => void }) 
           </div>
           <div className="ai-rep-grid">
             <Field label="Warn when email opt-outs pass (%)" hint="Default 2">
-              <input inputMode="decimal" aria-label="Email warning level" value={String(Math.round(draft.warn.email * 1000) / 10)} onChange={(e) => setDraft({ ...draft, warn: { ...draft.warn, email: Number(e.target.value) / 100 } })} />
+              <input className="input" inputMode="decimal" aria-label="Email warning level" value={String(Math.round(draft.warn.email * 1000) / 10)} onChange={(e) => setDraft({ ...draft, warn: { ...draft.warn, email: Number(e.target.value) / 100 } })} />
             </Field>
             <Field label="Warn when call and message opt-outs pass (%)" hint="Default 3">
-              <input inputMode="decimal" aria-label="Message warning level" value={String(Math.round(draft.warn.message * 1000) / 10)} onChange={(e) => setDraft({ ...draft, warn: { ...draft.warn, message: Number(e.target.value) / 100 } })} />
+              <input className="input" inputMode="decimal" aria-label="Message warning level" value={String(Math.round(draft.warn.message * 1000) / 10)} onChange={(e) => setDraft({ ...draft, warn: { ...draft.warn, message: Number(e.target.value) / 100 } })} />
             </Field>
           </div>
         </div>
@@ -156,10 +158,10 @@ export function ResultsTab() {
         {preset === "custom" ? (
           <>
             <Field label="From">
-              <input type="date" aria-label="From date" value={from} max={to || undefined} min={to ? shiftDay(to, -365) : undefined} onChange={(e) => setFrom(e.target.value)} />
+              <input className="input" type="date" aria-label="From date" value={from} max={to || undefined} min={to ? shiftDay(to, -365) : undefined} onChange={(e) => setFrom(e.target.value)} />
             </Field>
             <Field label="To" hint={from && to && from > to ? "Must not be before the start" : tooLong ? "The period can be at most 366 days. Choose a shorter one." : undefined}>
-              <input type="date" aria-label="To date" value={to} min={from || undefined} max={from ? shiftDay(from, 365) : undefined} onChange={(e) => setTo(e.target.value)} />
+              <input className="input" type="date" aria-label="To date" value={to} min={from || undefined} max={from ? shiftDay(from, 365) : undefined} onChange={(e) => setTo(e.target.value)} />
             </Field>
           </>
         ) : null}
@@ -199,6 +201,199 @@ export function ResultsTab() {
   );
 }
 
+/** D1: what the best-time rule knows, and how the missed-call retries in the period were timed. */
+function BestTimeCard({ b }: { b: BestTime }) {
+  const best = b.topHours[0];
+  const status = !b.enabled ? "Off" : b.ready ? "In use" : "Not enough data yet";
+  return (
+    <Card d={320} data-testid="results-best-time">
+      <CardHead title="Best time to call" sub={`From this business's own calls in the last ${b.lookbackDays} days, in the lead's local time`}>
+        <Chip tone={!b.enabled ? "muted" : b.ready ? "green" : "amber"}>{status}</Chip>
+      </CardHead>
+      <div className="wtp-pad">
+        <p className="lp-muted ai-rep-explain">
+          {!b.enabled
+            ? "After a missed call the next try alternates morning and afternoon. Switch on Best time to call in Settings, Phone calls, to use the hours below."
+            : b.ready && best
+              ? `After a missed call the next try goes to ${hourText(best.hour)} (${pctText(best.answerRate)} of ${best.placed} calls answered), or the next best hour when the lead was just missed at that hour.`
+              : `Retries alternate morning and afternoon until there are ${b.minimumAnswered} answered calls and an hour with at least ${b.minimumPerHour} calls inside the calling hours.`}
+        </p>
+        <div className="ai-rep-metrics">
+          <Metric label="Answered calls" value={`${countText(b.answeredCalls)} (${b.minimumAnswered} needed)`} note={`${countText(b.placedCalls)} placed`} />
+          <Metric label="Retries at the best hour" value={countText(b.retries.bestHour)} note="in this period" />
+          <Metric label="Retries alternating" value={countText(b.retries.alternate)} note="in this period" />
+        </div>
+        {b.topHours.length ? (
+          <div className="ai-rep-scroll"><table className="ai-rep-table">
+            <thead><tr><th>Hour</th><th>Placed</th><th>Answered</th><th>Answer rate</th></tr></thead>
+            <tbody>
+              {b.topHours.map((h) => <tr key={h.hour}><td>{hourText(h.hour)}</td><td>{h.placed}</td><td>{h.answered}</td><td>{pctText(h.answerRate)}</td></tr>)}
+            </tbody>
+          </table></div>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+/** D2: the two first-email versions side by side. No automatic winner: the owner picks, and only once each has enough sends. */
+function IntroTestCard({ t }: { t: IntroTestReport }) {
+  const client = useQueryClient();
+  const { toast } = useToast();
+  const pick = useMutation({
+    mutationFn: (variant: IntroVariant | null) => reportsApi.pickIntroWinner(variant),
+    onSuccess: (_d, variant) => {
+      toast({ title: variant ? `Version ${variant} is now used for every new lead` : "Leads are split between both versions again" });
+      void client.invalidateQueries({ queryKey: ["ai-rep"] });
+    },
+    onError: (e) => toast({ title: "Could not pick the version", description: errorText(e), variant: "destructive" }),
+  });
+  const onPick = async (variant: IntroVariant) => {
+    const v = t.variants.find((x) => x.variant === variant);
+    const ok = await confirmDialog(
+      `Use version ${variant} for the first email to every new lead? Its reply rate is ${pctText(v?.replyRate ?? null)} from ${v?.sends ?? 0} sends. You can go back to the split later.`,
+      { title: `Pick version ${variant}`, confirmLabel: `Use version ${variant}` },
+    );
+    if (ok) pick.mutate(variant);
+  };
+  const status = !t.enabled ? "Off" : t.winner ? `Version ${t.winner} picked` : t.ready ? "Ready to pick" : "Not enough data yet";
+  const most = Math.min(...t.variants.map((v) => v.sends));
+  return (
+    <Card d={330} data-testid="results-intro-test">
+      <CardHead title="First email test" sub={t.startedAt ? `Two versions of the first email, the whole test since ${t.startedAt.slice(0, 10)} (not only this period)` : "Two versions of the first email"}>
+        <Chip tone={!t.enabled ? "muted" : t.winner ? "green" : t.ready ? "accent" : "amber"}>{status}</Chip>
+      </CardHead>
+      <div className="wtp-pad">
+        <p className="lp-muted ai-rep-explain">
+          {!t.enabled
+            ? "Off. Every first email is written the same way. Write two versions and switch the test on in Settings, First email test."
+            : t.winner
+              ? `Every new lead gets version ${t.winner}. The numbers below are from the test.`
+              : t.ready
+                ? t.leader
+                  ? `Both versions have at least ${t.minimumSends} sends. Version ${t.leader} has the higher reply rate. Nothing changes until you pick one.`
+                  : `Both versions have at least ${t.minimumSends} sends and the same reply rate. Nothing changes until you pick one.`
+                : `New leads are split evenly between the two versions. A leader is shown once each version has ${t.minimumSends} sends (the fewer has ${most}).`}
+        </p>
+        <div className="ai-rep-scroll"><table role="table" className="ai-rep-table ai-rep-stack">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader">Version</th><th role="columnheader">Opening approach</th><th role="columnheader">First emails sent</th><th role="columnheader">Leads replied</th><th role="columnheader">Reply rate</th><th role="columnheader">Interested</th><th role="columnheader" /></tr></thead>
+          <tbody role="rowgroup">
+            {t.variants.map((v) => (
+              <tr role="row" key={v.variant}>
+                <td role="cell" data-label="Version"><strong>{v.variant}</strong>{t.leader === v.variant ? <> <Chip tone="green">Leading</Chip></> : null}{t.winner === v.variant ? <> <Chip tone="accent">Picked</Chip></> : null}</td>
+                <td role="cell" data-label="Opening approach" className="ai-rep-wrap">{v.text || "Not written yet"}</td>
+                <td role="cell" data-label="First emails sent">{countText(v.sends)}{v.sends < t.minimumSends ? <small> of {t.minimumSends} needed</small> : null}</td>
+                <td role="cell" data-label="Leads replied">{countText(v.replied)}</td>
+                <td role="cell" data-label="Reply rate">{pctText(v.replyRate)}</td>
+                <td role="cell" data-label="Interested">{countText(v.positive)} ({pctText(v.positiveRate)})</td>
+                <td role="cell">{t.canPick ? <button type="button" className={t.leader === v.variant ? "btn accent sm" : "btn outline sm"} disabled={pick.isPending} onClick={() => void onPick(v.variant)}>Use {v.variant}</button> : null}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+        {t.enabled && t.winner ? (
+          <div className="wtp-row"><button type="button" className="btn outline sm" disabled={pick.isPending} onClick={() => pick.mutate(null)}>Split leads between both versions again</button></div>
+        ) : null}
+        <small>A reply is an email reply from the lead after the first email, in the same run. Automatic away messages are not counted.</small>
+      </div>
+    </Card>
+  );
+}
+
+/** D3: email replies in the period that were linked to their lead by the email thread, from another address. */
+function ThreadMatchCard({ m }: { m: ThreadMatch }) {
+  return (
+    <Card d={330} data-testid="results-thread-match">
+      <CardHead title="Recognise replies from other addresses" sub="Replies from another address (a colleague, a personal account) that answer an AI email">
+        <Chip tone={m.enabled ? "green" : "muted"}>{m.enabled ? "On" : "Off"}</Chip>
+      </CardHead>
+      <div className="wtp-pad">
+        <p className="lp-muted ai-rep-explain">
+          {m.enabled
+            ? "A reply that answers an AI email is linked to its lead by the email thread, even from another address. The AI never answers those by itself: they go to you."
+            : "Only replies from the lead's own address are picked up. Switch on Recognise replies from other addresses in Settings, Limits and leads, to also catch replies from colleagues or personal accounts."}
+        </p>
+        <div className="ai-rep-metrics">
+          <Metric label="Email replies" value={countText(m.emailReplies)} note="in this period" />
+          <Metric label="Linked by thread" value={countText(m.byThread)} note={m.emailReplies ? `${pctText(m.byThread / m.emailReplies)} of email replies` : "from another address"} />
+          <Metric label="Leads linked by thread" value={countText(m.leadsByThread)} />
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+/** D5: leads written to again after a quiet period. Counted from the leads started again in the period. */
+function ReengageCard({ e }: { e: ReengageReport }) {
+  return (
+    <Card d={330} data-testid="results-reengage">
+      <CardHead title="Written to again" sub="Leads who never responded and were started again in this period">
+        <Chip tone={e.enabled ? "green" : "muted"}>{e.enabled ? "On" : "Off"}</Chip>
+      </CardHead>
+      <div className="wtp-pad">
+        <p className="lp-muted ai-rep-explain">
+          {!e.enabled
+            ? "No new lead is started again. Switch on Write again to quiet leads in Settings, Limits and leads."
+            : e.reengaged === 0
+              ? "No lead was started again in this period."
+              : "One new email with a new opening after the quiet period, then the usual plan."}
+        </p>
+        <div className="ai-rep-metrics">
+          <Metric label="Started again" value={countText(e.reengaged)} note="in this period" />
+          <Metric label="First emails sent" value={countText(e.firstEmails)} />
+          <Metric label="Replied or answered" value={countText(e.replied)} />
+          <Metric label="Interested" value={countText(e.interested)} />
+          <Metric label="Meetings" value={countText(e.meetings)} />
+          <Metric label="Waiting for their date" value={countText(e.waiting)} note="today" />
+        </div>
+        <small>A lead started again is counted in the funnel on its new start date.</small>
+      </div>
+    </Card>
+  );
+}
+
+const GAP_STATUS_TEXT = { OPEN: "Open", ANSWERED: "Answered", DISMISSED: "Dismissed" };
+
+/** D4: questions passed to a person because the business knowledge had no answer. Null numbers mean never measured. */
+function GapsCard({ g }: { g: GapsReport }) {
+  const count = (v: number | null) => (v === null ? NOT_MEASURED : countText(v));
+  return (
+    <Card d={330} data-testid="results-gaps">
+      <CardHead title="Questions the AI could not answer" sub="Email, SMS and WhatsApp. Questions raised on calls are not included">
+        <Chip tone={g.enabled ? "green" : "muted"}>{g.enabled ? "On" : "Off"}</Chip>
+      </CardHead>
+      <div className="wtp-pad">
+        <p className="lp-muted ai-rep-explain">
+          {!g.measured
+            ? g.enabled
+              ? "Not measured yet."
+              : "Not measured. Switch on Collect unanswered questions in Settings, Limits and leads."
+            : !g.enabled && g.handovers === 0
+              ? "Off. No new question is collected, and none was passed to you in this period."
+              : g.handovers === 0
+              ? "No question was passed to you for a missing answer in this period."
+              : "Answer them on the Knowledge tab, and the AI can answer the next lead itself."}
+        </p>
+        <div className="ai-rep-metrics">
+          <Metric label="Passed to you" value={count(g.handovers)} note="for a missing answer" />
+          <Metric label="Different questions" value={count(g.questions)} />
+          <Metric label="Leads" value={count(g.leads)} />
+          <Metric label="Open now" value={count(g.openNow)} note="today" />
+          <Metric label="Answered" value={count(g.answered)} note="in this period" />
+        </div>
+        {g.top.length ? (
+          <div className="ai-rep-scroll"><table className="ai-rep-table">
+            <thead><tr><th>Most asked</th><th>Times</th><th>Leads</th><th>Now</th></tr></thead>
+            <tbody>
+              {g.top.map((q) => <tr key={q.id}><td className="ai-rep-wrap">{q.question}</td><td>{q.timesAsked}</td><td>{q.leadCount}</td><td>{GAP_STATUS_TEXT[q.status]}</td></tr>)}
+            </tbody>
+          </table></div>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
 function ResultsBody({ r }: { r: ResultsReport }) {
   const c = r.channels;
   const stages = r.funnel.stages;
@@ -228,11 +423,11 @@ function ResultsBody({ r }: { r: ResultsReport }) {
         <CardHead title="Funnel" sub={r.funnel.note} />
         <div className="wtp-pad">
           <Funnel data={stages.map((s) => ({ label: s.label, v: s.count }))} />
-          <div className="ai-rep-scroll"><table className="ai-rep-table">
-            <thead><tr><th>Stage</th><th>Leads</th><th>Of enrolled</th><th>Of previous stage</th></tr></thead>
-            <tbody>
+          <div className="ai-rep-scroll"><table role="table" className="ai-rep-table ai-rep-stack">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">Stage</th><th role="columnheader">Leads</th><th role="columnheader">Of enrolled</th><th role="columnheader">Of previous stage</th></tr></thead>
+            <tbody role="rowgroup">
               {stages.map((s) => (
-                <tr key={s.key}><td>{s.label}</td><td>{countText(s.count)}</td><td>{pctText(s.pctOfEnrolled)}</td><td>{s.key === "enrolled" ? "—" : pctText(s.pctOfPrevious)}</td></tr>
+                <tr role="row" key={s.key}><td role="cell" data-label="Stage">{s.label}</td><td role="cell" data-label="Leads">{countText(s.count)}</td><td role="cell" data-label="Of enrolled">{pctText(s.pctOfEnrolled)}</td><td role="cell" data-label="Of previous stage">{s.key === "enrolled" ? "—" : pctText(s.pctOfPrevious)}</td></tr>
               ))}
             </tbody>
           </table></div>
@@ -284,12 +479,12 @@ function ResultsBody({ r }: { r: ResultsReport }) {
           <div className="wtp-pad"><TplEmpty icon="note" title="No products yet" body="Products show here once leads are enrolled." /></div>
         ) : (
           <div className="wtp-pad ai-rep-scroll">
-            <table className="ai-rep-table">
-              <thead><tr><th>Product</th><th>Enrolled</th><th>Contacted</th><th>Reply rate</th><th>Interested</th><th>Meetings</th></tr></thead>
-              <tbody>
+            <table role="table" className="ai-rep-table ai-rep-stack">
+              <thead role="rowgroup"><tr role="row"><th role="columnheader">Product</th><th role="columnheader">Enrolled</th><th role="columnheader">Contacted</th><th role="columnheader">Reply rate</th><th role="columnheader">Interested</th><th role="columnheader">Meetings</th></tr></thead>
+              <tbody role="rowgroup">
                 {r.products.map((p, i) => (
-                  <tr key={`${p.product ?? "none"}-${i}`}>
-                    <td>{p.product ?? "No product chosen"}</td><td>{p.enrolled}</td><td>{p.contacted}</td><td>{pctText(p.replyRate)}</td><td>{p.interested} ({pctText(p.interestedRate)})</td><td>{p.meetings}</td>
+                  <tr role="row" key={`${p.product ?? "none"}-${i}`}>
+                    <td role="cell" data-label="Product" className="ai-rep-wrap">{p.product ?? "No product chosen"}</td><td role="cell" data-label="Enrolled">{p.enrolled}</td><td role="cell" data-label="Contacted">{p.contacted}</td><td role="cell" data-label="Reply rate">{pctText(p.replyRate)}</td><td role="cell" data-label="Interested">{p.interested} ({pctText(p.interestedRate)})</td><td role="cell" data-label="Meetings">{p.meetings}</td>
                   </tr>
                 ))}
               </tbody>
@@ -333,16 +528,26 @@ function ResultsBody({ r }: { r: ResultsReport }) {
         </div>
       </Card>
 
+      {r.introTest ? <IntroTestCard t={r.introTest} /> : null}
+
+      {r.bestTime ? <BestTimeCard b={r.bestTime} /> : null}
+
+      {r.threadMatch ? <ThreadMatchCard m={r.threadMatch} /> : null}
+
+      {r.reengage ? <ReengageCard e={r.reengage} /> : null}
+
+      {r.gaps ? <GapsCard g={r.gaps} /> : null}
+
       <Card d={340} data-testid="results-optouts">
         <CardHead title="Opt-outs" sub="Leads who asked to stop, as a share of the leads contacted" />
         <div className="wtp-pad ai-rep-scroll">
-          <table className="ai-rep-table">
-            <thead><tr><th>Channel</th><th>Contacted</th><th>Opted out</th><th>Rate</th><th>Warning level</th><th /></tr></thead>
-            <tbody>
+          <table role="table" className="ai-rep-table ai-rep-stack">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">Channel</th><th role="columnheader">Contacted</th><th role="columnheader">Opted out</th><th role="columnheader">Rate</th><th role="columnheader">Warning level</th><th role="columnheader" /></tr></thead>
+            <tbody role="rowgroup">
               {r.optOuts.map((o) => (
-                <tr key={o.channel}>
-                  <td>{channelName(o.channel)}</td><td>{o.contacted}</td><td>{o.optedOut}</td><td>{pctText(o.rate)}</td><td>{pctText(o.threshold)}</td>
-                  <td>{o.warning ? <Chip tone="red">Above the level</Chip> : o.rate === null ? <Chip tone="muted">No contacts</Chip> : <Chip tone="green">OK</Chip>}</td>
+                <tr role="row" key={o.channel}>
+                  <td role="cell" data-label="Channel">{channelName(o.channel)}</td><td role="cell" data-label="Contacted">{o.contacted}</td><td role="cell" data-label="Opted out">{o.optedOut}</td><td role="cell" data-label="Rate">{pctText(o.rate)}</td><td role="cell" data-label="Warning level">{pctText(o.threshold)}</td>
+                  <td role="cell">{o.warning ? <Chip tone="red">Above the level</Chip> : o.rate === null ? <Chip tone="muted">No contacts</Chip> : <Chip tone="green">OK</Chip>}</td>
                 </tr>
               ))}
             </tbody>
@@ -381,18 +586,18 @@ function ResultsBody({ r }: { r: ResultsReport }) {
           <Chip tone="amber">Estimate</Chip>
         </CardHead>
         <div className="wtp-pad ai-rep-scroll">
-          <table className="ai-rep-table">
-            <thead><tr><th>Item</th><th>Quantity</th><th>Price</th><th>Amount</th></tr></thead>
-            <tbody>
+          <table role="table" className="ai-rep-table ai-rep-stack">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">Item</th><th role="columnheader">Quantity</th><th role="columnheader">Price</th><th role="columnheader">Amount</th></tr></thead>
+            <tbody role="rowgroup">
               {r.cost.lines.map((l) => (
-                <tr key={l.key}>
-                  <td>{l.label}</td>
-                  <td>{l.quantity === null ? NOT_MEASURED : `${countText(l.quantity)} ${l.unit}${l.quantity === 1 ? "" : "s"}`}</td>
-                  <td>{l.price === null ? (l.key === "tokens" ? NOT_MEASURED : "Not entered") : moneyText(l.price, r.cost.currency)}</td>
-                  <td>{l.amount === null && l.price === null && l.quantity !== null && l.key !== "tokens" ? "Add a price" : moneyText(l.amount, r.cost.currency)}</td>
+                <tr role="row" key={l.key}>
+                  <td role="cell" data-label="Item">{l.label}</td>
+                  <td role="cell" data-label="Quantity">{l.quantity === null ? NOT_MEASURED : `${countText(l.quantity)} ${l.unit}${l.quantity === 1 ? "" : "s"}`}</td>
+                  <td role="cell" data-label="Price">{l.price === null ? (l.key === "tokens" ? NOT_MEASURED : "Not entered") : moneyText(l.price, r.cost.currency)}</td>
+                  <td role="cell" data-label="Amount">{l.amount === null && l.price === null && l.quantity !== null && l.key !== "tokens" ? "Add a price" : moneyText(l.amount, r.cost.currency)}</td>
                 </tr>
               ))}
-              <tr><td><strong>Total (estimate)</strong></td><td /><td /><td><strong>{moneyText(r.cost.total, r.cost.currency)}</strong></td></tr>
+              <tr role="row"><td role="cell" data-label="Item"><strong>Total (estimate)</strong></td><td role="cell" data-label="Quantity" /><td role="cell" data-label="Price" /><td role="cell" data-label="Amount"><strong>{moneyText(r.cost.total, r.cost.currency)}</strong></td></tr>
             </tbody>
           </table>
           <small>{r.cost.note}</small>

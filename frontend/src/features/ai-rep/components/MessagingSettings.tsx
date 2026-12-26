@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useReportDirty } from "./dirty";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardHead, Chip, Field, Select, Toggle } from "@/components/planora/tpl/ui";
 import { TplAlert, TplLoading } from "@/pages/workspace-tpl/parts";
@@ -60,8 +61,9 @@ export function MessagingSettings({ settings, readOnly }: { settings: AiRepSetti
   const saveConnection = useAiRepAction(
     () => aiRepApi.saveMessagingConnection({ accountSid: sid.trim() || null, ...(token.trim() ? { authToken: token.trim() } : {}), smsFrom: smsFrom.trim() || null, whatsappFrom: waFrom.trim() || null }),
     "Account saved",
+    { failed: "Could not save the account" },
   );
-  const removeConnection = useAiRepAction(() => aiRepApi.removeMessagingConnection(), "Account removed");
+  const removeConnection = useAiRepAction(() => aiRepApi.removeMessagingConnection(), "Account removed", { failed: "Could not remove the account" });
   const credsNeeded = Boolean(sid.trim()) && !token.trim() && !saved?.hasAuthToken;
   const numbersOk = [smsFrom, waFrom].every((n) => !n.trim() || /^\+\d{7,15}$/.test(n.trim().replace(/[\s()-]/g, "")));
   const canSaveAccount = !saveConnection.isPending && numbersOk && !credsNeeded && (Boolean(smsFrom.trim()) || Boolean(waFrom.trim()) || Boolean(saved?.messagingServiceSid));
@@ -72,10 +74,10 @@ export function MessagingSettings({ settings, readOnly }: { settings: AiRepSetti
   useEffect(() => { setDraft((d) => ({ ...pick(settings), smsEnabled: d.smsEnabled, whatsappEnabled: d.whatsappEnabled, smsIndiaDltConfirmed: d.smsIndiaDltConfirmed, requireMessagingConsent: d.requireMessagingConsent })); }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [switches, setSwitches] = useState({ smsEnabled: settings.smsEnabled, whatsappEnabled: settings.whatsappEnabled, smsIndiaDltConfirmed: settings.smsIndiaDltConfirmed, requireMessagingConsent: settings.requireMessagingConsent });
   useEffect(() => { setSwitches({ smsEnabled: settings.smsEnabled, whatsappEnabled: settings.whatsappEnabled, smsIndiaDltConfirmed: settings.smsIndiaDltConfirmed, requireMessagingConsent: settings.requireMessagingConsent }); }, [settings.smsEnabled, settings.whatsappEnabled, settings.smsIndiaDltConfirmed, settings.requireMessagingConsent]);
-  const save = useAiRepAction((patch: Partial<AiRepSettings>) => aiRepApi.updateSettings(patch), "Messaging settings saved");
+  const save = useAiRepAction((patch: Partial<AiRepSettings>) => aiRepApi.updateSettings(patch), "Messaging settings saved", { failed: "Could not save the messaging settings" });
 
   const flip = (key: keyof typeof switches, on: boolean) => {
-    if (readOnly) return;
+    if (readOnly || save.isPending) return;
     setSwitches((s) => ({ ...s, [key]: on }));
     save.mutate({ [key]: on } as Partial<AiRepSettings>, { onError: () => setSwitches((s) => ({ ...s, [key]: settings[key] })) });
   };
@@ -83,6 +85,10 @@ export function MessagingSettings({ settings, readOnly }: { settings: AiRepSetti
     if (!on && !(await confirmDialog("Turn off the consent rule? The AI will then message leads who have no recorded consent, and you accept responsibility for that.", { title: "Message leads without recorded consent", confirmLabel: "Turn off the rule", destructive: true }))) return;
     flip("requireMessagingConsent", on);
   };
+
+  const numbersTyped = (["messageStart", "messageEnd", "maxMessagesPerLeadPerDay", "maxMessagesPerDay"] as const).some((key) => draft[key] !== pick(settings)[key]);
+  const accountTyped = Boolean(token) || (connection.data ? sid !== (saved?.accountSid ?? "") || smsFrom !== (saved?.smsFrom ?? "") || waFrom !== (saved?.whatsappFrom ?? "") : false);
+  useReportDirty("messaging", !readOnly && (numbersTyped || accountTyped));
 
   const timesSet = Boolean(draft.messageStart) && Boolean(draft.messageEnd);
   const hoursOk = timesSet && draft.messageStart < draft.messageEnd;
@@ -138,18 +144,18 @@ export function MessagingSettings({ settings, readOnly }: { settings: AiRepSetti
             {saved?.usesServerAccount ? <small>No token saved here: this workspace uses the server's own account{saved.serverAccountAvailable ? "" : ", which is not set up"}.</small> : null}
             <div className="ai-rep-grid">
               <Field label="Account ID (Twilio)" hint="Starts with AC">
-                <input value={sid} onChange={(e) => setSid(e.target.value)} placeholder="AC…" autoComplete="off" />
+                <input className="input" value={sid} onChange={(e) => setSid(e.target.value)} placeholder="AC…" autoComplete="off" />
               </Field>
               <Field label="Auth token" hint={saved?.hasAuthToken ? "A token is saved. Type a new one only to replace it." : credsNeeded ? "Needed with the account ID" : "From your Twilio account"}>
-                <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder={saved?.hasAuthToken ? "Saved" : ""} autoComplete="new-password" aria-invalid={credsNeeded} />
+                <input className="input" type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder={saved?.hasAuthToken ? "Saved" : ""} autoComplete="new-password" aria-invalid={credsNeeded} />
               </Field>
             </div>
             <div className="ai-rep-grid">
               <Field label="SMS number" hint={numbersOk ? "With country code, for example +14165550123" : "Write it like +14165550123"}>
-                <input value={smsFrom} onChange={(e) => setSmsFrom(e.target.value)} placeholder="+1…" autoComplete="off" aria-invalid={!numbersOk} />
+                <input className="input" value={smsFrom} onChange={(e) => setSmsFrom(e.target.value)} placeholder="+1…" autoComplete="off" aria-invalid={!numbersOk} />
               </Field>
               <Field label="WhatsApp number" hint="The WhatsApp sender approved on your account">
-                <input value={waFrom} onChange={(e) => setWaFrom(e.target.value)} placeholder="+1…" autoComplete="off" aria-invalid={!numbersOk} />
+                <input className="input" value={waFrom} onChange={(e) => setWaFrom(e.target.value)} placeholder="+1…" autoComplete="off" aria-invalid={!numbersOk} />
               </Field>
             </div>
             {connection.data ? (
@@ -173,50 +179,50 @@ export function MessagingSettings({ settings, readOnly }: { settings: AiRepSetti
           </div>
         )}
 
-        <div className="ai-rep-switch">
+        <div className="ai-rep-switch" aria-busy={save.isPending}>
           <div>
             <strong>Send SMS</strong>
             <small>{settings.smsEnabled ? "On." : !readOnly && !smsReady ? "Needs a saved account with an SMS number first." : "Off. No SMS is sent."}</small>
           </div>
-          <Toggle on={switches.smsEnabled} onChange={(on: boolean) => flip("smsEnabled", on)} disabled={readOnly || save.isPending || (!switches.smsEnabled && !smsReady)} label="Send SMS" />
+          <Toggle on={switches.smsEnabled} onChange={(on: boolean) => flip("smsEnabled", on)} disabled={readOnly || (!switches.smsEnabled && !smsReady)} label="Send SMS" />
         </div>
-        <div className="ai-rep-switch">
+        <div className="ai-rep-switch" aria-busy={save.isPending}>
           <div>
             <strong>Send WhatsApp</strong>
             <small>{settings.whatsappEnabled ? "On. Approved templates start a chat; free text only answers a message within 24 hours." : !readOnly && !waReady ? "Needs a saved account with a WhatsApp number first." : "Off. No WhatsApp message is sent."}</small>
           </div>
-          <Toggle on={switches.whatsappEnabled} onChange={(on: boolean) => flip("whatsappEnabled", on)} disabled={readOnly || save.isPending || (!switches.whatsappEnabled && !waReady)} label="Send WhatsApp" />
+          <Toggle on={switches.whatsappEnabled} onChange={(on: boolean) => flip("whatsappEnabled", on)} disabled={readOnly || (!switches.whatsappEnabled && !waReady)} label="Send WhatsApp" />
         </div>
-        <div className="ai-rep-switch">
+        <div className="ai-rep-switch" aria-busy={save.isPending}>
           <div>
             <strong>Only message leads who agreed</strong>
             <small>{switches.requireMessagingConsent ? "On. A lead is messaged on a channel only when consent for it is recorded on the lead." : "Off. Leads with no recorded consent are messaged too, and you accept responsibility for that."}</small>
           </div>
-          <Toggle on={switches.requireMessagingConsent} onChange={(on: boolean) => void flipConsentRule(on)} disabled={readOnly || save.isPending} label="Only message leads who agreed" />
+          <Toggle on={switches.requireMessagingConsent} onChange={(on: boolean) => void flipConsentRule(on)} disabled={readOnly} label="Only message leads who agreed" />
         </div>
-        <div className="ai-rep-switch">
+        <div className="ai-rep-switch" aria-busy={save.isPending}>
           <div>
             <strong>SMS to numbers in India is registered (DLT)</strong>
             <small>{switches.smsIndiaDltConfirmed ? "Yes. SMS to +91 numbers may be sent." : "No. SMS to +91 numbers is never sent. WhatsApp is not affected."}</small>
           </div>
-          <Toggle on={switches.smsIndiaDltConfirmed} onChange={(on: boolean) => flip("smsIndiaDltConfirmed", on)} disabled={readOnly || save.isPending} label="SMS to India is registered" />
+          <Toggle on={switches.smsIndiaDltConfirmed} onChange={(on: boolean) => flip("smsIndiaDltConfirmed", on)} disabled={readOnly} label="SMS to India is registered" />
         </div>
 
         <fieldset className="ai-rep-form" disabled={readOnly}>
           <div className="ai-rep-grid">
             <Field label="Messaging starts" hint={draft.messageStart ? "Lead's local time" : "Enter a time"}>
-              <input type="time" value={draft.messageStart} onChange={(e) => setDraft({ ...draft, messageStart: e.target.value })} aria-invalid={!draft.messageStart} />
+              <input className="input" type="time" value={draft.messageStart} onChange={(e) => setDraft({ ...draft, messageStart: e.target.value })} aria-invalid={!draft.messageStart} />
             </Field>
             <Field label="Messaging ends" hint={!draft.messageEnd ? "Enter a time" : hoursOk ? "Replies are sent every day within these hours; planned steps only on the send days" : draft.messageStart ? "Must be later than the start" : "Enter the start time first"}>
-              <input type="time" value={draft.messageEnd} onChange={(e) => setDraft({ ...draft, messageEnd: e.target.value })} aria-invalid={!draft.messageEnd || !hoursOk} />
+              <input className="input" type="time" value={draft.messageEnd} onChange={(e) => setDraft({ ...draft, messageEnd: e.target.value })} aria-invalid={!draft.messageEnd || !hoursOk} />
             </Field>
           </div>
           <div className="ai-rep-grid">
             <Field label="Most planned messages per lead per day" hint={leadCapOk ? "1 to 10, SMS and WhatsApp together. Answers to the lead do not count." : "Enter a whole number from 1 to 10"}>
-              <input type="number" min={1} max={10} value={draft.maxMessagesPerLeadPerDay} onChange={(e) => setDraft({ ...draft, maxMessagesPerLeadPerDay: Number(e.target.value) })} aria-invalid={!leadCapOk} />
+              <input className="input" type="number" min={1} max={10} value={draft.maxMessagesPerLeadPerDay} onChange={(e) => setDraft({ ...draft, maxMessagesPerLeadPerDay: Number(e.target.value) })} aria-invalid={!leadCapOk} />
             </Field>
             <Field label="Most messages per day, all leads" hint={dayCapOk ? "1 to 5000" : "Enter a whole number from 1 to 5000"}>
-              <input type="number" min={1} max={5000} value={draft.maxMessagesPerDay} onChange={(e) => setDraft({ ...draft, maxMessagesPerDay: Number(e.target.value) })} aria-invalid={!dayCapOk} />
+              <input className="input" type="number" min={1} max={5000} value={draft.maxMessagesPerDay} onChange={(e) => setDraft({ ...draft, maxMessagesPerDay: Number(e.target.value) })} aria-invalid={!dayCapOk} />
             </Field>
           </div>
         </fieldset>
@@ -254,9 +260,10 @@ function TemplatesSection({ query, onChanged }: { query: ReturnType<typeof useQu
   const create = useAiRepAction(
     () => aiRepApi.createTemplate({ purpose, name: cleanName, contentSid: contentSid.trim(), language: language.trim(), variables, preview: preview.trim() || null }),
     "Template added",
+    { failed: "Could not add the template" },
   );
-  const toggle = useAiRepAction((t: WhatsAppTemplate) => aiRepApi.updateTemplate(t.id, { active: !t.active }), "Template updated");
-  const remove = useAiRepAction((t: WhatsAppTemplate) => aiRepApi.deleteTemplate(t.id), "Template removed");
+  const toggle = useAiRepAction((t: WhatsAppTemplate) => aiRepApi.updateTemplate(t.id, { active: !t.active }), "Template updated", { failed: "Could not update the template" });
+  const remove = useAiRepAction((t: WhatsAppTemplate) => aiRepApi.deleteTemplate(t.id), "Template removed", { failed: "Could not remove the template" });
   const removeIt = async (t: WhatsAppTemplate) => {
     if (await confirmDialog(`Remove the template "${t.name}"? Plan steps for "${purposeText(t)}" will use SMS instead unless another template exists.`, { title: "Remove the template", confirmLabel: "Remove", destructive: true })) remove.mutate(t, { onSuccess: onChanged });
   };
@@ -286,18 +293,18 @@ function TemplatesSection({ query, onChanged }: { query: ReturnType<typeof useQu
         <div className="ai-rep-form">
           <div className="ai-rep-grid">
             <Field label="What it is for"><Select value={purpose} options={PURPOSES} label="Template purpose" block onChange={(v: string) => setPurpose(v as AiRepTemplatePurpose)} /></Field>
-            <Field label="Name" hint={cleanName.length > 80 ? `At most 80 characters (this is ${cleanName.length})` : undefined}><input value={name} onChange={(e) => setName(e.target.value)} placeholder="intro_v1" autoComplete="off" aria-invalid={cleanName.length > 80} /></Field>
+            <Field label="Name" hint={cleanName.length > 80 ? `At most 80 characters (this is ${cleanName.length})` : undefined}><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="intro_v1" autoComplete="off" aria-invalid={cleanName.length > 80} /></Field>
           </div>
           <div className="ai-rep-grid">
             <Field label="Content SID" hint={contentSid && !sidOk ? "Starts with HX and has 34 characters" : "From your Twilio account"}>
-              <input value={contentSid} onChange={(e) => setContentSid(e.target.value)} placeholder="HX…" autoComplete="off" aria-invalid={Boolean(contentSid) && !sidOk} />
+              <input className="input" value={contentSid} onChange={(e) => setContentSid(e.target.value)} placeholder="HX…" autoComplete="off" aria-invalid={Boolean(contentSid) && !sidOk} />
             </Field>
             <Field label="Language" hint={langOk ? undefined : "A code such as en or en_US"}>
-              <input value={language} onChange={(e) => setLanguage(e.target.value)} autoComplete="off" aria-invalid={!langOk} />
+              <input className="input" value={language} onChange={(e) => setLanguage(e.target.value)} autoComplete="off" aria-invalid={!langOk} />
             </Field>
           </div>
           <Field label="Template text (optional)" hint="As approved, with {{1}}, {{2}} where facts go. It is shown in the conversation.">
-            <textarea value={preview} onChange={(e) => setPreview(e.target.value)} rows={3} maxLength={1024} />
+            <textarea className="input" value={preview} onChange={(e) => setPreview(e.target.value)} rows={3} maxLength={1024} />
           </Field>
           <FieldGroup label="What fills each placeholder" hint={varsOk ? undefined : `The text has ${used} placeholder${used === 1 ? "" : "s"}, so choose ${used} in the same order`}>
             {variables.map((v, i) => (
@@ -349,7 +356,7 @@ export function TestSend({ templates, toast, only }: { templates: WhatsAppTempla
       <div className="ai-rep-grid">
         {only ? null : <Field label="Channel"><Select value={channel} options={[{ value: "SMS", label: "SMS" }, { value: "WHATSAPP", label: "WhatsApp" }]} label="Test channel" block onChange={(v: string) => setChannel(v as MessagingChannel)} /></Field>}
         <Field label="Your number" hint={to && !numberOk ? "Write it like +14165550123" : undefined}>
-          <input value={to} onChange={(e) => setTo(e.target.value)} placeholder="+1…" autoComplete="off" aria-invalid={Boolean(to) && !numberOk} />
+          <input className="input" value={to} onChange={(e) => setTo(e.target.value)} placeholder="+1…" autoComplete="off" aria-invalid={Boolean(to) && !numberOk} />
         </Field>
       </div>
       {channel === "WHATSAPP" ? (

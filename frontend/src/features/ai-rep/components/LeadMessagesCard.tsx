@@ -186,7 +186,7 @@ function Inner({ leadId, canEdit }: { leadId: string; canEdit: boolean }) {
         {s && canEdit ? (
           <div className="ai-rep-form">
             <Select value={channel} options={[{ value: "SMS", label: "SMS" }, { value: "WHATSAPP", label: "WhatsApp" }]} label="Send on" block onChange={(v: string) => setChannel(v as MessagingChannel)} />
-            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder={`Write a ${channelName(channel)} message`} aria-label="Message" aria-invalid={tooLong} />
+            <textarea className="input" value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder={`Write a ${channelName(channel)} message`} aria-label="Message" aria-invalid={tooLong} />
             <small className="field-hint" style={tooLong ? { color: "var(--red)" } : undefined}>
               {blockReason ?? `${text.trim().length} of ${LIMIT[channel]} characters. Sending pauses the AI Sales Rep on this lead until you resume it.`}
             </small>

@@ -54,6 +54,49 @@ export function buildResultsCsv(report: ResultsReport): string {
   section("Calls by hour (lead local time)", ["Hour", "Placed", "Answered", "Answer rate %"], report.time.byHour.filter((b) => b.placed > 0).map((b) => [b.hour, b.placed, b.answered, pct(b.answerRate)]));
   const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   section("Calls by weekday (lead local time)", ["Weekday", "Placed", "Answered", "Answer rate %"], report.time.byWeekday.filter((b) => b.placed > 0).map((b) => [days[b.weekday], b.placed, b.answered, pct(b.answerRate)]));
+  if (report.bestTime) {
+    const b = report.bestTime;
+    section(
+      `Best time to call (last ${b.lookbackDays} days, needs ${b.minimumAnswered} answered calls)`,
+      ["Switched on", "Answered calls", "Enough data", "Best hours (lead local time)", "Retries at the best hour in the period", "Retries alternating in the period"],
+      [[b.enabled ? "yes" : "no", b.answeredCalls, b.ready ? "yes" : "no", b.topHours.map((h) => `${String(h.hour).padStart(2, "0")}:00 ${pct(h.answerRate)}% of ${h.placed}`).join("; "), b.retries.bestHour, b.retries.alternate]],
+    );
+  }
+  if (report.introTest) {
+    const t = report.introTest;
+    const status = !t.enabled ? "off" : t.winner ? `version ${t.winner} picked` : t.ready ? "ready to pick" : "not enough data yet";
+    section(
+      `Intro test (whole test since ${t.startedAt ? t.startedAt.slice(0, 10) : "not started"}, needs ${t.minimumSends} sends per version; ${status})`,
+      ["Version", "Opening approach", "First emails sent", "Leads replied", "Reply rate %", "Interested replies", "Interested rate %", "Leading", "Picked"],
+      t.variants.map((v) => [v.variant, v.text, v.sends, v.replied, pct(v.replyRate), v.positive, pct(v.positiveRate), t.leader === v.variant ? "yes" : "no", t.winner === v.variant ? "yes" : "no"]),
+    );
+  }
+  if (report.threadMatch) {
+    const m = report.threadMatch;
+    section(
+      "Reply matching by thread (email replies in the period)",
+      ["Switched on", "Email replies", "Linked by thread from another address", "Leads linked by thread"],
+      [[m.enabled ? "yes" : "no", m.emailReplies, m.byThread, m.leadsByThread]],
+    );
+  }
+  if (report.reengage) {
+    const e = report.reengage;
+    section(
+      "Written to again after a quiet period (leads started again in the period)",
+      ["Switched on", "Started again", "First emails sent", "Replied or answered", "Interested", "Meetings", "Waiting for their date today"],
+      [[e.enabled ? "yes" : "no", e.reengaged, e.firstEmails, e.replied, e.interested, e.meetings, e.waiting]],
+    );
+  }
+  if (report.gaps) {
+    const g = report.gaps;
+    const value = (v: number | null) => v ?? "not measured";
+    section(
+      "Questions the AI could not answer (email, SMS and WhatsApp, in the period)",
+      ["Switched on", "Passed to you", "Different questions", "Leads", "Open now", "Answered in the period"],
+      [[g.enabled ? "yes" : "no", value(g.handovers), value(g.questions), value(g.leads), value(g.openNow), value(g.answered)]],
+    );
+    if (g.top.length) section("Most asked unanswered questions", ["Question", "Times asked", "Leads", "Status"], g.top.map((q) => [q.question, q.timesAsked, q.leadCount, q.status.toLowerCase()]));
+  }
   section("Opt-outs", ["Channel", "Contacted", "Opted out", "Rate %", "Warning level %", "Above warning level"], report.optOuts.map((o) => [o.channel, o.contacted, o.optedOut, pct(o.rate), Math.round(o.threshold * 1000) / 10, o.warning ? "yes" : "no"]));
   section("Meetings", ["Booked", "Cancelled", "Booked on calls"], [[report.meetings.booked, report.meetings.cancelled, report.meetings.bookedOnCalls]]);
   section("Meetings by source", ["Source", "Meetings"], Object.entries(report.meetings.bySource).map(([k, v]) => [k, v]));

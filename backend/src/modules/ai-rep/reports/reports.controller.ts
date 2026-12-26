@@ -5,6 +5,7 @@ import { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { BadRequestError, ForbiddenError } from '../../../common/errors/HttpErrors';
 import { CopilotAccess } from '../../copilot/copilot-permission.guard';
+import { getIntroTest, pickIntroWinner, saveIntroTest } from '../ai-rep.intro-test';
 import { getResults } from './reports.service';
 import { getReportSettings, saveReportSettings } from './reports.settings';
 
@@ -44,6 +45,25 @@ export const reportsController = {
     requireAdmin(req);
     const { tenantId } = new CopilotAccess(req);
     res.json({ success: true, data: { settings: await getReportSettings(tenantId) } });
+  }),
+
+  // Phase 4 D2: the intro test (two versions of the first email's opening). Owner or admin only, tenant from the session.
+  getIntroTest: wrap(async (req, res) => {
+    requireAdmin(req);
+    const { tenantId } = new CopilotAccess(req);
+    res.json({ success: true, data: { introTest: await getIntroTest(tenantId) } });
+  }),
+
+  saveIntroTest: wrap(async (req, res) => {
+    requireAdmin(req);
+    const { tenantId } = new CopilotAccess(req);
+    res.json({ success: true, data: { introTest: await saveIntroTest(tenantId, req.user!.userId, req.body) } });
+  }),
+
+  pickIntroWinner: wrap(async (req, res) => {
+    requireAdmin(req);
+    const { tenantId } = new CopilotAccess(req);
+    res.json({ success: true, data: { introTest: await pickIntroWinner(tenantId, req.user!.userId, req.body) } });
   }),
 
   saveSettings: wrap(async (req, res) => {

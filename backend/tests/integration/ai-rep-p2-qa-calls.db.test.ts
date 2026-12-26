@@ -471,8 +471,9 @@ d('ai-rep phase 2 calls (database)', () => {
       ['no voice agent', { settings: { voiceAgentId: null } }, /voice agent/i],
       ['no connection', { noConnection: true }, /connection/i],
       ['phone marked wrong', { enrollment: { phoneBad: true } }, /marked wrong/i],
-      ['no timezone and a many-zone country', { lead: { timezone: null, country: 'Canada' } }, /timezone/i],
-      ['no timezone and no country', { lead: { timezone: null, country: null, phone: '+14165551234' } }, /timezone/i],
+      // Since 6d2d42dc a missing timezone is worked out from the address or the area code: only one that cannot be is skipped.
+      ['no timezone, and an area code that covers several zones', { lead: { timezone: null, country: 'Canada', phone: '+18675551234' } }, /timezone/i],
+      ['no timezone, no country and a number from outside North America', { lead: { timezone: null, country: null, phone: '+61455501234' } }, /timezone/i],
     ];
     for (const [name, over, reason] of skips) {
       it(`skips the call step (${name}) with a reason and moves to the next step; nothing is dialled`, async () => {
@@ -488,6 +489,16 @@ d('ai-rep phase 2 calls (database)', () => {
         expect(s.enrollment.nextActionAt.getTime() - NOW.getTime()).toBe(2 * 86400_000);
       });
     }
+
+    it.each([
+      ['a many-zone country', { timezone: null, country: 'Canada' }],
+      ['no country', { timezone: null, country: null, phone: '+14165551234' }],
+    ])('works out a missing timezone from the area code (%s), saves it on the lead and calls', async (_name, lead) => {
+      const w = await world({ lead });
+      expect((await engine.processEnrollment(w.enrollment.id, NOW)).outcome).toBe('call_started');
+      expect(posts(/\/calls$/)).toHaveLength(1);
+      expect(await prisma.lead.findUnique({ where: { id: w.lead.id } })).toMatchObject({ timezone: 'America/Toronto', country: 'Canada' });
+    });
 
     it('skips when the number is suppressed, in a different written format than the stored one', async () => {
       const w = await world({ lead: { phone: '1 (416) 555-3333' } });

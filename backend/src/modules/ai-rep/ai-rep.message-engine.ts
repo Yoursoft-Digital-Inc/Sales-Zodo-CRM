@@ -3,6 +3,7 @@
 // position BEFORE anything else can fail, then log. A lease is checked before the first write of each path and
 // again inside every send.
 
+import { gapCandidate } from './ai-rep.gaps';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 
@@ -24,6 +25,7 @@ import { getSettings } from './ai-rep.settings';
 import { AiRepKnowledge, AiRepOutcome, AiRepPlanStep } from './ai-rep.types';
 import { chooseProduct } from './ai-rep.writer';
 import { sendGuarded, wentOut } from './messaging/messaging-send';
+import { stopGate } from './ai-rep.stop-gate';
 import { suppressLeadNumbers } from './messaging/messaging-health';
 import type { MessagingChannel } from './messaging/messaging-connection';
 
@@ -340,12 +342,17 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
   // The newest channel is the one answered on; all unhandled messages (both channels) are read together.
   const channel = newest.channel as MessagingChannel;
   const knowledge = settings.knowledge as AiRepKnowledge;
+  const gaps = settings.knowledgeGapsEnabled === true;
   const result = await classifyMessage(enrollment.tenantId, {
     channel,
     messages: rows.filter((r) => r.channel === channel).map((r) => r.body),
     history: await history(enrollment.tenantId, lead.id, channel, first.createdAt),
     knowledge,
+    ...(gaps ? { gaps } : {}),
   });
+  /** D4: the question nothing answered; the thinking step's value replaces it when that step runs. */
+  let asked = result.unansweredQuestion;
+  const gapFor = () => gapCandidate(asked, { knowledge, lead, reply: rows.map((r) => r.body).join('\n') });
   const summary = result.summary || 'The lead wrote a message';
   await assertLease(enrollment); // before the first write of the inbound path
 
@@ -357,11 +364,12 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
   let keepCallAt = planned?.at ?? null;
   const timeZone = await resolveTimeZone(enrollment.tenantId, lead);
   const guardCfg = messageGuardSettings(settings);
-  const lastInboundAt = newest.createdAt;
+  // A text message never moves lastInboundAt: that is how far the lead's emails have been read, and an older unread one
+  // (a "stop", say) would be skipped.
   const finish = async (data: Prisma.AiRepEnrollmentUpdateManyMutationInput = {}) => {
     await markHandled();
     await clearDue(enrollment);
-    await save(enrollment, { lastInboundAt, ...data });
+    await save(enrollment, data);
   };
 
   // Think first, as a salesperson would: what does the lead want and what is the best next move? Opt-outs and away messages
@@ -381,8 +389,10 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       calls: callFactsFor(lead, planned, now),
       meetingsAutomatic: settings.bookingEnabled && Boolean(await bookingActive(enrollment.tenantId, enrollment.ownerUserId)),
       now,
+      ...(gaps ? { gaps } : {}),
     });
     if (decision) {
+      asked = decision.unansweredQuestion;
       await assertLease(enrollment);
       const thinking = decision.thinking || summary;
       const learned = await learnFromReply(enrollment, lead, { phone: decision.leadPhone, timeZone: decision.leadTimeZone }, rows.map((r) => r.body).join('\n'));
@@ -397,7 +407,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
         const request = await prepareCall({ enrollment, lead, settings, otherNumber: learned.otherNumber, callAt: decision.callAt, now });
         if (request.kind === 'person') {
           await finish();
-          await handOver(enrollment, lead, `${request.reason}: ${thinking}`, { outcome: 'INTERESTED', lastInboundAt, channel });
+          await handOver(enrollment, lead, `${request.reason}: ${thinking}`, { outcome: 'INTERESTED', channel });
           await createOwnerTask(enrollment, lead, thinking);
           return { outcome: 'reply', detail: 'handover' };
         }
@@ -455,7 +465,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
         await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { doNotContact: true } });
         await markHandled();
         await clearDue(enrollment);
-        await save(enrollment, { lastInboundAt });
+        await save(enrollment, {});
         await stopEnrollment(enrollment, 'The lead asked not to be contacted again', 'OPTED_OUT', now);
         return { outcome: 'reply', detail: 'stop_all' };
       }
@@ -469,7 +479,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       await markHandled();
       await clearDue(enrollment);
       const reason = result.category === 'meeting_request' ? `wants a meeting: ${summary}` : `is interested: ${summary}`;
-      await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', lastInboundAt, channel });
+      await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', channel, gapQuestion: gapFor() });
       await createOwnerTask(enrollment, lead, summary);
       return { outcome: 'reply', detail: result.category };
     }
@@ -477,7 +487,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
     case 'not_interested': {
       await markHandled();
       await clearDue(enrollment);
-      await save(enrollment, { lastInboundAt });
+      await save(enrollment, {});
       await stopEnrollment(enrollment, 'The lead is not interested', 'NOT_INTERESTED', now);
       await prisma.leadActivity.create({
         data: { leadId: lead.id, type: 'NOTE', title: `Not interested (${label} reply to AI Sales Rep)`, description: summary, metadata: { source: 'ai-rep', enrollmentId: enrollment.id } as Prisma.InputJsonValue },
@@ -505,6 +515,19 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
         reason = `asked another question (the AI answers at most ${MAX_AUTO_ANSWERS_PER_DAY} a day): ${summary}`;
       }
       if (!reason) {
+        const gate = await stopGate({ tenantId: enrollment.tenantId, lead, enrollment, settings, now });
+        if (!gate.ok) {
+          if ('retryAt' in gate) {
+            // The messages stay unhandled and are answered once the email has been read.
+            await save(enrollment, { messageDueAt: gate.retryAt });
+            return { outcome: 'waiting', detail: 'answer_later' };
+          }
+          await markHandled();
+          await clearDue(enrollment);
+          await save(enrollment, {});
+          await stopEnrollment(enrollment, gate.reason, gate.outcome, now);
+          return { outcome: 'reply', detail: 'blocked' };
+        }
         const sent = await sendGuarded({
           tenantId: enrollment.tenantId,
           settings: guardCfg,
@@ -534,7 +557,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
         if (sent.status === 'block') {
           await markHandled();
           await clearDue(enrollment);
-          await save(enrollment, { lastInboundAt });
+          await save(enrollment, {});
           await stopEnrollment(enrollment, sent.reason, (sent.outcome as AiRepOutcome) ?? null, now);
           return { outcome: 'reply', detail: 'blocked' };
         }
@@ -542,7 +565,8 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       }
       await markHandled();
       await clearDue(enrollment);
-      await handOver(enrollment, lead, reason, { lastInboundAt, channel });
+      // A limit, the sending hours or a failed send is not a missing answer.
+      await handOver(enrollment, lead, reason, { channel, gapQuestion: !result.answer || !result.confident ? gapFor() : null });
       return { outcome: 'reply', detail: 'handover' };
     }
 
@@ -552,7 +576,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       const reason = result.category === 'wrong_person' ? `says they are the wrong person: ${summary}` : `wrote on ${label}: ${summary}`;
       await markHandled();
       await clearDue(enrollment);
-      await handOver(enrollment, lead, reason, { lastInboundAt, channel });
+      await handOver(enrollment, lead, reason, { channel, gapQuestion: result.category === 'wrong_person' ? null : gapFor() });
       return { outcome: 'reply', detail: result.category };
     }
   }

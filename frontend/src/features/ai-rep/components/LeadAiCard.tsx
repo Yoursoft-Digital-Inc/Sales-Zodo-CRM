@@ -50,15 +50,15 @@ export function LeadAiCard({ leadId, leadName, hasEmail, timezone, doNotContact,
     refetchInterval: (q) => (q.state.data?.items.some(isCallOpen) ? 20_000 : false),
   });
   const [openCallId, setOpenCallId] = useState<string | null>(null);
-  const doNotCall = useAiRepAction(() => aiRepApi.doNotCall(leadId), "Marked do not call");
+  const doNotCall = useAiRepAction(() => aiRepApi.doNotCall(leadId), "Marked do not call", { failed: "Could not mark do not call" });
   const enrollment = info.data?.enrollment ?? null;
   const live = isLiveStatus(enrollment?.status);
 
   const enroll = useAiRepAction(async () => {
     const { results } = await aiRepApi.enroll([leadId]);
     if (!results[0]?.enrolled) throw new Error(results[0]?.reason || "This lead could not be added.");
-  }, "Added to the AI Sales Rep");
-  const stop = useAiRepAction((id: string) => aiRepApi.stop(id), "Stopped");
+  }, "Added to the AI Sales Rep", { failed: "Could not add the lead" });
+  const stop = useAiRepAction((id: string) => aiRepApi.stop(id), "Stopped", { failed: "Could not stop" });
 
   const saveField = async (patch: { timezone?: string | null; doNotContact?: boolean }, done: string) => {
     setSaving(true);
@@ -125,7 +125,7 @@ export function LeadAiCard({ leadId, leadName, hasEmail, timezone, doNotContact,
         <>
           {enrollment ? (
             <dl className="lp-kv">
-              <div><dt>Status</dt><dd><Chip tone={statusTone(enrollment.status)}>{statusLabel(enrollment.status)}</Chip></dd></div>
+              <div><dt>Status</dt><dd><Chip tone={statusTone(enrollment.status)}>{statusLabel(enrollment.status)}</Chip>{enrollment.reengaged ? <> <Chip tone="accent" className="ai-rep-chip">Re-engaged</Chip></> : null}</dd></div>
               <div><dt>Step</dt><dd>{stepLabel(enrollment.step, enrollment.emailSteps)}</dd></div>
               {enrollment.product ? <div><dt>Product</dt><dd>{enrollment.product}</dd></div> : null}
               {enrollment.status === "ACTIVE" && enrollment.nextActionAt ? <div><dt>Next action</dt><dd>{nextActionName(enrollment.nextActionType)} · {whenText(enrollment.nextActionAt)}</dd></div> : null}
@@ -199,7 +199,7 @@ export function LeadAiCard({ leadId, leadName, hasEmail, timezone, doNotContact,
         </div>
         <label className="ai-rep-lead-tz">
           <strong>Time zone</strong>
-          <input
+          <input className="input"
             type="text"
             value={tz}
             disabled={!canEdit || saving}

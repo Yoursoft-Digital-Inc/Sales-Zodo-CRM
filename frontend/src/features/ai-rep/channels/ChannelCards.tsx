@@ -77,7 +77,7 @@ function SecretField({ label, saved, value, onChange, disabled, hint, placeholde
   }
   return (
     <Field label={label} hint={hint}>
-      <input type="password" value={value} onChange={(e) => onChange(e.target.value)} autoComplete="new-password" disabled={disabled} placeholder={placeholder} />
+      <input className="input" type="password" value={value} onChange={(e) => onChange(e.target.value)} autoComplete="new-password" disabled={disabled} placeholder={placeholder} />
     </Field>
   );
 }
@@ -94,8 +94,9 @@ export function TwilioCard({ admin, query, line }: { admin: boolean; query: { da
   const save = useAiRepAction(
     () => aiRepApi.saveMessagingConnection({ accountSid: sid.trim(), ...(token.trim() ? { authToken: token.trim() } : {}), smsFrom: saved?.smsFrom ?? null, whatsappFrom: saved?.whatsappFrom ?? null, messagingServiceSid: saved?.messagingServiceSid ?? null }),
     "Twilio account saved",
+    { failed: "Could not save the Twilio account" },
   );
-  const remove = useAiRepAction(() => aiRepApi.removeMessagingConnection(), "Twilio account removed");
+  const remove = useAiRepAction(() => aiRepApi.removeMessagingConnection(), "Twilio account removed", { failed: "Could not remove the Twilio account" });
   const removeIt = async () => {
     if (await confirmDialog("Remove your Twilio account from the CRM? SMS and Twilio WhatsApp are switched off. Emails, Meta WhatsApp and AI calling are not affected.", { title: "Remove the Twilio account", confirmLabel: "Remove", destructive: true })) remove.mutate(undefined, { onSuccess: () => { setSid(""); setToken(""); setResult(null); } });
   };
@@ -115,7 +116,7 @@ export function TwilioCard({ admin, query, line }: { admin: boolean; query: { da
             {saved?.lastError ? <TplAlert tone="amber">Last problem: {saved.lastError}</TplAlert> : null}
             <div className="ai-rep-grid">
               <Field label="Account SID" hint={sid && !SID_OK(sid) ? "Starts with AC and has 34 characters" : "Starts with AC"}>
-                <input value={sid} onChange={(e) => setSid(e.target.value)} placeholder="AC…" autoComplete="off" disabled={!admin} aria-invalid={Boolean(sid) && !SID_OK(sid)} />
+                <input className="input" value={sid} onChange={(e) => setSid(e.target.value)} placeholder="AC…" autoComplete="off" disabled={!admin} aria-invalid={Boolean(sid) && !SID_OK(sid)} />
               </Field>
               <SecretField label="Auth token" saved={Boolean(saved?.hasAuthToken)} savedCount={saves} value={token} onChange={setToken} disabled={!admin} hint={needToken ? "Needed with the account SID" : undefined} />
             </div>
@@ -151,8 +152,9 @@ export function SmsCard({ admin, settings, twilio, line, templates }: { admin: b
   const saveSender = useAiRepAction(
     () => aiRepApi.saveMessagingConnection({ accountSid: saved?.accountSid ?? null, smsFrom: from.trim() || null, whatsappFrom: saved?.whatsappFrom ?? null, messagingServiceSid: service.trim() || null }),
     "SMS sender saved",
+    { failed: "Could not save the SMS sender" },
   );
-  const patch = useAiRepAction((p: Partial<AiRepSettings>) => aiRepApi.updateSettings(p), "SMS settings saved");
+  const patch = useAiRepAction((p: Partial<AiRepSettings>) => aiRepApi.updateSettings(p), "SMS settings saved", { failed: "Could not save the SMS settings" });
   const fromOk = !from.trim() || E164(from);
   const serviceOk = !service.trim() || /^MG[0-9a-fA-F]{32}$/.test(service.trim());
   const hoursOk = Boolean(start) && Boolean(end) && start < end;
@@ -166,7 +168,7 @@ export function SmsCard({ admin, settings, twilio, line, templates }: { admin: b
   };
   const flip = async (key: "smsEnabled" | "smsIndiaDltConfirmed", on: boolean) => {
     if (key === "smsIndiaDltConfirmed" && on && !(await confirmDialog("Confirm your SMS sender is registered for India (DLT). Without it carriers block the messages.", { title: "India SMS registration", confirmLabel: "Yes, it is registered" }))) return;
-    patch.mutate({ [key]: on });
+    if (!patch.isPending) patch.mutate({ [key]: on });
   };
   return (
     <Card d={160}>
@@ -175,10 +177,10 @@ export function SmsCard({ admin, settings, twilio, line, templates }: { admin: b
         {!saved ? <TplAlert tone="accent">Connect your Twilio account in step 1 first.</TplAlert> : null}
         <div className="ai-rep-grid">
           <Field label="SMS number" hint={fromOk ? "With country code, for example +14165550123" : "Write it like +14165550123"}>
-            <input value={from} onChange={(e) => setFrom(e.target.value)} placeholder="+1…" autoComplete="off" disabled={!admin || !saved} aria-invalid={!fromOk} />
+            <input className="input" value={from} onChange={(e) => setFrom(e.target.value)} placeholder="+1…" autoComplete="off" disabled={!admin || !saved} aria-invalid={!fromOk} />
           </Field>
           <Field label="or Messaging Service SID" hint={serviceOk ? "Optional, starts with MG" : "Starts with MG and has 34 characters"}>
-            <input value={service} onChange={(e) => setService(e.target.value)} placeholder="MG…" autoComplete="off" disabled={!admin || !saved} aria-invalid={!serviceOk} />
+            <input className="input" value={service} onChange={(e) => setService(e.target.value)} placeholder="MG…" autoComplete="off" disabled={!admin || !saved} aria-invalid={!serviceOk} />
           </Field>
         </div>
         <div className="ai-rep-plan-actions">
@@ -186,19 +188,19 @@ export function SmsCard({ admin, settings, twilio, line, templates }: { admin: b
         </div>
         <div className="ai-rep-switch">
           <div><strong>Send SMS</strong><small>{settings.smsEnabled ? "On." : senderSet ? "Off. No SMS is sent." : "Needs a saved SMS number or service first."}</small></div>
-          <Toggle on={settings.smsEnabled} onChange={(on: boolean) => void flip("smsEnabled", on)} disabled={!admin || patch.isPending || (!settings.smsEnabled && !senderSet)} label="Send SMS" />
+          <Toggle on={settings.smsEnabled} onChange={(on: boolean) => void flip("smsEnabled", on)} disabled={!admin || (!settings.smsEnabled && !senderSet)} label="Send SMS" />
         </div>
         <div className="ai-rep-switch">
           <div><strong>SMS to India is registered (DLT)</strong><small>{settings.smsIndiaDltConfirmed ? "Yes. SMS to +91 numbers may be sent." : "No. SMS to +91 numbers is never sent."}</small></div>
-          <Toggle on={settings.smsIndiaDltConfirmed} onChange={(on: boolean) => void flip("smsIndiaDltConfirmed", on)} disabled={!admin || patch.isPending} label="SMS to India is registered" />
+          <Toggle on={settings.smsIndiaDltConfirmed} onChange={(on: boolean) => void flip("smsIndiaDltConfirmed", on)} disabled={!admin} label="SMS to India is registered" />
         </div>
         <div className="ai-rep-grid">
-          <Field label="Messaging starts"><input type="time" value={start} onChange={(e) => setStart(e.target.value)} disabled={!admin} aria-invalid={!hoursOk} /></Field>
-          <Field label="Messaging ends" hint={hoursOk ? "Lead's local time" : "Must be later than the start"}><input type="time" value={end} onChange={(e) => setEnd(e.target.value)} disabled={!admin} aria-invalid={!hoursOk} /></Field>
+          <Field label="Messaging starts"><input className="input" type="time" value={start} onChange={(e) => setStart(e.target.value)} disabled={!admin} aria-invalid={!hoursOk} /></Field>
+          <Field label="Messaging ends" hint={hoursOk ? "Lead's local time" : "Must be later than the start"}><input className="input" type="time" value={end} onChange={(e) => setEnd(e.target.value)} disabled={!admin} aria-invalid={!hoursOk} /></Field>
         </div>
         <div className="ai-rep-grid">
-          <Field label="Most per lead per day" hint={capsOk ? "1 to 10" : "Whole numbers: 1 to 10 per lead, 1 to 5000 a day"}><input type="number" min={1} max={10} value={numText(perLead)} onChange={(e) => setPerLead(numValue(e.target.value))} disabled={!admin} /></Field>
-          <Field label="Most per day, all leads" hint="1 to 5000"><input type="number" min={1} max={5000} value={numText(perDay)} onChange={(e) => setPerDay(numValue(e.target.value))} disabled={!admin} /></Field>
+          <Field label="Most per lead per day" hint={capsOk ? "1 to 10" : "Whole numbers: 1 to 10 per lead, 1 to 5000 a day"}><input className="input" type="number" min={1} max={10} value={numText(perLead)} onChange={(e) => setPerLead(numValue(e.target.value))} disabled={!admin} /></Field>
+          <Field label="Most per day, all leads" hint="1 to 5000"><input className="input" type="number" min={1} max={5000} value={numText(perDay)} onChange={(e) => setPerDay(numValue(e.target.value))} disabled={!admin} /></Field>
         </div>
         <div className="ai-rep-plan-actions">
           <button type="button" className="btn accent sm" disabled={!admin || !hoursOk || !capsOk || patch.isPending} onClick={() => patch.mutate({ messageStart: start, messageEnd: end, maxMessagesPerLeadPerDay: perLead, maxMessagesPerDay: perDay })}>{patch.isPending ? "Saving…" : "Save hours and limits"}</button>
@@ -234,7 +236,7 @@ export function WhatsAppCard({ admin, settings, twilio, meta, templates, line }:
   useEffect(() => { if (m) { setWaba(m.wabaId); setPhoneId(m.phoneNumberId); } }, [m?.wabaId, m?.phoneNumberId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setWaFrom(t?.whatsappFrom ?? ""); }, [t?.whatsappFrom]);
 
-  const setProvider = useAiRepAction((p: "TWILIO" | "META") => aiRepApi.setWhatsAppProvider(p), "WhatsApp provider changed");
+  const setProvider = useAiRepAction((p: "TWILIO" | "META") => aiRepApi.setWhatsAppProvider(p), "WhatsApp provider changed", { failed: "Could not change the WhatsApp provider" });
   const switchTo = async (p: "TWILIO" | "META"): Promise<boolean> => {
     if (settings.whatsappEnabled && !(await confirmDialog("Changing the provider switches WhatsApp off until you turn it on again.", { title: "Change WhatsApp provider", confirmLabel: "Change provider" }))) return false;
     setProvider.mutate(p);
@@ -247,21 +249,21 @@ export function WhatsAppCard({ admin, settings, twilio, meta, templates, line }:
     if (p === "META" && m?.status !== "CONNECTED") return;
     if (p !== provider && !(await switchTo(p))) setChoice(provider);
   };
-  const saveMeta = useAiRepAction(() => aiRepApi.saveMeta({ wabaId: waba.trim(), phoneNumberId: phoneId.trim(), ...(token.trim() ? { accessToken: token.trim() } : {}), ...(secret.trim() ? { appSecret: secret.trim() } : {}) }), "Meta details saved");
-  const rotate = useAiRepAction(() => aiRepApi.rotateMetaVerifyToken(), "New verify token created");
+  const saveMeta = useAiRepAction(() => aiRepApi.saveMeta({ wabaId: waba.trim(), phoneNumberId: phoneId.trim(), ...(token.trim() ? { accessToken: token.trim() } : {}), ...(secret.trim() ? { appSecret: secret.trim() } : {}) }), "Meta details saved", { failed: "Could not save the Meta details" });
+  const rotate = useAiRepAction(() => aiRepApi.rotateMetaVerifyToken(), "New verify token created", { failed: "Could not create a new token" });
   const rotateToken = async () => {
     if (await confirmDialog("Create a new verify token? The old one stops working, so paste the new token into Meta's Verify token box before Meta checks the webhook again.", { title: "New verify token", confirmLabel: "Create new token" })) rotate.mutate(undefined);
   };
   const [metaSaves, setMetaSaves] = useState(0);
   const [syncNote, setSyncNote] = useState<string | null>(null);
   const [offNote, setOffNote] = useState(false);
-  const sync = useAiRepAction(() => aiRepApi.syncMetaTemplates(), "Templates synced");
+  const sync = useAiRepAction(() => aiRepApi.syncMetaTemplates(), "Templates synced", { failed: "Could not sync the templates" });
   const runSync = () => sync.mutate(undefined, { onSuccess: (r) => {
     const x = r as { total: number; approved: number; created: number; removed: number };
     setSyncNote(`Meta lists ${x.total} template${x.total === 1 ? "" : "s"}, ${x.approved} approved and usable.${x.created ? ` ${x.created} new.` : ""}${x.removed ? ` ${x.removed} no longer listed.` : ""}`);
   } });
-  const saveTwilioWa = useAiRepAction(() => aiRepApi.saveMessagingConnection({ accountSid: t?.accountSid ?? null, smsFrom: t?.smsFrom ?? null, whatsappFrom: waFrom.trim() || null, messagingServiceSid: t?.messagingServiceSid ?? null }), "WhatsApp sender saved");
-  const patch = useAiRepAction((p: Partial<AiRepSettings>) => aiRepApi.updateSettings(p), "WhatsApp setting saved");
+  const saveTwilioWa = useAiRepAction(() => aiRepApi.saveMessagingConnection({ accountSid: t?.accountSid ?? null, smsFrom: t?.smsFrom ?? null, whatsappFrom: waFrom.trim() || null, messagingServiceSid: t?.messagingServiceSid ?? null }), "WhatsApp sender saved", { failed: "Could not save the WhatsApp number" });
+  const patch = useAiRepAction((p: Partial<AiRepSettings>) => aiRepApi.updateSettings(p), "WhatsApp setting saved", { failed: "Could not save the WhatsApp setting" });
   const idsOk = /^\d{5,30}$/.test(waba.trim()) && /^\d{5,30}$/.test(phoneId.trim());
   const tokenNeeded = !m?.hasAccessToken && !token.trim();
   const secretNeeded = !m?.hasAppSecret && !secret.trim();
@@ -303,7 +305,7 @@ export function WhatsAppCard({ admin, settings, twilio, meta, templates, line }:
           <>
             {!t ? <TplAlert tone="accent">Connect your Twilio account in step 1 first.</TplAlert> : null}
             <Field label="WhatsApp number" hint={waFromOk ? "The WhatsApp sender approved on your Twilio account" : "Write it like +14165550123"}>
-              <input value={waFrom} onChange={(e) => setWaFrom(e.target.value)} placeholder="+1…" autoComplete="off" disabled={!admin || !t} aria-invalid={!waFromOk} />
+              <input className="input" value={waFrom} onChange={(e) => setWaFrom(e.target.value)} placeholder="+1…" autoComplete="off" disabled={!admin || !t} aria-invalid={!waFromOk} />
             </Field>
             <div className="ai-rep-plan-actions">
               <button type="button" className="btn accent sm" disabled={!admin || !t || !waFromOk || !waFrom.trim() || saveTwilioWa.isPending} onClick={() => saveTwilioWa.mutate(undefined)}>{saveTwilioWa.isPending ? "Saving…" : "Save WhatsApp number"}</button>
@@ -321,8 +323,8 @@ export function WhatsAppCard({ admin, settings, twilio, meta, templates, line }:
               <li>Press Sync templates. Only templates Meta has approved can be used.</li>
             </ol>
             <div className="ai-rep-grid">
-              <Field label="WhatsApp Business Account ID" hint={waba && !/^\d{5,30}$/.test(waba.trim()) ? "Digits only" : undefined}><input value={waba} onChange={(e) => setWaba(e.target.value)} autoComplete="off" disabled={!admin} aria-invalid={Boolean(waba) && !/^\d{5,30}$/.test(waba.trim())} /></Field>
-              <Field label="Phone number ID" hint={phoneId && !/^\d{5,30}$/.test(phoneId.trim()) ? "Digits only" : "One number belongs to one business"}><input value={phoneId} onChange={(e) => setPhoneId(e.target.value)} autoComplete="off" disabled={!admin} aria-invalid={Boolean(phoneId) && !/^\d{5,30}$/.test(phoneId.trim())} /></Field>
+              <Field label="WhatsApp Business Account ID" hint={waba && !/^\d{5,30}$/.test(waba.trim()) ? "Digits only" : undefined}><input className="input" value={waba} onChange={(e) => setWaba(e.target.value)} autoComplete="off" disabled={!admin} aria-invalid={Boolean(waba) && !/^\d{5,30}$/.test(waba.trim())} /></Field>
+              <Field label="Phone number ID" hint={phoneId && !/^\d{5,30}$/.test(phoneId.trim()) ? "Digits only" : "One number belongs to one business"}><input className="input" value={phoneId} onChange={(e) => setPhoneId(e.target.value)} autoComplete="off" disabled={!admin} aria-invalid={Boolean(phoneId) && !/^\d{5,30}$/.test(phoneId.trim())} /></Field>
             </div>
             <div className="ai-rep-grid">
               <SecretField label="Access token" saved={Boolean(m?.hasAccessToken)} savedCount={metaSaves} value={token} onChange={setToken} disabled={!admin} hint={tokenNeeded ? "Needed" : undefined} />
@@ -375,7 +377,7 @@ export function WhatsAppCard({ admin, settings, twilio, meta, templates, line }:
 
         <div className="ai-rep-switch">
           <div><strong>Send WhatsApp</strong><small>{settings.whatsappEnabled ? "On. Approved templates start a chat; free text only answers within 24 hours." : ready ? "Off. No WhatsApp message is sent." : "Needs a working connection first."}</small></div>
-          <Toggle on={settings.whatsappEnabled} onChange={(on: boolean) => patch.mutate({ whatsappEnabled: on })} disabled={!admin || patch.isPending || (!settings.whatsappEnabled && !ready)} label="Send WhatsApp" />
+          <Toggle on={settings.whatsappEnabled} onChange={(on: boolean) => !patch.isPending && patch.mutate({ whatsappEnabled: on })} disabled={!admin || (!settings.whatsappEnabled && !ready)} label="Send WhatsApp" />
         </div>
         {admin && ready ? <TestSend templates={items} toast={toast} only="WHATSAPP" /> : null}
       </Body>
@@ -393,12 +395,12 @@ export function CallingCard({ admin, query, twilio, line }: { admin: boolean; qu
   const [useSms, setUseSms] = useState(false);
   const [mine, setMine] = useState("");
   const [greeting, setGreeting] = useState("");
-  const turnOn = useAiRepAction(() => aiRepApi.turnOnCalling(greeting.trim() ? { greetingName: greeting.trim() } : {}), "AI calling turned on");
-  const reconnect = useAiRepAction(() => aiRepApi.reconnectCalling(), "AI calling reconnected");
-  const off = useAiRepAction(() => aiRepApi.turnOffCalling(), "AI calling turned off");
-  const connect = useAiRepAction(() => aiRepApi.connectCallNumber(useSms ? { phoneNumber: num.trim(), useSmsAccount: true } : { accountSid: sid.trim(), authToken: token.trim(), phoneNumber: num.trim() }), "Number connected");
+  const turnOn = useAiRepAction(() => aiRepApi.turnOnCalling(greeting.trim() ? { greetingName: greeting.trim() } : {}), "AI calling turned on", { failed: "Could not turn on AI calling" });
+  const reconnect = useAiRepAction(() => aiRepApi.reconnectCalling(), "AI calling reconnected", { failed: "Could not reconnect AI calling" });
+  const off = useAiRepAction(() => aiRepApi.turnOffCalling(), "AI calling turned off", { failed: "Could not turn off AI calling" });
+  const connect = useAiRepAction(() => aiRepApi.connectCallNumber(useSms ? { phoneNumber: num.trim(), useSmsAccount: true } : { accountSid: sid.trim(), authToken: token.trim(), phoneNumber: num.trim() }), "Number connected", { failed: "Could not connect the number" });
   const [notice, setNotice] = useState<{ tone: "green" | "amber"; text: string } | null>(null);
-  const disconnect = useAiRepAction(() => aiRepApi.disconnectCallNumber(), "Number disconnected");
+  const disconnect = useAiRepAction(() => aiRepApi.disconnectCallNumber(), "Number disconnected", { failed: "Could not disconnect the number" });
   const runDisconnect = () => disconnect.mutate(undefined, { onSuccess: (r) => {
     const out = r as { webhooksRestored?: boolean } | undefined;
     setNotice(out?.webhooksRestored === false
@@ -412,7 +414,7 @@ export function CallingCard({ admin, query, twilio, line }: { admin: boolean; qu
       ? { tone: "amber", text: out.message || "The platform did not confirm that a call was started. Check the readiness list and try again." }
       : { tone: "green", text: "The test call is on its way. Answer your phone." });
   }, onError: () => toast({ title: "Test call failed", variant: "destructive" }) });
-  const voice = useAiRepAction((v: CallVoice) => aiRepApi.setCallVoice(v), "Voice changed");
+  const voice = useAiRepAction((v: CallVoice) => aiRepApi.setCallVoice(v), "Voice changed", { failed: "Could not change the voice" });
   const hasSms = Boolean(st?.smsTwilioAccount) || Boolean(twilio && twilio.connected && twilio.hasAuthToken);
   const numOk = E164(num);
   const credsOk = useSms ? hasSms : SID_OK(sid) && token.trim().length >= 16;
@@ -437,7 +439,7 @@ export function CallingCard({ admin, query, twilio, line }: { admin: boolean; qu
             {!st.connected ? (
               <>
                 <p className="lp-muted">One click sets up the calling service for your business. Then you connect your own Twilio number.</p>
-                <Field label="Name the AI says when it greets (optional)" hint="Defaults to your company name"><input value={greeting} onChange={(e) => setGreeting(e.target.value)} maxLength={80} disabled={!admin} /></Field>
+                <Field label="Name the AI says when it greets (optional)" hint="Defaults to your company name"><input className="input" value={greeting} onChange={(e) => setGreeting(e.target.value)} maxLength={80} disabled={!admin} /></Field>
                 <div className="ai-rep-plan-actions">
                   <button type="button" className="btn accent sm" disabled={!admin || turnOn.isPending} title={admin ? undefined : NOT_ADMIN} onClick={() => turnOn.mutate(undefined)}>{turnOn.isPending ? "Turning on…" : "Turn on AI calling"}</button>
                 </div>
@@ -463,11 +465,11 @@ export function CallingCard({ admin, query, twilio, line }: { admin: boolean; qu
                   ) : null}
                   {!useSms ? (
                     <div className="ai-rep-grid">
-                      <Field label="Account SID" hint={sid && !SID_OK(sid) ? "Starts with AC and has 34 characters" : undefined}><input value={sid} onChange={(e) => setSid(e.target.value)} placeholder="AC…" autoComplete="off" disabled={!admin} aria-invalid={Boolean(sid) && !SID_OK(sid)} /></Field>
-                      <Field label="Auth token"><input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="new-password" disabled={!admin} /></Field>
+                      <Field label="Account SID" hint={sid && !SID_OK(sid) ? "Starts with AC and has 34 characters" : undefined}><input className="input" value={sid} onChange={(e) => setSid(e.target.value)} placeholder="AC…" autoComplete="off" disabled={!admin} aria-invalid={Boolean(sid) && !SID_OK(sid)} /></Field>
+                      <Field label="Auth token"><input className="input" type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="new-password" disabled={!admin} /></Field>
                     </div>
                   ) : null}
-                  <Field label="Twilio phone number" hint={num && !numOk ? "Write it like +14165550123" : "The number the AI calls from"}><input value={num} onChange={(e) => setNum(e.target.value)} placeholder="+1…" autoComplete="off" disabled={!admin} aria-invalid={Boolean(num) && !numOk} /></Field>
+                  <Field label="Twilio phone number" hint={num && !numOk ? "Write it like +14165550123" : "The number the AI calls from"}><input className="input" value={num} onChange={(e) => setNum(e.target.value)} placeholder="+1…" autoComplete="off" disabled={!admin} aria-invalid={Boolean(num) && !numOk} /></Field>
                   <div className="ai-rep-plan-actions">
                     <button type="button" className="btn accent sm" disabled={!admin || !numOk || !credsOk || connect.isPending} onClick={() => connect.mutate(undefined, { onSuccess: (res) => {
                       setToken(""); setSid("");
@@ -495,7 +497,7 @@ export function CallingCard({ admin, query, twilio, line }: { admin: boolean; qu
 
                 <FieldGroup label="Test call to my phone" hint="The AI calls the number you type. At most 5 test calls an hour.">
                   <div className="ai-rep-plan-actions">
-                    <input aria-label="Your phone number" value={mine} onChange={(e) => setMine(e.target.value)} placeholder="+1…" autoComplete="off" disabled={!admin} aria-invalid={Boolean(mine) && !E164(mine)} />
+                    <input className="input" aria-label="Your phone number" value={mine} onChange={(e) => setMine(e.target.value)} placeholder="+1…" autoComplete="off" disabled={!admin} aria-invalid={Boolean(mine) && !E164(mine)} />
                     <button type="button" className="btn outline sm" disabled={!admin || !E164(mine) || !r?.canPlaceCalls || testCall.isPending} onClick={runTestCall}>{testCall.isPending ? "Calling…" : "Test call to my phone"}</button>
                   </div>
                 </FieldGroup>
@@ -519,13 +521,13 @@ export function AutomationCard({ admin, settings, line }: { admin: boolean; sett
   const [perMsgs, setPerMsgs] = useState(settings.maxMessagesPerDay);
   const [perEmails, setPerEmails] = useState(settings.maxPerTenantPerDay);
   useEffect(() => { setPerCalls(settings.maxCallsPerDay); setPerMsgs(settings.maxMessagesPerDay); setPerEmails(settings.maxPerTenantPerDay); }, [settings.maxCallsPerDay, settings.maxMessagesPerDay, settings.maxPerTenantPerDay]);
-  const save = useAiRepAction((p: Partial<AiRepSettings>) => aiRepApi.updateSettings(p), "Automation settings saved");
+  const save = useAiRepAction((p: Partial<AiRepSettings>) => aiRepApi.updateSettings(p), "Automation settings saved", { failed: "Could not save the automation settings" });
   const okNum = (n: number, max: number) => Number.isInteger(n) && n >= 1 && n <= max;
   const limitsOk = okNum(perCalls, 1000) && okNum(perMsgs, 5000) && okNum(perEmails, 5000);
   const chan = (on: boolean, label: string, key: keyof AiRepSettings, hint: string) => (
     <div className="ai-rep-switch">
       <div><strong>{label}</strong><small>{on ? "Allowed." : hint}</small></div>
-      <Toggle on={on} onChange={(v: boolean) => save.mutate({ [key]: v } as Partial<AiRepSettings>)} disabled={!admin || save.isPending} label={label} />
+      <Toggle on={on} onChange={(v: boolean) => !save.isPending && save.mutate({ [key]: v } as Partial<AiRepSettings>)} disabled={!admin} label={label} />
     </div>
   );
   return (
@@ -534,16 +536,16 @@ export function AutomationCard({ admin, settings, line }: { admin: boolean; sett
       <Body admin={admin}>
         <div className="ai-rep-switch">
           <div><strong>AI Sales Rep</strong><small>{settings.enabled ? "On. It follows up on leads you assign." : "Off. Nothing is sent or called."}</small></div>
-          <Toggle on={settings.enabled} onChange={(v: boolean) => save.mutate({ enabled: v })} disabled={!admin || save.isPending} label="AI Sales Rep main switch" />
+          <Toggle on={settings.enabled} onChange={(v: boolean) => !save.isPending && save.mutate({ enabled: v })} disabled={!admin} label="AI Sales Rep main switch" />
         </div>
         {chan(settings.smsEnabled, "Allow SMS", "smsEnabled", "Off. Needs the SMS card above to be ready.")}
         {chan(settings.whatsappEnabled, "Allow WhatsApp", "whatsappEnabled", "Off. Needs the WhatsApp card above to be ready.")}
         {chan(settings.callsEnabled, "Allow phone calls", "callsEnabled", "Off. Needs the AI calling card above to be ready.")}
         {chan(settings.autoAssignNewLeads, "Assign new leads automatically", "autoAssignNewLeads", "Off. You choose which leads the AI works on.")}
         <div className="ai-rep-grid">
-          <Field label="Emails per day"><input type="number" min={1} max={5000} value={numText(perEmails)} onChange={(e) => setPerEmails(numValue(e.target.value))} disabled={!admin} /></Field>
-          <Field label="Messages per day" hint="SMS and WhatsApp together"><input type="number" min={1} max={5000} value={numText(perMsgs)} onChange={(e) => setPerMsgs(numValue(e.target.value))} disabled={!admin} /></Field>
-          <Field label="Calls per day" hint={limitsOk ? undefined : "Whole numbers, at least 1"}><input type="number" min={1} max={1000} value={numText(perCalls)} onChange={(e) => setPerCalls(numValue(e.target.value))} disabled={!admin} aria-invalid={!limitsOk} /></Field>
+          <Field label="Emails per day"><input className="input" type="number" min={1} max={5000} value={numText(perEmails)} onChange={(e) => setPerEmails(numValue(e.target.value))} disabled={!admin} /></Field>
+          <Field label="Messages per day" hint="SMS and WhatsApp together"><input className="input" type="number" min={1} max={5000} value={numText(perMsgs)} onChange={(e) => setPerMsgs(numValue(e.target.value))} disabled={!admin} /></Field>
+          <Field label="Calls per day" hint={limitsOk ? undefined : "Whole numbers, at least 1"}><input className="input" type="number" min={1} max={1000} value={numText(perCalls)} onChange={(e) => setPerCalls(numValue(e.target.value))} disabled={!admin} aria-invalid={!limitsOk} /></Field>
         </div>
         <div className="ai-rep-plan-actions">
           <button type="button" className="btn accent sm" disabled={!admin || !limitsOk || save.isPending} onClick={() => save.mutate({ maxPerTenantPerDay: perEmails, maxMessagesPerDay: perMsgs, maxCallsPerDay: perCalls })}>{save.isPending ? "Saving…" : "Save daily limits"}</button>

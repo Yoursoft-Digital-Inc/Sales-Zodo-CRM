@@ -3,6 +3,7 @@
 // immediate hooks missed (a restart, a closed sending window, a failed send), so a booked meeting is always confirmed
 // and reminded once, never twice: each message has a claim on the meeting row (confirmedAt, reminder24SentAt,
 // reminder1SentAt) and, on SMS and WhatsApp, an idempotency key.
+import { stopGate } from '../ai-rep.stop-gate';
 import { prisma } from '../../../config/database';
 import { logger } from '../../../common/utils/logger';
 import { guardSettings } from '../ai-rep.engine';
@@ -27,6 +28,33 @@ const REMINDER_24_MIN_BOOKED_AHEAD_MS = 20 * HOUR;
 const SWEEP_BATCH = 100;
 
 const channelOf = (m: MeetingRow): TextChannel => (m.channel === 'SMS' || m.channel === 'WHATSAPP' ? m.channel : 'EMAIL');
+
+/** The history entry a notice belongs to: the booking, the move or the cancellation was logged when it happened. */
+const NOTICE_EVENT = { CONFIRMATION: 'MEETING_BOOKED', MOVED: 'MEETING_RESCHEDULED', CANCELLED: 'MEETING_CANCELLED' } as const;
+
+/**
+ * Keeps the id of an email notice in the history, so that an answer to that email is matched by thread (D3), and logs a
+ * reminder. Never throws: the notice has already gone out.
+ */
+async function recordNotice(meeting: MeetingRow, kind: NoticeKind, channel: TextChannel, emailId: string | undefined): Promise<void> {
+  try {
+    if (kind === 'CONFIRMATION' || kind === 'MOVED' || kind === 'CANCELLED') {
+      if (!emailId) return;
+      const event = await prisma.aiRepEvent.findFirst({
+        where: { tenantId: meeting.tenantId, type: NOTICE_EVENT[kind], emailId: null, metadata: { path: ['meetingId'], equals: meeting.id } },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true },
+      });
+      if (event) await prisma.aiRepEvent.updateMany({ where: { id: event.id, tenantId: meeting.tenantId }, data: { emailId } });
+      return;
+    }
+    if (!meeting.enrollmentId) return;
+    const enrollment = await prisma.aiRepEnrollment.findFirst({ where: { id: meeting.enrollmentId, tenantId: meeting.tenantId } });
+    if (enrollment) await logEvent(enrollment, 'MEETING_REMINDER', `Reminder sent to ${meeting.guestName} for the meeting`, { channel, emailId, metadata: { meetingId: meeting.id, kind } });
+  } catch (error) {
+    logger.warn('[AI Rep] meeting notice could not be recorded', { meetingId: meeting.id, kind, error: (error as Error).message });
+  }
+}
 
 export async function sendNotice(meeting: MeetingRow, kind: NoticeKind, now: Date = new Date()): Promise<Sent> {
   // Everything the message needs is read at once (the confirmation is sent right after the guest's request).
@@ -58,6 +86,12 @@ export async function sendNotice(meeting: MeetingRow, kind: NoticeKind, now: Dat
       default: return reminderText(ctx, meeting.startsAt, manage, channel, 1, now);
     }
   };
+  // A reminder is the AI writing on its own: held or stopped like any other contact. The other notices answer the lead.
+  if (kind.startsWith('REMINDER')) {
+    const enrollment = meeting.enrollmentId ? await prisma.aiRepEnrollment.findFirst({ where: { id: meeting.enrollmentId, tenantId: meeting.tenantId } }) : null;
+    const gate = await stopGate({ tenantId: meeting.tenantId, lead: { id: lead?.id ?? `meeting:${meeting.id}`, email: lead?.email || meeting.guestEmail }, enrollment, settings, now });
+    if (!gate.ok) return 'retryAt' in gate ? { status: 'not_now', retryAt: gate.retryAt } : { status: 'blocked', reason: gate.reason };
+  }
   const key = `meeting:${meeting.id}:${kind}:${meeting.startsAt.getTime()}`;
   const base = { tenantId: meeting.tenantId, ownerUserId: meeting.ownerUserId, ownerEmployeeId: meeting.ownerEmployeeId, lead, guestEmail: meeting.guestEmail, guestTimezone: timeZone, guards, now };
   const channel = channelOf(meeting);
@@ -87,10 +121,7 @@ export async function sendNotice(meeting: MeetingRow, kind: NoticeKind, now: Dat
   }
   if (sent.status === 'sent') {
     if (kind === 'CONFIRMATION' || kind === 'MOVED') await prisma.aiRepMeeting.updateMany({ where: { id: meeting.id, tenantId: meeting.tenantId }, data: { confirmedAt: now, confirmSentAt: now } });
-    if (kind.startsWith('REMINDER') && meeting.enrollmentId) {
-      const enrollment = await prisma.aiRepEnrollment.findFirst({ where: { id: meeting.enrollmentId, tenantId: meeting.tenantId } });
-      if (enrollment) await logEvent(enrollment, 'MEETING_REMINDER', `Reminder sent to ${meeting.guestName} for the meeting`, { channel, metadata: { meetingId: meeting.id, kind } }).catch(() => undefined);
-    }
+    await recordNotice(meeting, kind, channel, sent.emailId);
   }
   return sent;
 }

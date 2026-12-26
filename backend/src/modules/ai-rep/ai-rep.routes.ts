@@ -7,6 +7,7 @@ import { loadDataAccess } from '../../common/middleware/data-access.middleware';
 import { requirePermission } from '../../common/middleware/permission.middleware';
 import { PERMISSIONS } from '../../common/constants/permissions';
 import { aiRepController } from './ai-rep.controller';
+import { gapsController } from './ai-rep.gaps.controller';
 import { bookingController } from './booking/booking.controller';
 import { reportsController } from './reports/reports.controller';
 
@@ -81,6 +82,15 @@ router.post('/booking/meetings/:id/reschedule', bookingController.reschedule);
 router.get('/reports/results', reportsController.results);
 router.get('/reports/settings', reportsController.getSettings);
 router.put('/reports/settings', reportsController.saveSettings);
+// Intro variants (Phase 4 D2): edited in Settings, the winner is picked on the Results tab; owner or admin, checked in the controller.
+router.get('/intro-test', reportsController.getIntroTest);
+router.put('/intro-test', reportsController.saveIntroTest);
+router.post('/intro-test/winner', reportsController.pickIntroWinner);
+// Questions the AI could not answer (Phase 4 D4): owner or admin, checked in the controller.
+router.get('/gaps', gapsController.list);
+router.post('/gaps/:id/answer', gapsController.answer);
+router.post('/gaps/:id/dismiss', gapsController.dismiss);
+router.post('/gaps/:id/restore', gapsController.restore);
 router.post('/pause-all', aiRepController.pauseAll);
 router.post('/resume-all', aiRepController.resumeAll);
 

@@ -24,8 +24,10 @@ function DraftCard({ row }: { row: AiRepEnrollment }) {
       return aiRepApi.approve(row.id, edited ? { subject: edits.subject.trim(), body: edits.body.trim() } : undefined);
     },
     "Approved and sent",
+    // A refusal can stop the run (the draft stays stored), so the list and the lead are read again.
+    { reloadOnError: true, failed: "Could not send" },
   );
-  const stop = useAiRepAction(() => aiRepApi.stop(row.id), "Stopped");
+  const stop = useAiRepAction(() => aiRepApi.stop(row.id), "Stopped", { failed: "Could not stop" });
 
   const onStop = async () => {
     if (await confirmDialog(`Stop the AI Sales Rep for ${row.lead?.name || "this lead"}? The draft is discarded.`, { title: "Stop for this lead", confirmLabel: "Stop", destructive: true })) stop.mutate(undefined);
@@ -38,13 +40,14 @@ function DraftCard({ row }: { row: AiRepEnrollment }) {
       <CardHead title={row.lead?.name || "Lead removed"} sub={[row.lead?.companyName, row.lead?.email].filter(Boolean).join(" · ")}>
         <Chip tone={statusTone(row.status)} dot>{statusLabel(row.status)}</Chip>
         <Chip tone="muted">{isReply ? "Reply to their message" : "Email"}</Chip>
+        {row.reengaged ? <Chip tone="accent" className="ai-rep-chip">Re-engaged</Chip> : null}
       </CardHead>
       <div className="wtp-pad ai-rep-form">
         <Field label="Subject">
-          <input value={subject} maxLength={300} onChange={(e) => setSubject(e.target.value)} disabled={busy} />
+          <input className="input" value={subject} maxLength={300} onChange={(e) => setSubject(e.target.value)} disabled={busy} />
         </Field>
         <Field label="Message">
-          <textarea rows={9} value={body} maxLength={20000} onChange={(e) => setBody(e.target.value)} disabled={busy} />
+          <textarea className="input" rows={9} value={body} maxLength={20000} onChange={(e) => setBody(e.target.value)} disabled={busy} />
         </Field>
         <p className="wtp-muted">An unsubscribe line is added when the email is sent.</p>
         <div className="wtp-row">
@@ -84,7 +87,8 @@ export function ApprovalsTab() {
         fetchList("WAITING_HUMAN", pageParam?.waiting ?? null, first),
       ]);
       return {
-        rows: [...a.items, ...b.items].filter((r) => r.pendingDraft && (r.pendingDraft.subject || r.pendingDraft.bodyText)),
+        // A stopped or finished run can still hold its draft: only these two statuses can be approved.
+        rows: [...a.items, ...b.items].filter((r) => (r.status === "PENDING_APPROVAL" || r.status === "WAITING_HUMAN") && r.pendingDraft && (r.pendingDraft.subject || r.pendingDraft.bodyText)),
         next: { pending: a.nextCursor, waiting: b.nextCursor } as ApprovalCursors,
       };
     },

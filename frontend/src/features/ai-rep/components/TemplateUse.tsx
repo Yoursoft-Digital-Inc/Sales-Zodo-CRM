@@ -12,7 +12,7 @@ import { hasPurpose, isUnapprovedMeta, KNOWN_PURPOSES } from "./template-purpose
  */
 export function TemplateUse({ template, all = [], disabled, onDone }: { template: WhatsAppTemplate; all?: WhatsAppTemplate[]; disabled?: boolean; onDone?: () => void }) {
   const [purpose, setPurpose] = useState<string>("");
-  const act = useAiRepAction((patch: { purpose?: AiRepTemplatePurpose; active: boolean }) => aiRepApi.updateTemplate(template.id, patch), "Template updated");
+  const act = useAiRepAction((patch: { purpose?: AiRepTemplatePurpose; active: boolean }) => aiRepApi.updateTemplate(template.id, patch), "Template updated", { failed: "Could not update the template" });
   // Only one template is on for a purpose and language: say which one this turns off, before it does.
   const switchOn = async (patch: { purpose?: AiRepTemplatePurpose; active: boolean }) => {
     const purposeNow = patch.purpose ?? template.purpose;
@@ -24,7 +24,7 @@ export function TemplateUse({ template, all = [], disabled, onDone }: { template
   if (!hasPurpose(template)) {
     return (
       <>
-        <select aria-label={`What "${template.name}" is for`} value={purpose} disabled={disabled || act.isPending} onChange={(e) => setPurpose(e.target.value)}>
+        <select className="input" aria-label={`What "${template.name}" is for`} value={purpose} disabled={disabled || act.isPending} onChange={(e) => setPurpose(e.target.value)}>
           <option value="">What it is for…</option>
           {KNOWN_PURPOSES.map((p) => <option key={p} value={p}>{PURPOSE_LABELS[p]}</option>)}
         </select>

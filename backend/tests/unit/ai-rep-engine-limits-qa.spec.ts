@@ -15,6 +15,7 @@ const findNewReplies = jest.fn();
 const classifyReply = jest.fn();
 const eventCount = jest.fn();
 
+jest.mock('../../src/modules/ai-rep/ai-rep.stop-gate', () => require('./ai-rep-stop-gate-off'));
 jest.mock('../../src/config/database', () => ({
   prisma: {
     aiRepEnrollment: { findUnique: (...a: unknown[]) => enrollmentFind(...a), updateMany: (...a: unknown[]) => enrollmentUpdate(...a) },

@@ -4,6 +4,7 @@ import { Segmented } from "@/components/planora/tpl/ui";
 import { TplAlert, TplHead, TplKpis, TplPage } from "@/pages/workspace-tpl/parts";
 import { usePermissionSnapshot } from "@/hooks/usePermissionAccess";
 import { AvailabilityForm } from "@/features/ai-rep/booking/AvailabilityForm";
+import { useTabInView } from "@/features/ai-rep/components/useTabInView";
 import { MeetingsPanel } from "@/features/ai-rep/booking/MeetingsPanel";
 import { bookedByAi, isUpcoming } from "@/features/ai-rep/booking/booking-format";
 import { useAvailability, useMeetings } from "@/features/ai-rep/booking/useBooking";
@@ -25,18 +26,23 @@ export default function BookingPagesPage() {
   const list = (upcoming.data ?? []).filter((m) => isUpcoming(m));
   const weekEnd = Date.now() + 7 * 86_400_000;
   const link = availability.data?.availability;
+  const tabs = useTabInView(tab);
 
+  // A count that could not be read is not zero: show a dash.
+  const noMeetings = upcoming.isError && !upcoming.data;
+  const noSettings = availability.isError && !availability.data;
+  const counted = (n: number) => (upcoming.isLoading ? "…" : noMeetings ? "—" : n);
   const tiles = [
-    { id: "upcoming", label: "Upcoming meetings", value: upcoming.isLoading ? "…" : list.length, icon: "calendar", tone: "accent", onClick: () => setTab("upcoming") },
-    { id: "week", label: "In the next 7 days", value: upcoming.isLoading ? "…" : list.filter((m) => new Date(m.startsAt).getTime() <= weekEnd).length, icon: "clock", tone: "green" },
-    { id: "ai", label: "Booked by the AI", value: upcoming.isLoading ? "…" : list.filter(bookedByAi).length, icon: "sparkle", tone: "accent" },
-    { id: "link", label: "Booking link", value: availability.isLoading ? "…" : link?.enabled ? "On" : "Off", icon: "send", tone: link?.enabled ? "green" : "amber", onClick: () => setTab("availability") },
+    { id: "upcoming", label: "Upcoming meetings", value: counted(list.length), icon: "calendar", tone: "accent", onClick: () => setTab("upcoming") },
+    { id: "week", label: "In the next 7 days", value: counted(list.filter((m) => new Date(m.startsAt).getTime() <= weekEnd).length), icon: "clock", tone: "green" },
+    { id: "ai", label: "Booked by the AI", value: counted(list.filter(bookedByAi).length), icon: "sparkle", tone: "accent" },
+    { id: "link", label: "Booking link", value: availability.isLoading ? "…" : noSettings ? "—" : link?.enabled ? "On" : "Off", icon: "send", tone: link?.enabled ? "green" : "amber", onClick: () => setTab("availability") },
   ];
 
   return (
     <TplPage rootClass="ms-page wtp-booking" testId="booking-page">
       <TplHead page="/booking-pages" />
-      <div className="ai-rep-tabs">
+      <div className="ai-rep-tabs" ref={tabs}>
         <Segmented
           items={[
             { value: "upcoming", label: "Upcoming", icon: "calendar" },

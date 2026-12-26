@@ -8,7 +8,7 @@
  * Opt-in: AI_REP_P3_QA_DB=1 and DATABASE_URL = .../zodo_p3_qa_backend...
  */
 import { randomUUID } from 'crypto';
-import { cleanTenants, WED_10AM_TORONTO } from './ai-rep-p3-helpers';
+import { cleanTenants } from './ai-rep-p3-helpers';
 
 const notices: Array<{ tenantId: string; title: string }> = [];
 const ownerNotices: Array<{ tenantId: string; title: string }> = [];
@@ -67,7 +67,17 @@ const META_SECRET = 'p3E2eMetaSecret0123456789abcdef';
 const META_TOKEN = 'EAAB-p3-e2e-token-0123456789abcdefXYZ';
 const DAY = 24 * 60 * 60_000;
 const MIN = 60_000;
-const T0 = WED_10AM_TORONTO; // Wednesday 9 Dec 2026, 10:00 in Toronto
+/**
+ * Wednesday 10:00 in Toronto, one to two weeks from today. The history rows carry the real time and the daily limits count the
+ * rows since the story's "today", so a fixed date fails as soon as the calendar passes it.
+ */
+const T0 = (() => {
+  const day = new Date();
+  day.setUTCDate(day.getUTCDate() + 7 + ((3 - day.getUTCDay() + 7) % 7));
+  const hour = (utc: number) => new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), utc));
+  const toronto = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto', hour: '2-digit', hourCycle: 'h23' }).format(hour(15)));
+  return hour(15 + 10 - toronto);
+})();
 const KNOWLEDGE = {
   pitch: 'We keep clinic websites fast and safe.',
   callToAction: 'a 15 minute call',
@@ -750,11 +760,11 @@ d('P3 M7: end-to-end stories (database)', () => {
       // Night in Toronto (22:00): nothing is sent, the step waits for 09:00 and then goes.
       const night = await seed({ plan: plan(['SMS', 0, 'INTRO'], ['EMAIL', 3]) });
       twilioCalls.length = 0;
-      const r = await step(night.leads[0], new Date('2026-12-10T03:00:00Z'));
+      const r = await step(night.leads[0], clock(0, 12 * 60));
       expect(r.outcome).toBe('retry_later');
       expect(twilioPosts()).toHaveLength(0);
       const waiting = await enr(night.leads[0]);
-      expect(waiting.nextActionAt.toISOString()).toBe('2026-12-10T14:00:00.000Z');
+      expect(waiting.nextActionAt.toISOString()).toBe(clock(0, 23 * 60).toISOString());
       expect((await step(night.leads[0], waiting.nextActionAt)).outcome).toBe('sent');
       expect(twilioPosts()).toHaveLength(1);
       // A lead in a different time zone (Los Angeles, 07:00 there when it is 10:00 in Toronto) waits for its own morning.

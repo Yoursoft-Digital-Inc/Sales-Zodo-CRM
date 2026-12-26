@@ -109,3 +109,60 @@ export const SALES_OUTCOMES = [
   'DO_NOT_CALL',
   'UNCLEAR',
 ] as const;
+
+// ---------------------------------------------------------------- Phase 4 D5: re-engagement
+
+/** Results "reengage" block, for the chosen period. */
+export interface ReengageReport {
+  enabled: boolean;
+  /** Leads started again. */
+  reengaged: number;
+  firstEmails: number;
+  replied: number;
+  interested: number;
+  meetings: number;
+  /** Finished leads that are waiting for their date. */
+  waiting: number;
+}
+
+// ---------------------------------------------------------------- Phase 4 D4: questions the AI could not answer
+
+export const GAP_STATUSES = ['OPEN', 'ANSWERED', 'DISMISSED'] as const;
+export type AiRepGapStatus = (typeof GAP_STATUSES)[number];
+
+export interface AiRepKnowledgeGapView {
+  id: string;
+  question: string;
+  status: AiRepGapStatus;
+  timesAsked: number;
+  leadCount: number;
+  firstAskedAt: string;
+  lastAskedAt: string;
+  /** Asked again after it was answered (it is OPEN again). */
+  askedAgain: boolean;
+  closedAt: string | null;
+  /** The newest leads that asked, at most 5. */
+  leads: Array<{ id: string; name: string }>;
+}
+
+/** GET /ai-rep/gaps */
+export interface AiRepGapList {
+  enabled: boolean;
+  /** Most asked first, at most 100. */
+  items: AiRepKnowledgeGapView[];
+  /** All questions with this status. */
+  total: number;
+}
+
+/** Results "gaps" block, for the chosen period. Every number is null while nothing has been measured. */
+export interface GapsReport {
+  enabled: boolean;
+  measured: boolean;
+  handovers: number | null;
+  questions: number | null;
+  leads: number | null;
+  openNow: number | null;
+  answered: number | null;
+  /** At most 5, most asked first. */
+  top: Array<{ id: string; question: string; timesAsked: number; leadCount: number; status: AiRepGapStatus }>;
+}
