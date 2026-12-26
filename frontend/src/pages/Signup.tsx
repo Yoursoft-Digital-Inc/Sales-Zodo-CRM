@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useMemo, useRef, useState, type FormEvent } from "react";
+import { Fragment, useMemo, useState, type FormEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { AuthShowcase } from "@/components/auth/AuthShowcase";
 import { OtpInput } from "@/components/signup/OtpInput";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -113,27 +112,11 @@ export default function SignupPage() {
     wizard.goBack();
   };
 
-  // Keyboard and screen reader users start at the first field of each new step,
-  // and at the first field that needs fixing when a step can't continue.
-  // Each step mounts its own form once the previous one has slid away.
-  const formRef = useRef<HTMLFormElement | null>(null);
-  const firstFormShown = useRef(false);
-  const attachForm = useCallback((form: HTMLFormElement | null) => {
-    formRef.current = form;
-    if (!form) return;
-    if (firstFormShown.current) form.querySelector<HTMLElement>("input, select, button")?.focus({ preventScroll: true });
-    firstFormShown.current = true;
-  }, []);
-  const focusFirstError = () => {
-    requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
-  };
-
   // A real <form>, so Enter moves to the next step (or verifies on step 5).
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (wizard.step < 5) {
       handleNext();
-      if (!wizard.stepValid[wizard.step]) focusFirstError();
       return;
     }
     if (wizard.stepValid[5] && !wizard.isSubmitting) {
@@ -159,21 +142,13 @@ export default function SignupPage() {
           : "No code sent yet";
 
   return (
-    <PublicV2Shell className="signup-blue">
-      {/* The plan cards need the full width, so the panel steps aside there. */}
-      <div className={cn("min-h-screen bg-hero-bg", wizard.step !== 4 && "lg:grid lg:grid-cols-2")}>
-        {wizard.step !== 4 ? (
-          <div className="hidden lg:sticky lg:top-0 lg:grid lg:h-screen">
-            <AuthShowcase
-              title={<>Try ZODO Sales<br /><span>free for 14 days</span></>}
-              text="Set up your workspace in five short steps."
-              points={["No credit card needed", "We move your data in for free", "Stop whenever you like"]}
-            />
-          </div>
-        ) : null}
+    <PublicV2Shell>
+      <div className="relative min-h-screen overflow-hidden bg-hero-bg px-4 py-8">
+        <div className="pointer-events-none absolute -right-40 -top-40 h-96 w-96 rounded-full bg-accent/5 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-40 -left-40 h-96 w-96 rounded-full bg-accent/5 blur-3xl" />
 
-        <div className="flex w-full flex-col items-center px-4 py-8 lg:justify-center">
-          <Link className={cn("mb-8", wizard.step !== 4 && "lg:hidden")} to="/">
+        <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="relative z-10 flex w-full flex-col items-center">
+          <Link className="mb-8" to="/">
             <BrandLogo size="lg" />
           </Link>
 
@@ -191,7 +166,7 @@ export default function SignupPage() {
                 transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
               >
                 <Card className="border-border/60 p-6 shadow-lg sm:p-8">
-                  <form ref={attachForm} noValidate onSubmit={handleSubmit} aria-label={`Sign up, step ${wizard.step} of ${STEPS.length}`}>
+                  <form noValidate onSubmit={handleSubmit} aria-label={`Sign up, step ${wizard.step} of ${STEPS.length}`}>
                   {wizard.step === 1 ? (
                     <div className="space-y-5">
                       <div>
@@ -251,7 +226,7 @@ export default function SignupPage() {
                             />
                             <button
                               type="button"
-                              className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center justify-center text-muted-foreground max-lg:right-0 transition-colors hover:text-foreground"
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
                               onClick={() => wizard.setShowPassword(!wizard.showPassword)}
                               aria-label={wizard.showPassword ? "Hide password" : "Show password"}
                             >
@@ -282,7 +257,7 @@ export default function SignupPage() {
                             />
                             <button
                               type="button"
-                              className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center justify-center text-muted-foreground max-lg:right-0 transition-colors hover:text-foreground"
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
                               onClick={() => wizard.setShowConfirmPassword(!wizard.showConfirmPassword)}
                               aria-label={wizard.showConfirmPassword ? "Hide password" : "Show password"}
                             >
@@ -590,7 +565,7 @@ export default function SignupPage() {
               </motion.div>
             </AnimatePresence>
           </div>
-        </div>
+        </motion.div>
       </div>
     </PublicV2Shell>
   );
