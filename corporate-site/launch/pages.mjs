@@ -57,7 +57,17 @@ const PEEKS = {
   proposals: ["proposals", "Proposal list in ZODO with a proposal being accepted"], invoices: ["invoices", "Invoice list in ZODO with an invoice being paid"],
 };
 export const COLOURS = { automation: "a-indigo", "ai-sales-rep": "a-violet", "whatsapp-sms-calls": "a-sky", leads: "a-teal", deals: "a-blue", "meeting-booking": "a-rose", proposals: "a-orange", invoices: "a-green" };
-const others = (here) => `<nav class="wrap others" aria-label="More features"><p>More features</p>${FEATURES.filter(([slug]) => slug !== here).map(([slug, name]) => `<a href="/features/${slug}">${name}</a>`).join("")}</nav>`;
+const GUIDES = {
+  leads: [["/tutorials/import-leads", "Import your leads"], ["/tutorials/lead-form-on-your-website", "Put a lead form on your website"], ["/blog/spreadsheet-to-crm", "Move from a spreadsheet to a CRM"]],
+  deals: [["/tutorials/set-up-your-pipeline", "Set up your pipeline"]],
+  "ai-sales-rep": [["/tutorials/ai-sales-rep-with-approval", "Start the AI Sales Rep with approval on"], ["/blog/what-an-ai-sales-agent-should-do", "What an AI sales agent should do"]],
+  "whatsapp-sms-calls": [["/blog/whatsapp-for-sales-canada-consent", "Consent for WhatsApp and text messages in Canada"]],
+  "meeting-booking": [["/tutorials/publish-your-booking-page", "Publish your booking page"]],
+  proposals: [["/tutorials/send-a-proposal-for-signature", "Send a proposal for signature"]],
+  invoices: [["/tutorials/send-an-invoice-and-record-a-payment", "Send an invoice and record a payment"]],
+  automation: [["/blog/sales-follow-up-schedule", "A follow-up schedule you can copy"]],
+};
+const others = (here) => `<nav class="wrap others guides" aria-label="Guides"><p>Learn how</p>${GUIDES[here].map(([href, name]) => `<a href="${href}">${name}</a>`).join("")}</nav><nav class="wrap others" aria-label="More features"><p>More features</p>${FEATURES.filter(([slug]) => slug !== here).map(([slug, name]) => `<a href="/features/${slug}">${name}</a>`).join("")}</nav>`;
 
 const TRUST = "Free 14-day trial. No credit card. We move your data in for free.";
 const home = `${homeMiddle}
@@ -73,7 +83,7 @@ ${index("Connects with", [
   ["Your website", "Put a ZODO form on a page, or share it as a link."],
   ["Other tools", "Send new leads in through a webhook, from Zapier or your own software."],
   ["WhatsApp Business", "Connect your business number to answer customers from ZODO."]], "integrations")}
-${fact("92% of small businesses surveyed use some digital tools. Only 10% say they are fully digital.", "Canadian Federation of Independent Business, 2025, survey of 1,372 businesses", "https://www.cfib-fcei.ca/hubfs/research/reports/2025/SMEs%20Digital%20transformation%20journey%202025-EN.pdf", "Most teams already have a form, a spreadsheet, an inbox and an invoicing tool. The work is in carrying things between them. ZODO keeps them together, so there’s less to carry.")}
+${fact("92% of small businesses surveyed use some digital tools. Only 10% have fully integrated them across their operations.", "Canadian Federation of Independent Business, 2025, survey of 1,372 businesses", "https://www.cfib-fcei.ca/hubfs/research/reports/2025/SMEs%20Digital%20transformation%20journey%202025-EN.pdf", "Most teams already have a form, a spreadsheet, an inbox and an invoicing tool. The work is in carrying things between them. ZODO keeps them together, so there’s less to carry.")}
 <div class="band"></div>${close("Start with the job that hurts most.", "You can add the rest when you’re ready.")}`;
 
 /* ---------- automation ---------- */
@@ -118,14 +128,14 @@ ${close("Give it five leads and see what comes back.", "Keep approval on and you
 /* ---------- WhatsApp, text, calls ---------- */
 const messages = `${talks}
 ${index("What customers can do from their phone", [
-  ["Ask a question", "They get an answer from your own business details, even after closing time."],
+  ["Ask a question", "They get an answer from your own business details, during the message hours you set."],
   ["Choose a time", "ZODO offers free times from your <a href=\"/features/meeting-booking\">booking calendar</a> and books the one they want."],
   ["Move an appointment", "They open the link in the reminder, choose a new time, and the calendar changes."],
   ["Get a reminder", "A day before and an hour before, on the channel they agreed to."],
   ["Reach a person", "When they ask for one, or the AI isn’t sure, you’re told right away."]])}
 ${history}
 <section class="show band grey"><div class="wrap even"><div class="txt"><h2>Only people who said yes</h2><p class="lead">Canada’s anti-spam law asks for consent before you send business messages. You ask for it, and ZODO keeps the record for each person.</p><p><a class="more" href="https://crtc.gc.ca/eng/com500/faq500.htm" rel="noopener">Read the CRTC’s answers about the law</a></p></div>
-<ul class="ticks"><li>${icon("check", "tick")}Consent for WhatsApp and text is saved for each person</li><li>${icon("check", "tick")}STOP ends the messages for good</li><li>${icon("check", "tick")}Messages go out in your working hours</li><li>${icon("check", "tick")}There’s a limit on how many a person gets in a day</li></ul></div></section>
+<ul class="ticks"><li>${icon("check", "tick")}Consent for WhatsApp and text is saved for each person</li><li>${icon("check", "tick")}STOP ends the messages for good</li><li>${icon("check", "tick")}Messages go out in the hours you set</li><li>${icon("check", "tick")}There’s a limit on how many a person gets in a day</li></ul></div></section>
 ${faq([["Do I need my own WhatsApp number?", "You connect a WhatsApp Business number to ZODO. We help you set it up."], ["Who pays for the messages and calls?", "WhatsApp, text and phone providers charge for use. You connect your own provider account, so you see those costs directly."], ["Can I answer a customer myself?", "Yes. Open the lead, take over, and the AI steps back."], ["Will it call people at night?", "No. It keeps to the working hours you set."]])}
 ${others("whatsapp-sms-calls")}
 ${close("Answer on WhatsApp while you’re on the road.", "We can show you the setup in a short demo.")}`;
@@ -145,7 +155,7 @@ ${index("Bring them in from anywhere", [
   ["Going quiet", "Leads nobody has touched for a while are brought back to their owner by an <a href=\"/features/automation\">automation rule</a>."]])}
 ${faq([["How does the lead score work?", "ZODO adds points for facts such as budget, source and how complete the details are. A lead with 75 or more gets a priority task."], ["Can I choose the owner myself?", "Yes. You can change the owner of any lead."], ["Can I import my old list?", "Yes, as a CSV, Excel, JSON or PDF file, with up to 1,000 leads or 10 MB in each. You match the columns and review the rows before you save them. The import brings in leads. Deals, invoices and past emails don’t come across with it."], ["Where are my leads stored?", "On servers in Canada, and each person on your team sees only what their role allows. <a href=\"/security\">More about security</a>."]])}
 ${others("leads")}
-${close("Bring your list. We’ll keep it moving.", "Import it yourself in ten minutes, or let us move your data in for free.")}`;
+${close("Bring your list. We’ll keep it moving.", "Import it yourself from a file, or let us move your data in for free.")}`;
 
 /* ---------- deals ---------- */
 const deals = `${hero("Deals and forecast", "A sales pipeline that shows *what each deal needs next*", "See your whole pipeline on one board. When a deal moves, ZODO prepares the meeting, the task or the follow-up that comes after.", "pipeline", "Sales pipeline in ZODO: a deal moves from Qualification to Demo Completed", "phone-deals", "The pipeline on a phone")}
@@ -175,7 +185,7 @@ ${close("Send a link instead of five emails.", "Set your hours and share it toda
 /* ---------- proposals ---------- */
 const proposals = `${signing}
 ${wide("Every proposal, and where it stands", `<p class="lead">Draft, sent, viewed, accepted or declined. You can see at a glance who is thinking about it and who hasn’t opened it yet.</p>`, "proposals", "Proposal list in ZODO: a sent proposal changes to accepted")}
-${flows("And if she doesn’t answer?", "ZODO keeps an eye on it, so you don’t have to remember.", ["quote", "won"])}
+${flows("And if she doesn’t answer?", "ZODO keeps an eye on it, so you don’t have to remember.", ["quote"])}
 ${index("From price to signature", [
   ["Line by line", "Add what you’re selling, with quantities and prices. ZODO adds up the total."],
   ["Tax", "Set your tax rate and ZODO adds it to the total."],
@@ -190,7 +200,7 @@ ${close("Send your next proposal from ZODO.", "And see when it’s opened.")}`;
 const invoices = `${hero("Invoices and bookkeeping", "Invoices that *remind your customers for you*", "Send the invoice and let ZODO do the reminding. When the money arrives, your books are up to date too.", "invoices", "Invoice list in ZODO: a payment is recorded and the overdue invoice becomes paid")}
 ${chasing}
 ${fact("Canadian small businesses were paid 10.5 days late on average in the September 2026 quarter.", "Xero Small Business Insights, October 2026, about 12,000 businesses", "https://www.xero.com/us/media-releases/canada-xsbi-october-2026/", "A polite reminder at the right moment is the easy part. Remembering to send it to every customer, every time, is the hard part. That’s the part ZODO does.")}
-${swap("Fewer evenings with the books", ["Write the same invoice every month", "Check the bank for who has paid", "Send another “just a reminder” email", "Copy payments into the bookkeeping", "Sort bank lines into categories"],
+${swap("What happens after you send an invoice", ["Write the same invoice every month", "Check the bank for who has paid", "Send another “just a reminder” email", "Copy payments into the bookkeeping", "Sort bank lines into categories"],
   ["Repeating invoices are prepared as drafts for you to check", "Record a payment once and the balance changes", "Five reminders, sent on time", "Recorded payments are added to the books", "ZODO suggests a category for each imported line"])}
 ${index("Money, kept in one place", [
   ["Part payments", "Each invoice shows what’s paid and what’s still open."],
@@ -225,7 +235,7 @@ ${index("What’s in place", [
   ["Roles", "Give each person a role. They see and change only what that role allows."],
   ["Activity log", "See who changed what, and export the log when you need it."],
   ["Nightly copies", "Every night the database and files are copied to separate storage and checked. We keep the newest 30 copies."],
-  ["Companies we work with", "The AI features use OpenAI. WhatsApp, texts and calls go through Meta and Twilio. What you send through them is processed on their systems, which can be outside Canada."],
+  ["Companies we work with", "The AI features use OpenAI. WhatsApp, texts and calls go through Meta and Twilio, and the AI’s voice comes from an outside voice service. What goes through them is processed, and can be saved, on their systems, which can be outside Canada."],
   ["Your data stays yours", "Export your leads to a CSV file, up to 5,000 at a time."]])}
 <section class="show band grey"><div class="wrap even"><div class="txt"><h2>What you can do</h2><p class="lead">Most problems start with a shared password. These four habits help.</p><p>Something looks wrong? Write to <a href="mailto:support@zodo.ca">support@zodo.ca</a>.</p></div>
 <ul class="ticks"><li>${icon("check", "tick")}Give everyone their own login</li><li>${icon("check", "tick")}Use a password you don’t use anywhere else</li><li>${icon("check", "tick")}Remove people on the day they leave</li><li>${icon("check", "tick")}Look at the activity log now and then</li></ul></div></section>
@@ -236,7 +246,7 @@ export const pages = [
   { route: "/", title: "Sales CRM for Canadian small businesses | ZODO Sales", desc: "ZODO Sales gives every lead an owner, every deal a next step and every invoice a reminder. A sales CRM for Canadian small businesses. Free for 14 days.", body: home },
   { route: "/features", title: "Sales CRM features | ZODO Sales", desc: "See what ZODO Sales does: automation, AI Sales Rep, WhatsApp and calls, leads, deals, booking, proposals and invoices.", body: features },
   { route: "/features/automation", title: "Sales automation software | ZODO Sales", desc: "38 ready-made rules for leads, deals, proposals and invoices. ZODO makes the task, sends the reminder and tells the right person. No code.", body: automation },
-  { route: "/features/ai-sales-rep", title: "AI Sales Rep that follows up your leads | ZODO Sales", desc: "An AI sales rep that writes to your leads, reads the replies, books meetings and hands over the ready ones. Approve the first email or let it run.", body: ai },
+  { route: "/features/ai-sales-rep", title: "AI Sales Rep that follows up with leads | ZODO Sales", desc: "An AI sales rep that writes to your leads, reads the replies, books meetings and hands over the ready ones. Approve the first email or let it run.", body: ai },
   { route: "/features/whatsapp-sms-calls", title: "WhatsApp CRM with text and AI calls | ZODO Sales", desc: "Answer leads on WhatsApp, by text and by phone. ZODO replies from your own notes, books the meeting and saves the conversation on the lead.", body: messages },
   { route: "/features/leads", title: "Lead management software | ZODO Sales", desc: "Collect leads from forms, spreadsheets and other tools. ZODO flags duplicates, scores each lead, gives it an owner and makes the follow-up task.", body: leads },
   { route: "/features/deals", title: "Sales pipeline software with forecast | ZODO Sales", desc: "See every deal, its value and its next step on one board. Move a deal and ZODO prepares the meeting, task or follow-up. Forecast included.", body: deals },
@@ -245,5 +255,5 @@ export const pages = [
   { route: "/features/invoices", title: "Invoicing software with reminders | ZODO Sales", desc: "Send invoices, remind customers before and after the due date, record payments and keep your books in step, with Canadian taxes added up.", body: invoices },
   { route: "/security", title: "Security and your data | ZODO Sales", desc: "How ZODO Sales protects your customer records: stored in Canada, hashed passwords, encrypted mailbox keys, roles, an activity log and nightly copies.", body: security },
   ...libraryPages({ img, close, canada, trust: TRUST }),
-  { route: "/pricing", title: "Sales CRM pricing in Canadian dollars | ZODO Sales", desc: "ZODO Sales plans start at $149 a month. Compare Starter, Growth and Pro, monthly or yearly, and try it free for 14 days.", body: pricing },
+  { route: "/pricing", title: "Sales CRM pricing in Canadian dollars | ZODO Sales", desc: "Compare the Starter, Growth and Pro plans for ZODO Sales, in Canadian dollars, monthly or yearly. Try it free for 14 days, with no credit card.", body: pricing },
 ];

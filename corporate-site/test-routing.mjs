@@ -27,7 +27,7 @@ assert.match(snippet, /location = \/features\/ \{\s+root [^;]+;\s+try_files \/fe
 assert.match(snippet, /location = \/features \{[^}]*default_type text\/html;/);
 for (const [from, to] of publicRedirects) {
   assert.ok(snippet.includes(`location = ${from} {\n    return 301 https://sales.zodo.ca${to}$is_args$args;\n}`), `${from} must redirect`);
-  assert.ok(publicFileForPath(to), `${from} redirects to a page that does not exist`);
+  assert.ok(to === "/login" || publicFileForPath(to), `${from} redirects to a page that does not exist`);
 }
 for (const route of protectedRoutes) assert.ok(!snippet.includes(`location = ${route} `));
 assert.throws(() => renderPublicLocations("/var/www/zodo-crm"));

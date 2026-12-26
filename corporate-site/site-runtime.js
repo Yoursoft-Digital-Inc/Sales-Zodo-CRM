@@ -128,6 +128,8 @@
     const response = await fetch(url, {
       ...options,
       headers,
+    }).catch(() => {
+      throw new Error("We couldn’t reach ZODO. Check your connection and try again, or write to support@zodo.ca.");
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {

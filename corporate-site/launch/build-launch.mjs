@@ -33,6 +33,7 @@ const relink = (html) => html
 
 const escape = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 const strip = (html) => html.replace(/<[^>]+>/g, "").trim();
+const SHORT = { "/features": "Features", "/product": "Product", "/blog": "Blog", "/tutorials": "Tutorials", "/whats-new": "What’s New", "/pricing": "Pricing", "/about": "About", "/security": "Security" };
 const structuredData = ({ route, title, body, trail: ownTrail, article }) => {
   const graph = [];
   if (route === "/") {
@@ -40,16 +41,16 @@ const structuredData = ({ route, title, body, trail: ownTrail, article }) => {
     graph.push({ "@type": "WebSite", name: "ZODO Sales", url: `${SITE}/`, publisher: { "@id": "https://www.zodo.ca/#organization" } });
     graph.push({ "@type": "SoftwareApplication", name: "ZODO Sales CRM", applicationCategory: "BusinessApplication", operatingSystem: "Web browser", url: `${SITE}/`, publisher: { "@id": "https://www.zodo.ca/#organization" } });
   } else {
-    const trail = [["ZODO Sales", "/"], ...(ownTrail ?? (FEATURE_NAMES.has(route) ? [["Features", "/features"], [FEATURE_NAMES.get(route), route]] : [[title.split(" | ")[0], route]]))];
+    const trail = [["ZODO Sales", "/"], ...(ownTrail ?? (FEATURE_NAMES.has(route) ? [["Features", "/features"], [FEATURE_NAMES.get(route), route]] : [[SHORT[route] ?? title.split(" | ")[0], route]]))];
     graph.push({ "@type": "BreadcrumbList", itemListElement: trail.map(([name, href], index) => ({ "@type": "ListItem", position: index + 1, name, item: SITE + (href === "/" ? "/" : `${href}/`) })) });
   }
-  if (article) graph.push({ "@type": "BlogPosting", headline: article.title, description: article.desc, datePublished: article.date, dateModified: article.date, inLanguage: "en-CA", mainEntityOfPage: `${SITE}${route}/`, image: `${SITE}${ASSETS}/share.jpg`, author: { "@type": "Organization", name: "ZODO", url: "https://www.zodo.ca/" }, publisher: { "@id": "https://www.zodo.ca/#organization" } });
+  if (article) graph.push({ "@type": "BlogPosting", headline: article.title, description: article.desc, datePublished: article.date, dateModified: article.date, inLanguage: "en-CA", mainEntityOfPage: `${SITE}${route}/`, image: `${SITE}${ASSETS}/share.jpg`, author: { "@type": "Organization", name: "ZODO", url: "https://www.zodo.ca/" }, publisher: { "@type": "Organization", "@id": "https://www.zodo.ca/#organization", name: "ZODO", url: "https://www.zodo.ca/" } });
   const questions = [...body.matchAll(/<summary>([\s\S]*?)<\/summary><p>([\s\S]*?)<\/p>/g)];
   if (questions.length) graph.push({ "@type": "FAQPage", mainEntity: questions.map(([, q, a]) => ({ "@type": "Question", name: strip(q), acceptedAnswer: { "@type": "Answer", text: strip(a) } })) });
   return `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replace(/</g, "\\u003c")}</script>`;
 };
 
-const noScript = "<noscript><style>.navbar .hamburger,.steps,.next,.again,.tabs,.needs-js,.says,.times,.rail,.panel form,.bd-booking-progress,.switch,.pick,.ride{display:none!important}.flow[hidden],.chat[hidden],.made-list[hidden],.answer[hidden]{display:grid!important;margin-top:20px}</style></noscript>";
+const noScript = "<noscript><style>.navbar .hamburger,.steps,.next,.again,.tabs,.needs-js,.says,.times,.rail,.panel form,.bd-booking-progress,.switch,.pick,.ride,.try{display:none!important}.flow[hidden],.chat[hidden],.made-list[hidden],.answer[hidden]{display:grid!important;margin-top:20px}</style></noscript>";
 // The site's own header and footer, taken from an older page, with only the styles that they need.
 const cssBlocks = (css) => {
   const blocks = []; let depth = 0, start = 0, open = 0;
@@ -106,7 +107,7 @@ const bookDemo = (html) => {
     .replaceAll('class="bd-grid bd-grid-2"', 'class="row"').replace(/<span class="bd-int-icon[^>]*>[\s\S]*?<\/span>/g, "").replace('href="/product"', 'href="/features"');
   return `<section class="hero ask"><div class="wrap"><div class="say"><span class="label">Get demo</span><h1>See ZODO with <em>your own work in it</em></h1><p class="lead">Thirty minutes, online, with someone who knows the product. Bring your real questions.</p><ol><li>Tell us how your team sells.</li><li>Choose a time that suits you.</li><li>We show you the same week in ZODO.</li></ol></div>${form}</div></section>`;
 };
-const contact = `<section class="hero ask"><div class="wrap"><div class="say"><span class="label">Contact</span><h1>Ask us <em>anything</em></h1><p class="lead">Tell us which one fits, and the right person answers.</p><div class="doors needs-js"><button type="button" data-topic="sales" aria-pressed="false"><strong>I want to buy</strong><span>Questions about plans, features or moving your team over.</span></button><button type="button" data-topic="support" aria-pressed="false"><strong>I need help</strong><span>Something in your account isn’t working. You can also open a ticket inside ZODO, under Help Center.</span></button></div><p>You can also write to <a href="mailto:support@zodo.ca">support@zodo.ca</a>.</p></div>
+const contact = `<section class="hero ask"><div class="wrap"><div class="say"><span class="label">Contact</span><h1>Ask us <em>anything</em></h1><p class="lead">Tell us which one fits, and the right person answers. Curious who we are? <a href="/about">Read about us</a>.</p><div class="doors needs-js"><button type="button" data-topic="sales" aria-pressed="false"><strong>I want to buy</strong><span>Questions about plans, features or moving your team over.</span></button><button type="button" data-topic="support" aria-pressed="false"><strong>I need help</strong><span>Something in your account isn’t working. You can also open a ticket inside ZODO, under Help Center.</span></button></div><p>You can also write to <a href="mailto:support@zodo.ca">support@zodo.ca</a>.</p></div>
 <div class="panel"><form class="cp-form"><div class="row"><label>First name<input name="firstName" autocomplete="given-name" required></label><label>Last name<input name="lastName" autocomplete="family-name" required></label><label>Work email<input type="email" name="email" autocomplete="email" required></label><label><span>Phone <small>(optional)</small></span><input type="tel" name="phone" autocomplete="tel"></label></div>
 <label><span>Company <small>(optional)</small></span><input name="company" autocomplete="organization"></label>
 <label>What is it about?<select name="topic" required><option value="">Choose one</option><option value="sales">Buying ZODO</option><option value="support">Help with my account</option><option value="partnership">Partnership</option><option value="other">Something else</option></select></label>

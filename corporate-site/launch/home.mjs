@@ -72,7 +72,7 @@ const crm = `<section class="band story" id="solutions"><div class="wrap">${head
 <p class="also">Also in ZODO: <a href="/features/automation">automation</a>, <a href="/features/meeting-booking">meeting booking</a> and <a href="/features">everything else</a>. New here? Read the <a href="/tutorials">tutorials</a> or the <a href="/blog">blog</a>.</p></div></section>`;
 
 /* ---------- stored in Canada ---------- */
-export const canada = `<section class="band home-canada"><div class="wrap"><div class="dots stored"><div class="txt"><h2>Your customer records are stored on servers in Canada</h2><p class="lead">ZODO is a Canadian company. Each person on your team sees only what their role allows.</p><p>${more("/security", "How we look after your data")}</p></div>
+export const canada = `<section class="band home-canada"><div class="wrap"><div class="dots stored"><div class="txt"><h2>Your customer records are stored on servers in Canada</h2><p class="lead"><a href="/about">ZODO is a Canadian company</a>. Each person on your team sees only what their role allows.</p><p>${more("/security", "How we look after your data")}</p></div>
 <div class="record play" role="img" aria-label="Maya Chen’s record, with a postmark that says Stored in Canada"><p><b>Maya Chen</b>Birchwood Dental</p><ul><li>Emails</li><li>Calls</li><li>Proposal</li><li>Invoice</li></ul><span class="mark">${leaf}<b>Stored in<br>Canada</b></span></div></div></div></section>`;
 
 export const homeMiddle = [strip, pipeline, whatsapp, calls, day,

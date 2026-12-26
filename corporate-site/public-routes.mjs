@@ -31,6 +31,8 @@ export const publicRedirects = new Map([
   ["/product/job-management", "/features/deals/"], ["/product/customer-crm", "/features/leads/"],
   ["/product/proposals", "/features/proposals/"], ["/product/invoicing", "/features/invoices/"],
   ["/product/mobile-app", "/product/"], ["/demo", "/book-demo/"],
+  ["/about-us", "/about/"], ["/about-us.html", "/about/"], ["/contact-us", "/contact/"], ["/contact-us.html", "/contact/"],
+  ["/pricing.html", "/pricing/"], ["/book-demo.html", "/book-demo/"], ["/sign-in.html", "/login"],
 ]);
 
 export function publicFileForPath(pathname) {

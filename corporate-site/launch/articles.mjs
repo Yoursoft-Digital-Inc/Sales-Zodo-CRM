@@ -283,7 +283,7 @@ export const posts = [
 <li>Can I see everything it sent last week?</li>
 </ul>
 <p>ZODO’s <a href="/features/ai-sales-rep/">AI Sales Rep</a> starts with approval switched on. You read the first email to each lead and the answers it writes by email, while later follow-ups go out on the schedule you set. You can pause it for one lead or for all of them.</p>
-<p>Whichever tool you pick, let it save you the remembering and the typing. Keep the decisions that affect a customer’s trust or your money.</p>`,
+<p>Whichever tool you pick, let it handle the reminders and the first drafts. Keep the decisions that affect a customer’s trust or your money.</p>`,
   },
 ];
 

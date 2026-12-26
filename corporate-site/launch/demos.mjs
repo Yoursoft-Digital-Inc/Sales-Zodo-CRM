@@ -66,7 +66,7 @@ const MOVES = [
   ["Proposal sent", "Maya has the proposal.", [["list-checks", "“Follow up on proposal”, due in two working days"], ["archive", "The change is added to the deal’s history"]]],
   ["Won", "She said yes.", [["user-check", "Maya’s company becomes an active customer"], ["check", "Her lead is closed as won"], ["calendar-plus", "A follow-up date is set for 30 days from now"]]],
 ];
-export const mover = `<section class="band mover"><div class="wrap"><header class="head"><h2>Move the card. The next step is ready.</h2><p class="lead">Choose a stage to see what ZODO prepares for you at that point.</p></header>
+export const mover = `<section class="band mover"><div class="wrap"><header class="head"><h2>Move the card. The next step is ready.</h2><p class="lead"><span class="try">Choose a stage to see what ZODO prepares for you at that point.</span></p></header>
 <div class="rail" role="group" aria-label="Deal stage">${MOVES.map(([stage], i) => `<button type="button" data-show="m${i}" aria-pressed="${!i}">${stage}</button>`).join("")}<span class="ride" aria-hidden="true"><b>Reception refit</b>Birchwood Dental</span></div>
 ${MOVES.map(([stage, line, made], i) => `<div class="made-list play" data-flow="m${i}" style="--n:${made.length}"${i ? " hidden" : ""}><h3>${line}</h3><ul>${made.map(([ic, text], j) => `<li style="--i:${j}">${icon(ic)}${text}</li>`).join("")}</ul></div>`).join("")}</div></section>`;
 
@@ -78,7 +78,7 @@ const REPLIES = [
   ["Contact me on Friday", "It waits until Friday", "The next email is moved to Friday, inside your working hours.", "clock-countdown"],
   ["Please stop emailing me", "It stops for good", "Maya goes on your do-not-contact list and won’t get another sales email from the AI.", "prohibit"],
 ];
-export const replies = `<section class="show band grey replies"><div class="wrap"><div class="txt"><h2>Pick Maya’s answer</h2><p class="lead">The AI Sales Rep reads each reply and decides what should happen next. Try one.</p>
+export const replies = `<section class="show band grey replies"><div class="wrap"><div class="txt"><h2>Pick Maya’s answer</h2><p class="lead">The AI Sales Rep reads each reply and decides what should happen next. <span class="try">Try one.</span></p>
 <div class="says" role="group" aria-label="Maya’s reply">${REPLIES.map(([says], i) => `<button type="button" data-show="r${i}" aria-pressed="${!i}">${says}</button>`).join("")}</div></div>
 <div class="answers" aria-live="polite">${REPLIES.map(([says, title, text, ic], i) => `<div class="answer play" data-flow="r${i}" style="--n:3"${i ? " hidden" : ""}><p class="bubble" style="--i:0"><span class="skip">Maya writes: </span>${says}</p><div class="verdict" style="--i:1">${icon(ic)}<h3>${title}</h3><p>${text}</p></div></div>`).join("")}</div></div></section>`;
 
@@ -114,7 +114,7 @@ export const signing = `<section class="show band top signing"><div class="wrap"
 /* ---------- invoice: when it is paid decides what is sent ---------- */
 const REMINDERS = [[-3, "3 days before", "A polite reminder"], [0, "Due day", "A note that it’s due"], [3, "3 days late", "A second reminder"], [7, "7 days late", "A third"], [14, "14 days late", "A last one"]];
 const PAID = [["Early", -4, "Maya pays early. She never gets a reminder."], ["On the due day", 0, "Maya pays on the day. Two short notes were enough."], ["A week late", 8, "Maya pays eight days late. The last reminder is never sent."], ["Not yet", 99, "All five have gone out. Now it’s worth a phone call."]];
-export const chasing = `<section class="band chasing" data-chasing><div class="wrap"><header class="head"><h2>When does Maya pay?</h2><p class="lead">Choose one. The reminders stop as soon as the payment is recorded.</p></header>
+export const chasing = `<section class="band chasing" data-chasing><div class="wrap"><header class="head"><h2>When does Maya pay?</h2><p class="lead"><span class="try">Choose one.</span> The reminders stop as soon as the payment is recorded.</p></header>
 <div class="tabs" role="group" aria-label="When Maya pays">${PAID.map(([label, day, text], i) => `<button type="button" data-paid="${day}" data-text="${text}" aria-pressed="${i === 2}">${label}</button>`).join("")}</div>
 <ol class="days play" style="--n:5">${REMINDERS.map(([day, when, what], i) => `<li data-day="${day}" class="${day > 8 ? "off" : ""}" style="--i:${i}"><span class="dot">${icon("envelope-simple")}</span><strong>${when}</strong><p>${what}</p><em>${day > 8 ? "Not sent" : "Sent"}</em></li>`).join("")}</ol>
 <p class="result" aria-live="polite">${tick}<span>${PAID[2][2]}</span></p></div></section>`;

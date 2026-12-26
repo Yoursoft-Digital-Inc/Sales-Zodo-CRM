@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useMemo, useRef, useState, type FormEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -113,11 +113,27 @@ export default function SignupPage() {
     wizard.goBack();
   };
 
+  // Keyboard and screen reader users start at the first field of each new step,
+  // and at the first field that needs fixing when a step can't continue.
+  // Each step mounts its own form once the previous one has slid away.
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const firstFormShown = useRef(false);
+  const attachForm = useCallback((form: HTMLFormElement | null) => {
+    formRef.current = form;
+    if (!form) return;
+    if (firstFormShown.current) form.querySelector<HTMLElement>("input, select, button")?.focus({ preventScroll: true });
+    firstFormShown.current = true;
+  }, []);
+  const focusFirstError = () => {
+    requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+  };
+
   // A real <form>, so Enter moves to the next step (or verifies on step 5).
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (wizard.step < 5) {
       handleNext();
+      if (!wizard.stepValid[wizard.step]) focusFirstError();
       return;
     }
     if (wizard.stepValid[5] && !wizard.isSubmitting) {
@@ -175,7 +191,7 @@ export default function SignupPage() {
                 transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
               >
                 <Card className="border-border/60 p-6 shadow-lg sm:p-8">
-                  <form noValidate onSubmit={handleSubmit} aria-label={`Sign up, step ${wizard.step} of ${STEPS.length}`}>
+                  <form ref={attachForm} noValidate onSubmit={handleSubmit} aria-label={`Sign up, step ${wizard.step} of ${STEPS.length}`}>
                   {wizard.step === 1 ? (
                     <div className="space-y-5">
                       <div>
@@ -235,7 +251,7 @@ export default function SignupPage() {
                             />
                             <button
                               type="button"
-                              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
+                              className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center justify-center text-muted-foreground max-lg:right-0 transition-colors hover:text-foreground"
                               onClick={() => wizard.setShowPassword(!wizard.showPassword)}
                               aria-label={wizard.showPassword ? "Hide password" : "Show password"}
                             >
@@ -266,7 +282,7 @@ export default function SignupPage() {
                             />
                             <button
                               type="button"
-                              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
+                              className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center justify-center text-muted-foreground max-lg:right-0 transition-colors hover:text-foreground"
                               onClick={() => wizard.setShowConfirmPassword(!wizard.showConfirmPassword)}
                               aria-label={wizard.showConfirmPassword ? "Hide password" : "Show password"}
                             >

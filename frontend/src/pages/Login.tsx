@@ -421,6 +421,15 @@ export const loginPageCss = `
     color: #4e4e4e;
   }
 
+  /* Up to 1024px every control is at least 44px, so centre what is inside it. */
+  @media (max-width: 1024px) {
+    .zodo-eye-toggle { right: 0; justify-content: center; }
+    .zodo-forgot-link { display: inline-flex; align-items: center; }
+    .zodo-remember-label { margin-bottom: 0; }
+    .zodo-footer-nav { align-items: center; }
+    .zodo-footer-link { display: inline-flex; align-items: center; justify-content: center; }
+  }
+
   @media (min-width: 861px) and (max-height: 860px) {
     .zodo-signin-page { padding: 0 8px 8px; }
     .zodo-signin-main { border-radius: 14px; }

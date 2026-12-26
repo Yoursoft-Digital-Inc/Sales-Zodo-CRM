@@ -108,8 +108,11 @@ $$("[data-history]").forEach((root) => {
 
 /* contact: the Careers link starts on "Something else"; buying or help fills in the subject */
 if ($(".cp-form") && new URLSearchParams(location.search).get("intent") === "careers") $('[name="topic"]').value = "other";
-$$("[data-topic]").forEach((b) => b.addEventListener("click", () => {
-  press($$("[data-topic]"), b);
-  $('[name="topic"]').value = b.dataset.topic; $('[name="firstName"]').focus();
-}));
+const topics = $$("[data-topic]");
+if (topics.length) {
+  const field = $('[name="topic"]'), match = () => topics.forEach((b) => b.setAttribute("aria-pressed", b.dataset.topic === field.value));
+  topics.forEach((b) => b.addEventListener("click", () => { field.value = b.dataset.topic; match(); $('[name="firstName"]').focus(); }));
+  field.addEventListener("change", match);
+  field.form.addEventListener("reset", () => setTimeout(match));
+}
 }

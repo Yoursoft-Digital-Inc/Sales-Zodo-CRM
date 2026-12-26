@@ -580,8 +580,8 @@ fieldset{border:0;margin:0;padding:0}legend{font-weight:600;padding:0;margin-bot
 .said{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:24px;align-items:start}
 .said ul{list-style:none;margin:0;padding:0;display:grid;gap:12px;font-size:16px;line-height:1.45;color:var(--soft)}
 .said li b{display:block;color:var(--ink);font-size:14px}
-.sum{background:var(--tint);border-radius:14px;padding:18px 20px;line-height:1.5}
-.sum b{color:var(--accent)}
+.callcard .sum{background:var(--tint);border-radius:14px;padding:18px 20px;line-height:1.5}
+.callcard .sum b{color:var(--accent)}
 .callcard.wait :is(.said li,.sum){opacity:0}
 .callcard.wait .heard{transform:translateX(-100%)}
 .callcard.run .heard{animation:heard 3.2s linear .2s both}
@@ -711,3 +711,15 @@ fieldset{border:0;margin:0;padding:0}legend{font-weight:600;padding:0;margin-bot
 /* the hero's phone layout kept a row for the older AI banner, which now sits under the button */
 @media(max-width:768px){main .section-hero .hero-wrapper{grid-template-rows:190px auto 154px}}
 @media(max-width:359px){main .section-hero .hero-wrapper{grid-template-rows:166px auto 130px}}
+
+/* small screens and spacing */
+.read-next li{flex-wrap:wrap;gap:2px 20px}.read-next li a{flex:1 1 220px;min-width:0}
+.read .read-next h2,.read-next h2{margin:0 0 18px}
+div.after h2{margin:0 0 22px}
+.fact{padding-bottom:clamp(40px,5vw,72px)}
+@media(max-width:1100px){.switch button{flex:1 0 auto;padding:0 11px;font-size:14.5px}}
+@media(min-width:621px) and (max-width:1100px){.pipe{max-width:564px;margin-inline:auto}}
+@media(max-width:400px){.switch button{padding:0 6px;font-size:14px;white-space:normal;line-height:1.15}}
+@media(max-width:900px){.jobs li.on a{background:transparent}.jobs li.on h2{color:var(--ink)}}
+@media(max-width:620px){.chasing .tabs{flex-wrap:wrap;overflow:visible}}
+.others.guides{margin-bottom:0;padding-bottom:0}
