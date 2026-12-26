@@ -1273,10 +1273,11 @@ const QuotesPage = () => {
       const first = await getQuotes({ limit: 200, page: 1 });
       const all = [...first.data];
       const totalPages = Math.min(Number(first.meta?.totalPages) || 1, 50);
-      for (let page = 2; page <= totalPages; page += 1) {
-        const next = await getQuotes({ limit: 200, page });
-        all.push(...next.data);
-        if (next.data.length === 0) break;
+      // The later pages together, four at a time.
+      for (let page = 2; page <= totalPages; page += 4) {
+        const pages = Array.from({ length: Math.min(4, totalPages - page + 1) }, (_, i) => page + i);
+        const batches = await Promise.all(pages.map((number) => getQuotes({ limit: 200, page: number })));
+        batches.forEach((batch) => all.push(...batch.data));
       }
       setQuotes(all.map(mapApiQuote));
     } catch (err) {

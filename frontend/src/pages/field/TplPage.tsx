@@ -147,14 +147,14 @@ export function TplEmpty({ icon = "search", title, body, action }: { icon?: stri
   return <Empty icon={icon} title={title} body={body} action={action} />;
 }
 
-/** Template loading row (spinner icon + text) used while data loads. */
-export function TplLoading({ label = "Loading…" }: { label?: string }) {
+/** Outline of the list that is loading; the label is read out to screen readers. */
+export function TplLoading({ label = "Loading…", rows = 3 }: { label?: string; rows?: number }) {
   return (
-    <div className="empty" role="status">
-      <span className="empty-ic">
-        <Icon name="refresh" size={22} className="tpl-spin" />
-      </span>
-      <p>{label}</p>
+    <div className="tpl-skel" role="status">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: rows }, (_, i) => (
+        <i key={i} aria-hidden="true" style={{ "--i": i } as CSSProperties} />
+      ))}
     </div>
   );
 }

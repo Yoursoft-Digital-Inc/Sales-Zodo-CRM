@@ -22,11 +22,21 @@ export function WorkspaceShell({ children, onOpenSearch, onCreate, onSave, onExp
   return (
     <WorkspaceNavigationProvider>
       <div className="pl-app">
+        <a
+          className="skip-link"
+          href="#main-content"
+          onClick={(event) => {
+            event.preventDefault();
+            document.getElementById("main-content")?.focus();
+          }}
+        >
+          Skip to main content
+        </a>
         <div className="pl-shell">
           <AppRail />
           <div className="pl-content" data-crm-route={location.pathname} data-testid="crm-reference-workspace">
             <WorkspaceTopBar onOpenSearch={onOpenSearch} onCreate={onCreate} onSave={onSave} onExport={onExport} />
-            <main className="pl-main">
+            <main className="pl-main" id="main-content" tabIndex={-1} style={{ outline: "none" }}>
               <PageStage path={location.pathname}>
                 {/* Redraw the page when the workspace currency loads or changes, so tpl money formats pick it up. */}
                 <Fragment key={currency}>{children}</Fragment>

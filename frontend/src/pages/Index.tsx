@@ -1,3 +1,4 @@
+import { loadAllPages } from "@/lib/load-all-pages";
 import { Children, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -193,16 +194,9 @@ async function pageThrough<T>(
   capped: string[],
   fetchPage: (page: number, limit: number) => Promise<T[]>,
 ): Promise<T[]> {
-  const items: T[] = [];
-  for (let page = 1; ; page += 1) {
-    const batch = await fetchPage(page, DASHBOARD_PAGE_SIZE);
-    items.push(...batch);
-    if (batch.length < DASHBOARD_PAGE_SIZE) return items;
-    if (items.length >= DASHBOARD_LIST_CAP) {
-      capped.push(label);
-      return items.slice(0, DASHBOARD_LIST_CAP);
-    }
-  }
+  const result = await loadAllPages(fetchPage, { pageSize: DASHBOARD_PAGE_SIZE, cap: DASHBOARD_LIST_CAP });
+  if (result.capped) capped.push(label);
+  return result.items;
 }
 
 function formatTrend(current: number, previous: number) {
