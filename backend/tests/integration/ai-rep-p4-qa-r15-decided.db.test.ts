@@ -157,8 +157,9 @@ d('QA R15: variations on a person\'s decision (P4-R12-BUG-4)', () => {
     await pauseResume(w);
     const rows = await checks(w);
     expect(rows.some((c: any) => c.decidedAt)).toBe(true);
+    const readBeforeResume = [...reads];
     reads.length = 0;
-    return w;
+    return Object.assign(w, { readBeforeResume });
   }
 
   it('the model is back right after the resume: the stop is read and nothing is sent', async () => {
@@ -199,7 +200,11 @@ d('QA R15: variations on a person\'s decision (P4-R12-BUG-4)', () => {
     async (_name, asNewReplies) => {
       const w = await decidedWorld(['thanks, send me the details', 'FAILS this one never reads'], 500, asNewReplies);
       for (let i = 0; i < 8; i++) await w.run(after(3000 + i * 200));
-      expect(reads.filter((t) => t.includes('send me the details')).length).toBeGreaterThan(0);
+      // The older one may be read before the resume or after it; either way it has been read, and the lead moves on.
+      expect([...w.readBeforeResume, ...reads].some((t) => t.includes('send me the details'))).toBe(true);
+      const older = await prisma.email.findFirst({ where: { tenantId: w.o.tenantId, bodyText: { contains: 'send me the details' } } });
+      expect(await prisma.aiRepMailCheck.findFirst({ where: { tenantId: w.o.tenantId, emailId: older.id } })).toMatchObject({ verdict: 'CLEAR' });
+      expect(outbox).toContain(w.lead.email);
     },
   );
 
