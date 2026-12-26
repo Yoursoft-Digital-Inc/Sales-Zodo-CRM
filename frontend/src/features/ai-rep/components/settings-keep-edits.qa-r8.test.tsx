@@ -9,9 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AiRepSettings } from "../types";
 
 const api = vi.hoisted(() => ({ getSettings: vi.fn(), updateSettings: vi.fn(), pauseAll: vi.fn(), resumeAll: vi.fn() }));
+const confirm = vi.hoisted(() => vi.fn());
 vi.mock("../services/ai-rep-service", () => ({ aiRepApi: api }));
 vi.mock("@/components/ui/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
-vi.mock("@/components/ui/confirm-dialog", () => ({ confirmDialog: vi.fn() }));
+vi.mock("@/components/ui/confirm-dialog", () => ({ confirmDialog: confirm }));
 vi.mock("@/hooks/usePermissionAccess", () => ({ usePermissionSnapshot: () => ({ isOwnerOrAdmin: true, permissions: [] }) }));
 vi.mock("./CallsSettings", () => ({ CallsSettings: () => null }));
 vi.mock("./MessagingSettings", () => ({ MessagingSettings: () => null }));
@@ -70,12 +71,30 @@ describe("QA R8: unsaved typing", () => {
     expect(button("Sat").getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("survives the two lead switches, which are stored at once and stay stored after Save", async () => {
+  it("survives the two lead switches, which are asked about, stored at once and stay stored after Save", async () => {
+    confirm.mockResolvedValue(true);
     await type(inputWith("100"), "250");
-    for (const label of ["Assign new leads automatically", "Allow personal email addresses"]) await click(sw(label));
+    for (const label of ["Assign new leads automatically", "Allow personal email addresses"]) {
+      await click(sw(label));
+      expect(sw(label).getAttribute("aria-checked")).toBe("true");
+    }
+    expect(confirm).toHaveBeenCalledTimes(2);
     expect(inputWith("250")).toBeDefined();
     await click(button("Save settings"));
     expect(server).toMatchObject({ autoAssignNewLeads: true, allowPersonalEmails: true, maxPerTenantPerDay: 250 });
+  });
+
+  it("Cancel at the question sends nothing, keeps the switch off and keeps the typing; the next press asks again", async () => {
+    confirm.mockResolvedValue(false);
+    await type(inputWith("100"), "250");
+    const labels = ["Assign new leads automatically", "Allow personal email addresses", "Write again to quiet leads", "Assign new leads automatically"];
+    for (const label of labels) {
+      await click(sw(label));
+      expect(sw(label).getAttribute("aria-checked")).toBe("false");
+    }
+    expect(confirm).toHaveBeenCalledTimes(labels.length);
+    expect(api.updateSettings).not.toHaveBeenCalled();
+    expect(inputWith("250")).toBeDefined();
   });
 
   it("a failed main switch reverts only itself", async () => {
