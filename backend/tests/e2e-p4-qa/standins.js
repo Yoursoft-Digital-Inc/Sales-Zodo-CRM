@@ -168,10 +168,14 @@ function answerModel(body) {
     out.what_they_want = words.slice(0, 80);
     out.thinking = 'stand-in decision';
     out.facts_supported = true;
-    if (read.category === 'meeting_request') Object.assign(out, { move: pick('offer_meeting'), message: 'Which day and time suit you?' });
+    const yes = /yes, let us go ahead/i.exec(words);
+    if (yes && moves.includes('close')) Object.assign(out, { move: 'close', agreed_words: yes[0], message: 'Thank you. We will be in touch about the start.' });
+    else if (read.category === 'meeting_request') Object.assign(out, { move: pick('offer_meeting'), message: 'Which day and time suit you?' });
     else if (read.category === 'question' && read.faq) Object.assign(out, { move: pick('reply'), message: read.faq.answer });
     else Object.assign(out, { move: 'hand_over' });
     if ('unanswered_question' in out) out.unanswered_question = read.category === 'question' && !read.faq ? read.question : '';
+  } else if (name === 'ai_rep_research') {
+    Object.assign(out, { guesses: ['Follow-ups may slip when the team is busy'], opener: 'You asked about keeping follow-ups on time. What happens today when a lead does not answer?', points: ['Reminders are set by themselves, which saves the team time'], questions: ['How do you keep track of leads today?', 'Who else decides?'] });
   } else if (name === 'ai_rep_next_contact') {
     const moves = format.schema.properties.move.enum;
     out.move = moves.find((m) => /CALL/.test(m)) || moves.find((m) => /EMAIL/.test(m)) || moves[0];
