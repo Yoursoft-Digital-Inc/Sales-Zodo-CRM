@@ -484,3 +484,22 @@
     padding-right: 0;
   }
 }
+
+/* The research and pitch plan on the lead page. */
+.pl-tpl .ai-rep-research {
+  margin: 10px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pl-tpl .ai-rep-research summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.pl-tpl .ai-rep-research p,
+.pl-tpl .ai-rep-research ul {
+  margin: 4px 0 10px;
+}
+.pl-tpl .ai-rep-research ul {
+  padding-left: 18px;
+  list-style: disc;
+}

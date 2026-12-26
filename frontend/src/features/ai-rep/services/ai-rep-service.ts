@@ -198,7 +198,7 @@ export const aiRepApi = {
   async leadMessaging(leadId: string): Promise<LeadMessaging> {
     return unwrap(await api.get(`/ai-rep/leads/${encodeURIComponent(leadId)}/messaging`));
   },
-  async setConsent(leadId: string, input: { sms?: boolean; whatsapp?: boolean; source?: string }): Promise<LeadMessaging> {
+  async setConsent(leadId: string, input: { sms?: boolean; whatsapp?: boolean; calls?: boolean; source?: string }): Promise<LeadMessaging> {
     return unwrap(await api.put(`/ai-rep/leads/${encodeURIComponent(leadId)}/messaging-consent`, input));
   },
   async doNotMessage(leadId: string, channel: MessagingChannel, blocked: boolean): Promise<LeadMessaging> {

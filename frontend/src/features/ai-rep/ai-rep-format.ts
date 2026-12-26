@@ -27,6 +27,7 @@ const OUTCOME_LABELS: Record<string, string> = {
   UNREACHABLE: "Cannot be reached",
   TAKEN_OVER: "Taken over by a person",
   MEETING_BOOKED: "Meeting booked",
+  CONVERTED: "Became a client",
 };
 
 const EVENT_LABELS: Record<string, string> = {
@@ -54,6 +55,11 @@ const EVENT_LABELS: Record<string, string> = {
   OPT_OUT: "Opted out",
   OPT_IN: "Opted in",
   ERROR: "Problem",
+  RESEARCHED: "Researched",
+  AGREED: "Said yes",
+  CONVERTED: "Became a client",
+  FEEDBACK_ASKED: "Asked for feedback",
+  FEEDBACK_RECEIVED: "Feedback",
   DECIDED: "AI decided the next step",
   DETAILS_FOUND: "Lead details filled in",
   MEETING_OFFERED: "Meeting times offered",
@@ -147,6 +153,8 @@ export function cleanKnowledge(k: AiRepKnowledge): AiRepKnowledge {
       .map((o) => ({ objection: trim(o.objection), answer: trim(o.answer) })),
     neverSay: list(k.neverSay),
   };
+  if (trim(k.delivery)) out.delivery = trim(k.delivery);
+  if (trim(k.value)) out.value = trim(k.value);
   if (trim(k.bookingLink)) out.bookingLink = trim(k.bookingLink);
   if (k.tone) out.tone = k.tone;
   return out;
@@ -347,7 +355,7 @@ export const DEFAULT_CALL_PLAN = [
 
 /** "Call" or "Email" for the next planned action; anything else (or nothing) reads as an email, as in Phase 1. */
 export const nextActionName = (type: string | null | undefined): string =>
-  type === "CALL" ? "Call" : type === "WHATSAPP" ? "WhatsApp" : type === "SMS" ? "SMS" : "Email";
+  type === "CALL" ? "Call" : type === "WHATSAPP" ? "WhatsApp" : type === "SMS" ? "SMS" : type === "AFTER_CALL" ? "Next step after the call" : type === "MEETING_WAIT" ? "Waiting for an answer after the meeting" : "Email";
 
 /** The suggested plan when calls and messaging are both on. */
 export const DEFAULT_MESSAGING_PLAN = [

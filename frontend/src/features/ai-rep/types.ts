@@ -17,6 +17,10 @@ export interface AiRepKnowledge {
   offers?: string[];
   faqs?: Array<{ question: string; answer: string }>;
   objections?: Array<{ objection: string; answer: string }>;
+  /** How a job runs, from the order to the result. */
+  delivery?: string;
+  /** How it saves or earns customers money and time. */
+  value?: string;
   callToAction: string;
   bookingLink?: string;
   tone?: "friendly" | "formal";
@@ -69,6 +73,27 @@ export interface AiRepSettings {
   reengageAfterDays?: number;
   // Questions the AI could not answer (Phase 4 D4). Off by default.
   knowledgeGapsEnabled?: boolean;
+  // From lead to client. Everything is off until switched on.
+  researchEnabled?: boolean;
+  continueAfterCallEnabled?: boolean;
+  feedbackEnabled?: boolean;
+  requireCallConsent?: boolean;
+  convertMode?: AiRepConvertMode;
+  senderAddress?: string | null;
+}
+
+export type AiRepConvertMode = "OFF" | "ASK" | "AUTO";
+
+/** What the AI found out about a lead (backend ai-rep.research.ts). */
+export interface AiRepResearch {
+  status: "DONE" | "NO_WEBSITE" | "NOT_READ";
+  summary: string;
+  facts: Array<{ fact: string; source: string }>;
+  guesses: string[];
+  opener: string;
+  points: string[];
+  questions: string[];
+  at: string;
 }
 
 export type AiRepPlanChannel = "EMAIL" | "CALL" | "WHATSAPP" | "SMS";
@@ -132,6 +157,8 @@ export interface AiRepEnrollment {
   pendingDraft: PendingDraft | null;
   /** The current run was started by re-engagement (list rows and the lead's AI response). */
   reengaged?: boolean;
+  /** Only on the lead's AI response. */
+  research?: AiRepResearch | null;
   lead: { id: string; name: string; companyName: string | null; email: string | null } | null;
 }
 
@@ -295,6 +322,8 @@ export interface LeadMessaging {
   hasNumber: boolean;
   doNotContact: boolean;
   requireConsent: boolean;
+  /** Consent to be phoned by the AI; `needed` while calls are only for leads who agreed. */
+  callConsent?: { given: boolean; at: string | null; source: string | null; needed: boolean };
   enrollment: { id: string; status: AiRepStatus } | null;
   sms: LeadChannelState;
   whatsapp: LeadChannelState;

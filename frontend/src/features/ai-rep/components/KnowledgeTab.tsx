@@ -102,6 +102,12 @@ export function KnowledgeTab() {
           <Field label="Pitch" hint={`Two or three sentences about what you do. ${k.pitch.length} of 600`}>
             <textarea className="input" rows={3} maxLength={600} value={k.pitch} onChange={(e) => patch({ pitch: e.target.value })} />
           </Field>
+          <Field label="How you deliver (optional)" hint="The steps from the order to the result, how long they take and what the customer has to do">
+            <textarea className="input" rows={3} maxLength={1000} value={k.delivery ?? ""} onChange={(e) => patch({ delivery: e.target.value })} />
+          </Field>
+          <Field label="How it saves customers time and money (optional)" hint="Only write figures you can prove. The AI uses no other numbers">
+            <textarea className="input" rows={3} maxLength={1000} value={k.value ?? ""} onChange={(e) => patch({ value: e.target.value })} />
+          </Field>
           <Field label="What should the lead do next?" hint="For example: a 15-minute call">
             <input className="input" maxLength={160} value={k.callToAction} onChange={(e) => patch({ callToAction: e.target.value })} />
           </Field>
