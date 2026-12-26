@@ -3,8 +3,7 @@
 // itself is only ever called after the guard has said "go".
 
 import { logger } from '../../common/utils/logger';
-import { agentConfig } from '../ai-agent/agent-config';
-import { countTokens, openai } from '../ai-agent/agent-llm';
+import { askJson } from '../ai-agent/llm-json';
 import { buildOutreachBody } from '../ai-agent/outreach.service';
 import { emailsService } from '../emails/emails.service';
 import { writeEmailService } from '../sales-ai/write-email.service';
@@ -137,27 +136,17 @@ export async function chooseProduct(
     ]
       .filter(Boolean)
       .join('\n');
-    const response = await openai().chat.completions.create({
-      model: agentConfig.bulkModel,
-      response_format: { type: 'json_schema', json_schema: { name: 'ai_rep_product', strict: true, schema: PRODUCT_SCHEMA } },
-      messages: [
-        {
-          role: 'system',
-          content:
-            'You pick the one product from the list that best fits a sales lead. "product" must be exactly one of the product names. ' +
+    const response = await askJson(tenantId, {
+      name: 'ai_rep_product',
+      size: 'bulk',
+      schema: PRODUCT_SCHEMA,
+      system: 'You pick the one product from the list that best fits a sales lead. "product" must be exactly one of the product names. ' +
             '"reason" is one sentence on why it fits. ' +
             RULES,
-        },
-        {
-          role: 'user',
-          content: `<products>\n${products.map((p) => tagSafe(productLines(p))).join('\n')}\n</products>\n<lead>\n${tagSafe(facts)}\n</lead>\n\nChoose the product.`,
-        },
-      ],
+      user: `<products>\n${products.map((p) => tagSafe(productLines(p))).join('\n')}\n</products>\n<lead>\n${tagSafe(facts)}\n</lead>\n\nChoose the product.`,
     });
-    await countTokens(tenantId, response.usage);
-    const message = response.choices[0]?.message;
-    if (!message?.content || message.refusal) return { product: first, reason: '' };
-    const parsed = JSON.parse(message.content) as { product?: string; reason?: string };
+    if (!response.content) return { product: first, reason: '' };
+    const parsed = JSON.parse(response.content) as { product?: string; reason?: string };
     const match = products.find((p) => p.name === parsed.product);
     if (!match) return { product: first, reason: '' };
     return { product: match.name, reason: typeof parsed.reason === 'string' ? parsed.reason : '' };

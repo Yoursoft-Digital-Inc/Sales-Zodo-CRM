@@ -156,7 +156,7 @@ export const aiRepController = {
         ok(res, {
             settings,
             knowledgeReady: knowledgeReady(settings.knowledge),
-            aiConfigured: agentConfig.aiConfigured,
+            aiConfigured: agentConfig.writerConfigured,
             suggestedProducts: Array.isArray(products) && products.length > 0 ? [] : await suggestedProducts(tenantId),
         });
     }),

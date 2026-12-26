@@ -10,7 +10,7 @@ import { ErrorCodes } from '../../common/errors/errorCodes';
 import { hasPermissionWithAliases } from '../../common/constants/permission-aliases';
 import { PERMISSIONS } from '../../common/constants/permissions';
 import { agentConfig } from '../ai-agent/agent-config';
-import { countTokens, openai } from '../ai-agent/agent-llm';
+import { askJson } from '../ai-agent/llm-json';
 import { consumeLimit } from '../ai-agent/agent-limits';
 import { mailboxRepository } from '../emails/mailbox.repository';
 
@@ -183,7 +183,7 @@ export class WriteEmailService {
         const currentBody = String(input.current?.body || '').trim().slice(0, 6000);
         if (!instruction && !input.refine) throw new BadRequestError('Tell the AI what to write.', ErrorCodes.VALIDATION_FAILED);
         if (input.refine && !currentBody) throw new BadRequestError('There is no draft to change yet.', ErrorCodes.VALIDATION_FAILED);
-        if (!agentConfig.aiConfigured) throw new ServiceUnavailableError('AI writing needs OPENAI_API_KEY on the server.');
+        if (!agentConfig.writerConfigured) throw new ServiceUnavailableError('AI writing needs ANTHROPIC_API_KEY or OPENAI_API_KEY on the server.');
         if (!input.skipComposeLimit) await consumeLimit('compose', userId || tenantId, DAILY_CAP);
 
         const sender = await this.sender(tenantId, userId);
@@ -241,21 +241,10 @@ export class WriteEmailService {
     }
 
     private async generate(tenantId: string, facts: string, ask: string, system: string = SYSTEM): Promise<{ subject: string; body: string }> {
-        const response = await openai().chat.completions.create({
-            model: agentConfig.model,
-            temperature: 0.6,
-            max_tokens: 900,
-            response_format: { type: 'json_schema', json_schema: { name: 'email_draft', strict: true, schema: SCHEMA } },
-            messages: [
-                { role: 'system', content: system },
-                { role: 'user', content: `${facts}\n\n${ask}` },
-            ],
-        });
-        await countTokens(tenantId, response.usage);
-        const message = response.choices[0]?.message;
-        if (message?.refusal) throw new BadRequestError('The AI could not write that email. Try different wording.', ErrorCodes.VALIDATION_FAILED);
+        const answer = await askJson(tenantId, { name: 'email_draft', schema: SCHEMA, system, user: `${facts}\n\n${ask}`, temperature: 0.6, maxTokens: 900 });
+        if (answer.refused) throw new BadRequestError('The AI could not write that email. Try different wording.', ErrorCodes.VALIDATION_FAILED);
         try {
-            const parsed = JSON.parse(message?.content || '{}') as { subject?: string; body?: string };
+            const parsed = JSON.parse(answer.content || '{}') as { subject?: string; body?: string };
             if (!parsed.body?.trim()) throw new Error('empty');
             return { subject: String(parsed.subject || ''), body: String(parsed.body) };
         } catch {

@@ -5,8 +5,7 @@
 
 import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
-import { agentConfig } from '../ai-agent/agent-config';
-import { countTokens, openai } from '../ai-agent/agent-llm';
+import { askJson } from '../ai-agent/llm-json';
 import type { Enrollment } from './ai-rep.actions';
 import { isReengagedRun } from './ai-rep.reengage';
 import { knowledgeText } from './ai-rep.replies';
@@ -80,37 +79,22 @@ export async function decideStep(input: {
       lead.notes && `Notes: ${lead.notes.slice(0, 600)}`,
     ].filter(Boolean).join('\n');
     const timeline = [...events].reverse().map((e) => `${e.createdAt.toISOString().slice(0, 16).replace('T', ' ')} ${e.channel || ''} ${tagSafe(e.summary.slice(0, 500))}`);
-    const response = await openai().chat.completions.create({
-      model: agentConfig.model,
-      response_format: {
-        type: 'json_schema',
-        json_schema: {
-          name: 'ai_rep_next_contact',
-          strict: true,
-          schema: {
+    const response = await askJson(enrollment.tenantId, {
+      name: 'ai_rep_next_contact',
+      schema: {
             type: 'object',
             properties: { thinking: { type: 'string' }, move: { type: 'string', enum: moves }, focus: { type: 'string' }, wait_days: { type: 'integer' } },
             required: ['thinking', 'move', 'focus', 'wait_days'],
             additionalProperties: false,
           },
-        },
-      },
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        {
-          role: 'user',
-          content:
-            `Now: ${now.toISOString().slice(0, 16).replace('T', ' ')}\nPlanned next: ${planned}. Contacts left in the plan, this one included: ${input.contactsLeft}.\n` +
+      system: SYSTEM_PROMPT,
+      user: `Now: ${now.toISOString().slice(0, 16).replace('T', ' ')}\nPlanned next: ${planned}. Contacts left in the plan, this one included: ${input.contactsLeft}.\n` +
             `Possible now: ${moves.join(', ')}\n` +
             `<business_knowledge>\n${tagSafe(knowledgeText(knowledge))}\n</business_knowledge>\n` +
             `<lead>\n${tagSafe(facts)}\n</lead>\n<timeline>\n${timeline.join('\n') || 'Nothing yet: this is the first contact.'}\n</timeline>\n\nChoose what to do now.`,
-        },
-      ],
     });
-    await countTokens(enrollment.tenantId, response.usage);
-    const message = response.choices[0]?.message;
-    if (!message?.content || message.refusal) return null;
-    const parsed = JSON.parse(message.content) as Record<string, unknown>;
+    if (!response.content) return null;
+    const parsed = JSON.parse(response.content) as Record<string, unknown>;
     const move = moves.find((m) => m === parsed.move);
     if (!move) return null;
     const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');

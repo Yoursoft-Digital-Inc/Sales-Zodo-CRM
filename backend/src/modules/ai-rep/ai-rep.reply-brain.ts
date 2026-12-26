@@ -5,8 +5,7 @@
 
 import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
-import { agentConfig } from '../ai-agent/agent-config';
-import { countTokens, openai } from '../ai-agent/agent-llm';
+import { askJson } from '../ai-agent/llm-json';
 import type { Enrollment } from './ai-rep.actions';
 import { receivedText } from './ai-rep.email-text';
 import { GAP_INSTRUCTION, gapAnswer, withGapField } from './ai-rep.gap-prompt';
@@ -205,18 +204,14 @@ export async function decideReply(input: {
       `<lead>\n${tagSafe(facts)}\n</lead>\n` +
       `<conversation>\n${history.join('\n---\n')}\n</conversation>\n` +
       `<new_reply>\n${tagSafe(input.reply)}\n</new_reply>\n\nThe reply was first sorted as "${input.category}"; correct that if you read it differently. Decide the next move.`;
-    const response = await openai().chat.completions.create({
-      model: agentConfig.model,
-      response_format: { type: 'json_schema', json_schema: { name: 'ai_rep_next_move', strict: true, schema: input.gaps ? withGapField(schema(moves)) : schema(moves) } },
-      messages: [
-        { role: 'system', content: input.gaps ? SYSTEM_PROMPT + GAP_INSTRUCTION : SYSTEM_PROMPT },
-        { role: 'user', content: user },
-      ],
+    const response = await askJson(enrollment.tenantId, {
+      name: 'ai_rep_next_move',
+      schema: input.gaps ? withGapField(schema(moves)) : schema(moves),
+      system: input.gaps ? SYSTEM_PROMPT + GAP_INSTRUCTION : SYSTEM_PROMPT,
+      user,
     });
-    await countTokens(enrollment.tenantId, response.usage);
-    const message = response.choices[0]?.message;
-    if (!message?.content || message.refusal) return null;
-    const parsed = JSON.parse(message.content) as Record<string, unknown>;
+    if (!response.content) return null;
+    const parsed = JSON.parse(response.content) as Record<string, unknown>;
     const move = moves.find((m) => m === parsed.move);
     if (!move) return null;
     const days = Number(parsed.follow_up_days);
