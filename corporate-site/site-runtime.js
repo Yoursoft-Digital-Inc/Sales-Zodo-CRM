@@ -69,13 +69,13 @@
     ["solutions", "/solutions"],
     ["view all solutions", "/solutions"],
     ["view all solutions we offer", "/solutions"],
-    ["integrations", "/#integrations"],
-    ["automation", "/#automation"],
+    ["integrations", "/features/#integrations"],
+    ["automation", "/features/automation/"],
     ["price", "/pricing"],
     ["pricing", "/pricing"],
     ["privacy policy", "/privacy-policy"],
     ["terms of service", "/terms-of-service"],
-    ["careers", "/contact?intent=careers"],
+    ["careers", "/contact/?intent=careers"],
     ["view all industries", "/#solutions"],
     ["all industries", "/#solutions"],
   ]);
@@ -99,6 +99,7 @@
     status.style.marginTop = "12px";
     status.style.color = isError ? "#b91c1c" : "#047857";
     status.style.fontWeight = "600";
+    if (isError) status.scrollIntoView({ block: "nearest" });
   };
 
   const postContact = async (form, payload) => {
@@ -127,6 +128,8 @@
     const response = await fetch(url, {
       ...options,
       headers,
+    }).catch(() => {
+      throw new Error("We couldn’t reach ZODO. Check your connection and try again, or write to support@zodo.ca.");
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -274,9 +277,10 @@
       setProgress(step);
       const active = step === "details" ? form : step === "schedule" ? scheduleStep : confirmedStep;
       active?.querySelector("h2")?.focus?.({ preventScroll: true });
+      if (step !== "details") active?.closest(".panel")?.scrollIntoView({ block: "start" });
     };
 
-    const formatMeeting = (iso, options) => new Intl.DateTimeFormat(undefined, {
+    const formatMeeting = (iso, options) => new Intl.DateTimeFormat(document.documentElement.lang === "fr-CA" ? "fr-CA" : undefined, {
       timeZone: timezoneSelect?.value || detectedTimezone,
       ...options,
     }).format(new Date(iso));
@@ -385,7 +389,12 @@
         });
       }
       if (location) location.textContent = summary.meetingLocation || "Online video call";
-      if (calendar && summary.calendarUrl) calendar.href = summary.calendarUrl;
+      if (calendar && summary.calendarUrl) {
+        calendar.href = summary.calendarUrl;
+        calendar.classList.remove("zodo-link-disabled");
+        calendar.removeAttribute("aria-disabled");
+        calendar.removeAttribute("title");
+      }
       if (deliveryMessage) {
         const smsSent = summary.smsDelivery?.sent;
         const whatsappSent = summary.whatsappDelivery?.sent;
