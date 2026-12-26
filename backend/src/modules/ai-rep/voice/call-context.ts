@@ -39,6 +39,11 @@ export interface CallLead {
   lastName: string | null;
   companyName: string | null;
   email: string | null;
+  industry?: string | null;
+  notes?: string | null;
+  productInterest?: string | null;
+  /** What the AI found out about them (ai-rep.research); only set while research is on. */
+  research?: string;
 }
 
 /** 2-3 sentences on what already happened with this lead (emails, replies, earlier calls). */
@@ -47,7 +52,7 @@ export async function summariseHistory(enrollment: CallEnrollment): Promise<stri
     where: {
       tenantId: enrollment.tenantId,
       enrollmentId: enrollment.id,
-      type: { in: ['EMAIL_SENT', 'AUTO_REPLIED', 'REPLY_RECEIVED', 'CALL_FINISHED', 'RESCHEDULED'] },
+      type: { in: ['EMAIL_SENT', 'AUTO_REPLIED', 'REPLY_RECEIVED', 'CALL_FINISHED', 'RESCHEDULED', 'MESSAGE_SENT', 'MESSAGE_RECEIVED'] },
       createdAt: { gte: enrollment.startedAt },
     },
     orderBy: { createdAt: 'asc' },
@@ -117,6 +122,17 @@ export async function buildStartCallRequest(input: {
   const name = [lead.firstName, lead.lastName].filter(Boolean).join(' ').trim() || lead.companyName || 'there';
   const history = await summariseHistory(enrollment);
   const language = await callLanguage(enrollment);
+  // Kept apart from the history by its own words: the platform has one field for both.
+  const about =
+    lead.research === undefined
+      ? ''
+      : [
+          lead.industry && `Industry: ${lead.industry}`,
+          lead.productInterest && `Interested in: ${lead.productInterest}`,
+          lead.notes && `Our notes: ${clip(lead.notes, 400)}`,
+          lead.research,
+        ].filter(Boolean).join('. ').replace(/\n/g, '. ');
+  const pitch = [knowledge.pitch, knowledge.delivery && `How we deliver: ${knowledge.delivery}`, knowledge.value && `How it saves or earns customers money and time: ${knowledge.value}`].filter(Boolean).join(' ');
   const never = (knowledge.neverSay || []).filter((t) => t && t.trim());
   return {
     idempotencyKey: input.idempotencyKey,
@@ -133,7 +149,7 @@ export async function buildStartCallRequest(input: {
     context: {
       product: clip(product, 120),
       ...(chosen ? { productDetails: clip(productLines(chosen).replace(/^Product: /, ''), MAX_TEXT) } : {}),
-      pitch: clip(knowledge.pitch, MAX_TEXT),
+      pitch: clip(pitch, MAX_TEXT),
       ...(knowledge.offers?.length ? { offers: knowledge.offers.map((o) => clip(o, 500)).slice(0, 10) } : {}),
       ...(knowledge.faqs?.length
         ? { faqs: knowledge.faqs.slice(0, MAX_FAQS).map((f) => ({ question: clip(f.question, 500), answer: clip(f.answer, MAX_TEXT) })) }
@@ -142,7 +158,7 @@ export async function buildStartCallRequest(input: {
         ? { objections: knowledge.objections.slice(0, MAX_OBJECTIONS).map((o) => ({ objection: clip(o.objection, 500), answer: clip(o.answer, MAX_TEXT) })) }
         : {}),
       callToAction: clip(knowledge.callToAction, 500),
-      history,
+      history: about ? clip(`${history} About this lead: ${about}`, MAX_TEXT) : history,
       ...(never.length ? { neverSay: never.map((t) => clip(t, 200)).slice(0, 15) } : {}),
       callerName: await callerName(enrollment),
     },

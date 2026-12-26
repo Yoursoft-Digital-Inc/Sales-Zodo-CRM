@@ -77,6 +77,7 @@ export function callGuardSettings(settings: Settings): CallGuardSettings {
     maxCallAttempts: settings.maxCallAttempts,
     maxCallsPerDay: settings.maxCallsPerDay,
     voiceAgentId: settings.voiceAgentId,
+    requireCallConsent: settings.requireCallConsent === true,
   };
 }
 

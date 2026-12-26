@@ -77,6 +77,7 @@ export async function decideStep(input: {
       lead.industry && `Industry: ${lead.industry}`,
       lead.productInterest && `Interested in: ${lead.productInterest}`,
       lead.notes && `Notes: ${lead.notes.slice(0, 600)}`,
+      lead.research,
     ].filter(Boolean).join('\n');
     const timeline = [...events].reverse().map((e) => `${e.createdAt.toISOString().slice(0, 16).replace('T', ' ')} ${e.channel || ''} ${tagSafe(e.summary.slice(0, 500))}`);
     const response = await askJson(enrollment.tenantId, {

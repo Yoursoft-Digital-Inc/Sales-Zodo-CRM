@@ -29,7 +29,11 @@ import { getSettings } from './ai-rep.settings';
 import { introEventMetadata, introForFirstEmail } from './ai-rep.intro-test';
 import { leadCallNumber } from './voice/phone';
 import { callNote, localLabel, missingForCall, prepareCall, requestedCall, SOON_MS } from './ai-rep.call-request';
-import { fillLeadDetails, learnFromReply } from './ai-rep.lead-details';
+import { fillLeadDetails, keepDetails, learnFromReply } from './ai-rep.lead-details';
+import { leadAgreed, makeClient } from './ai-rep.convert';
+import { ensureResearch } from './ai-rep.research';
+import { AFTER_CALL } from './ai-rep.call-results';
+import { MEETING_WAIT } from './ai-rep.feedback';
 import { handleInboundMessages, messagesCanReach, lastCallUnanswered, messagingOn, runMessageStep } from './ai-rep.message-engine';
 import { AiRepKnowledge, AiRepOutcome, AiRepPlanChannel, AiRepPlanStep, CLOSED_LEAD_STATUSES } from './ai-rep.types';
 import { chooseProduct, sendAsOwner, writeStepEmail } from './ai-rep.writer';
@@ -95,6 +99,9 @@ interface EngineLead {
   propertyAddress: string | null;
   smsConsent: boolean;
   whatsappConsent: boolean;
+  callConsent: boolean;
+  /** What is known about them, for the prompts (ai-rep.research). Not a column. */
+  research?: string;
 }
 
 const LEAD_SELECT = {
@@ -121,6 +128,15 @@ const LEAD_SELECT = {
   propertyAddress: true,
   smsConsent: true,
   whatsappConsent: true,
+  callConsent: true,
+  jobTitle: true,
+  companySize: true,
+  numberOfUsers: true,
+  useCase: true,
+  currentSolution: true,
+  budgetRange: true,
+  purchaseTimeline: true,
+  isDecisionMaker: true,
 } as const;
 
 const numberArray = (value: unknown, fallback: number[]): number[] =>
@@ -301,6 +317,8 @@ async function thinkAndAct(ctx: {
   offerMeeting: () => Promise<EngineResult | null>;
   /** Every email handled in this run, so none of them is repeated as history. */
   batchIds: string[];
+  /** The lead's own words, when `replies` is a phone call: no written yes, and no second call from it. */
+  phone?: string;
 }): Promise<EngineResult | null> {
   const { enrollment, lead, settings, replies, category, summary, guardCfg, timeZone, now } = ctx;
   if (enrollment.status !== 'ACTIVE') return null;
@@ -317,8 +335,10 @@ async function thinkAndAct(ctx: {
     replyIds: ctx.batchIds,
     category,
     channel: 'EMAIL',
-    canCall: callsOpen(enrollment, settings),
+    canCall: ctx.phone === undefined && callsOpen(enrollment, settings),
     calls: callFactsFor(lead, planned, now),
+    ...(ctx.phone === undefined && canClose(settings) ? { canClose: true } : {}),
+    ...(settings.researchEnabled === true ? { learn: true } : {}),
     meetingsAutomatic: settings.bookingEnabled && Boolean(await bookingActive(enrollment.tenantId, enrollment.ownerUserId)),
     now,
     ...(settings.knowledgeGapsEnabled === true ? { gaps: true } : {}),
@@ -331,6 +351,10 @@ async function thinkAndAct(ctx: {
   const thinking = decision.thinking || summary;
   await assertLease(enrollment);
   const learned = await learnFromReply(enrollment, lead, { phone: decision.leadPhone, timeZone: decision.leadTimeZone }, said.map((r) => r.bodyText).join('\n'));
+
+  // Only their own words count as proof: never our earlier email quoted below them, nor the notes around a phone call.
+  const words = ctx.phone ?? replies.map((r) => stripQuoted(r.bodyText)).join('\n');
+  if (decision.details) await keepDetails(enrollment, lead, decision.details, words, ctx.phone !== undefined ? 'the phone call' : 'their reply');
 
   // A refusal is never answered back: the AI may only agree to write later, or stop.
   if (move === 'stop') return category === 'not_interested' ? null : toPerson(`replied, and the AI thinks they do not want this: ${thinking}`);
@@ -345,9 +369,25 @@ async function thinkAndAct(ctx: {
   }
   if (category === 'not_interested') return null;
 
-  const hot = category === 'interested' || category === 'meeting_request' || move === 'offer_meeting' || move === 'call';
+  const hot = category === 'interested' || category === 'meeting_request' || move === 'offer_meeting' || move === 'call' || move === 'close';
   if (hot) await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
   if (move === 'hand_over') return toPerson(thinking, undefined, missing);
+  if (move === 'close') {
+    const agreed = await leadAgreed({ enrollment, settings, words: decision.agreedWords ?? '', said: words, now });
+    if (agreed.kind === 'person') return toPerson(agreed.reason);
+    if (agreed.kind === 'ready') {
+      // The thank-you goes first, when an email may go out now; the owner is told either way.
+      if (message && (await allowed(settings, guardCfg, enrollment, lead, now)).ok) {
+        await assertLease(enrollment);
+        const sent = await sendAsOwner(enrollment, lead, { subject: replySubject(newest.subject), bodyText: message });
+        await logEvent(enrollment, 'AUTO_REPLIED', `AI Sales Rep thanked ${leadName(lead)} for the order`, { channel: 'EMAIL', emailId: sent.id, metadata: { thinking } });
+      }
+      await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId }, data: { lastInboundAt } });
+      const made = await makeClient(enrollment, agreed.closing, now);
+      return { outcome: 'reply', detail: made ? 'converted' : 'handover' };
+    }
+    message = agreed.question;
+  }
   if (move === 'call') {
     const request = await prepareCall({ enrollment, lead, settings, otherNumber: learned.otherNumber, callAt: decision.callAt, now });
     if (request.kind === 'person') return toPerson(`${request.reason}: ${thinking}`);
@@ -410,6 +450,54 @@ async function thinkAndAct(ctx: {
     if (hot) await createOwnerTask(enrollment, lead, summary);
     return { outcome: 'reply', detail: 'handover' };
   }
+}
+
+const canClose = (settings: Settings) => settings.convertMode === 'ASK' || settings.convertMode === 'AUTO';
+
+/** What the lead said on the phone is read like a reply, and answered by email: meeting times, an answer, or a later contact. */
+async function afterCall(enrollment: Enrollment, lead: EngineLead, settings: Settings, now: Date): Promise<EngineResult> {
+  const call = await prisma.aiRepCall.findFirst({
+    where: { tenantId: enrollment.tenantId, enrollmentId: enrollment.id, status: 'COMPLETED', resultHandledAt: { not: null }, startedAt: { gte: enrollment.startedAt } },
+    orderBy: { startedAt: 'desc' },
+  });
+  // The plan's own next step comes after this one, whatever is decided now.
+  const plan = resolvePlan(settings);
+  const next = plan.custom ? plan.steps[planPosition(enrollment, true)]?.channel ?? 'EMAIL' : 'EMAIL';
+  const settle = async (result: EngineResult) => {
+    await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId, nextActionType: AFTER_CALL }, data: { nextActionType: next } });
+    return result;
+  };
+  const lines = (Array.isArray(call?.transcript) ? call.transcript : []) as Array<{ speaker?: string; text?: string }>;
+  const spoken = lines.filter((l) => l?.speaker === 'lead' && l.text).map((l) => l.text).join('\n').slice(-6000);
+  if (call && lead.email?.trim() && (spoken || call.summary)) {
+    const category = call.salesOutcome === 'MEETING_REQUESTED' ? 'meeting_request' : call.salesOutcome === 'INTERESTED' ? 'interested' : 'other';
+    const at = enrollment.lastInboundAt ?? enrollment.startedAt; // a call does not mark any email as read
+    const heard: FoundReply = {
+      id: `call:${call.id}`,
+      subject: 'our call',
+      bodyText: `(This was said on the phone on ${call.startedAt.toISOString().slice(0, 10)}. Follow up by email: thank them for the call and take the agreed next step. If they said yes to buying, ask them to confirm it by replying to this email.)\n${call.summary ? `(Summary: ${call.summary.slice(0, 1500)})\n` : ''}${spoken}`,
+      at,
+      matchedBy: 'ADDRESS',
+      fromAddress: lead.email,
+    };
+    const guardCfg: GuardSettings = { ...guardSettings(settings), answeringLead: true };
+    const done = await thinkAndAct({
+      enrollment, lead, settings, replies: [heard], batchIds: [], category, summary: call.summary || 'They spoke with the AI on the phone', guardCfg,
+      timeZone: await resolveTimeZone(enrollment.tenantId, lead), now, planned: null, phone: spoken,
+      offerMeeting: async () => {
+        const step = await bookingStep({
+          enrollment, lead, settings, channel: 'EMAIL', now, replyKey: heard.id, replyText: spoken, category: 'meeting_request',
+          guards: { email: guardCfg, message: messageGuardSettings(settings) }, save: (patch) => save(enrollment, patch),
+        });
+        return step.handled ? { outcome: 'reply', detail: step.detail } : null;
+      },
+    });
+    if (done) return settle(done);
+  }
+  const summary = call?.summary || 'No summary was written';
+  await handOver(enrollment, lead, `had a phone call that needs a person: ${summary}`, { channel: 'CALL', ...(call?.salesOutcome === 'UNCLEAR' ? {} : { outcome: 'INTERESTED' as const }) });
+  if (call?.salesOutcome !== 'UNCLEAR') await createOwnerTask(enrollment, lead, summary);
+  return settle({ outcome: 'waiting', detail: 'handover' });
 }
 
 const readingAfterEnd = new Map<string, Promise<void>>();
@@ -908,6 +996,7 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     await stopEnrollment(enrollment, `Lead status is ${lead.status}`, null, now);
     return { outcome: 'stopped', detail: 'closed_status' };
   }
+  await ensureResearch(enrollment, lead, settings, now, false); // what is stored already
   // Missing details the address or the phone number already tell (free: no model is asked here).
   if (settings.callsEnabled || messagingOn(settings)) await fillLeadDetails(enrollment, lead);
   const email = (lead.email || '').trim();
@@ -977,6 +1066,17 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     return { outcome: 'sent', detail: 'answer' };
   }
 
+  // 5c. The phone call that just ended with an interested lead: the AI takes the next step from what they said.
+  if (enrollment.nextActionType === AFTER_CALL) return afterCall(enrollment, lead, settings, now);
+
+  // 5d. The message after the meeting got no answer: a person decides what happens now.
+  if (enrollment.nextActionType === MEETING_WAIT) {
+    await save(enrollment, { status: 'COMPLETED', endedAt: now, nextActionAt: null });
+    await logEvent(enrollment, 'COMPLETED', `AI Sales Rep finished with ${leadName(lead)}: no answer after the meeting`, { metadata: { outcome: enrollment.outcome } });
+    await notifyOwner(enrollment, `No answer from ${leadName(lead)} after the meeting`, 'The AI asked how it went and got no answer. Please decide the next step.');
+    return { outcome: 'completed' };
+  }
+
   // 6. Finished? (the plan: a stored multi-channel plan, or one built from emailSteps / stepGapDays)
   const plan = resolvePlan(settings);
   const position = planPosition(enrollment, plan.custom);
@@ -1008,6 +1108,8 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       return stopReengaged(enrollment, blocked, now);
     }
   }
+
+  await ensureResearch(enrollment, lead, settings, now, true);
 
   // A call the lead asked for is a promise: it takes this step, whatever channel was planned here.
   if (plan.custom && (await requestedCall(enrollment))) {

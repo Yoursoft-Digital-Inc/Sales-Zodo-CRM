@@ -44,6 +44,9 @@ const AUDITED_TYPES: ReadonlySet<AiRepEventType> = new Set<AiRepEventType>([
   'STOPPED',
   'COMPLETED',
   'TAKEN_OVER',
+  'AGREED',
+  'CONVERTED',
+  'FEEDBACK_ASKED',
 ]);
 
 export async function logEvent(

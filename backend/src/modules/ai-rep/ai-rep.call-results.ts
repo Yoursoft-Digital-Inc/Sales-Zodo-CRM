@@ -6,7 +6,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
-import { createOwnerTask, Enrollment, handOver, leadName, NamedLead, save, stopEnrollment } from './ai-rep.actions';
+import { createOwnerTask, Enrollment, handOver, leadName, NamedLead, notifyOwner, save, stopEnrollment } from './ai-rep.actions';
 import { CALL_OUTCOME_SOURCE, notifyPlatform } from './ai-rep.dnc';
 import { logEvent } from './ai-rep.events';
 import { bestRetryHour, retryAtHour } from './ai-rep.best-time';
@@ -18,6 +18,8 @@ import { getVoiceClient } from './voice/voice-connection';
 import { VoiceResultEvent } from './voice/voice-client';
 
 const MINUTE = 60_000;
+/** The next action of a run whose lead just showed interest on the phone (the engine reads the call and goes on). */
+export const AFTER_CALL = 'AFTER_CALL';
 const FAILED_RETRY_MINUTES = 30;
 const CALLBACK_NO_TIME_WORKING_DAYS = 2;
 const SUMMARY_WAIT_MINUTES = 60;
@@ -243,10 +245,20 @@ async function act(call: Call, enrollment: Enrollment, lead: ResultLead, setting
     return;
   }
 
+  const goOn = async (): Promise<boolean> => {
+    if (settings.continueAfterCallEnabled !== true || enrollment.status !== 'ACTIVE' || !lead.email?.trim()) return false;
+    await save(enrollment, { lastActionAt: now, ...advance(enrollment, settings, now), nextActionType: AFTER_CALL, nextActionAt: now });
+    return true;
+  };
+
   switch (call.salesOutcome) {
     case 'INTERESTED':
     case 'MEETING_REQUESTED': {
       await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
+      if (await goOn()) {
+        await notifyOwner(enrollment, `${who} is interested (on the phone)`, `The AI takes the next step by email. ${summary}`);
+        return;
+      }
       const reason = call.salesOutcome === 'MEETING_REQUESTED' ? `wants a meeting (on the phone): ${summary}` : `is interested (on the phone): ${summary}`;
       await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', channel: 'CALL' });
       await createOwnerTask(enrollment, lead, summary);
@@ -296,6 +308,7 @@ async function act(call: Call, enrollment: Enrollment, lead: ResultLead, setting
     }
     case 'UNCLEAR':
     default: {
+      if (await goOn()) return;
       await handOver(enrollment, lead, `had a phone call that needs a person: ${summary}`, { channel: 'CALL' });
       return;
     }

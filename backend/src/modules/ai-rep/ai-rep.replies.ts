@@ -280,6 +280,8 @@ export function knowledgeText(k: AiRepKnowledge): string {
         (p.benefits?.length ? ` Benefits: ${p.benefits.join('; ')}.` : ''),
     );
   }
+  if (k.delivery) lines.push(`How we deliver: ${k.delivery}`);
+  if (k.value) lines.push(`How it saves or earns customers money and time: ${k.value}`);
   for (const o of k.offers || []) lines.push(`Offer: ${o}`);
   for (const f of k.faqs || []) lines.push(`FAQ: ${f.question} -> ${f.answer}`);
   for (const o of k.objections || []) lines.push(`Objection: ${o.objection} -> ${o.answer}`);

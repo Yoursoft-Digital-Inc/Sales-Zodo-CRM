@@ -407,6 +407,8 @@ export interface CallGuardSettings {
   consumeTenantLimit?: boolean;
   /** The lead asked for this call: the gap since the last call does not hold it back. */
   askedByLead?: boolean;
+  /** Phone only with recorded consent (a call the lead asked for needs none). */
+  requireCallConsent?: boolean;
 }
 
 export interface CallGuardEnrollment extends GuardEnrollment {
@@ -421,6 +423,7 @@ export interface CallGuardLead {
   country?: string | null;
   timezone?: string | null;
   doNotContact?: boolean | null;
+  callConsent?: boolean | null;
 }
 
 export type CallGuardResult =
@@ -475,6 +478,10 @@ export async function checkCall(
   // 3. Lead asked not to be contacted at all.
   if (lead.doNotContact) {
     return { ok: false, block: 'STOP', reason: 'Lead is marked do not contact', outcome: 'OPTED_OUT' };
+  }
+
+  if (settings.requireCallConsent && !settings.askedByLead && !lead.callConsent) {
+    return { ok: false, skip: true, reason: 'No consent to AI calls is recorded for this lead' };
   }
 
   // 4. A usable phone number (phone, then mobileNo), normalised with the lead's country.

@@ -8,7 +8,7 @@ import { askJson } from '../ai-agent/llm-json';
 import { Enrollment, leadName, NamedLead } from './ai-rep.actions';
 import { logEvent } from './ai-rep.events';
 import { callTimeZone, validRegionZone } from './ai-rep.guard';
-import { tagSafe } from './ai-rep.text';
+import { plainWords, tagSafe } from './ai-rep.text';
 import { countryInfo, leadCallNumber, toE164 } from './voice/phone';
 import { placeFromAddress, placeFromPhone } from './voice/zones';
 
@@ -84,6 +84,72 @@ export async function fillLeadDetails(enrollment: Enrollment, lead: DetailsLead,
   if (!askModel || callTimeZone(lead) || lead.timezone?.trim()) return;
   const zone = await zoneFromModel(enrollment.tenantId, lead);
   if (zone) await store(enrollment, lead, { timezone: zone }, 'the address');
+}
+
+/** What a lead may tell about themselves, and how it is named to the AI. */
+export const KNOWN_FIELDS = [
+  ['lastName', 'Last name'],
+  ['companyName', 'Company'],
+  ['jobTitle', 'Role'],
+  ['website', 'Website'],
+  ['industry', 'Industry'],
+  ['city', 'City'],
+  ['companySize', 'Company size'],
+  ['numberOfUsers', 'Number of users'],
+  ['useCase', 'What they need'],
+  ['currentSolution', 'What they use today'],
+  ['budgetRange', 'Budget'],
+  ['purchaseTimeline', 'When they want to buy'],
+  ['isDecisionMaker', 'Decides themselves (Yes or No)'],
+  ['email', 'Email'],
+] as const;
+type KnownField = (typeof KNOWN_FIELDS)[number][0];
+const NEVER_NULL: readonly string[] = ['lastName'];
+
+/** The extra answer of the thinking step: details the lead gave, each with the words that say it. */
+export const DETAILS_SCHEMA = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: { field: { type: 'string', enum: KNOWN_FIELDS.map(([f]) => f) }, value: { type: 'string' }, words: { type: 'string' } },
+    required: ['field', 'value', 'words'],
+    additionalProperties: false,
+  },
+};
+export const DETAILS_INSTRUCTION =
+  '\n"lead_details" lists what they told about themselves or their business in <new_reply>: ' + KNOWN_FIELDS.map(([f, l]) => `${f} (${l.toLowerCase()})`).join(', ') + '. ' +
+  '"words" is the part of their reply that says it, copied exactly. Leave out anything they did not say. ' +
+  'When something useful is still unknown, end your message with one question about it, the most important first; never ask what is known, and never more than one.';
+
+/** Keeps what the lead said about themselves: only while that field is empty, and only when the words really are in the reply. */
+export async function keepDetails(enrollment: Enrollment, lead: NamedLead & { id: string }, details: unknown, reply: string, source: string): Promise<void> {
+  const text = plainWords(reply);
+  const row = lead as unknown as Record<string, unknown>;
+  const saved: Record<string, unknown> = {};
+  for (const raw of (Array.isArray(details) ? details : []).slice(0, 14)) {
+    const { field, value: given, words } = (raw ?? {}) as { field?: string; value?: unknown; words?: unknown };
+    const known = KNOWN_FIELDS.find(([f]) => f === field)?.[0] as KnownField | undefined;
+    const quote = plainWords(String(words ?? ''));
+    const said = String(given ?? '').replace(/\s+/g, ' ').trim().slice(0, known === 'useCase' ? 1000 : 160);
+    if (!known || !said || !quote || saved[known] !== undefined || !text.includes(quote)) continue;
+    let value: string | number = said;
+    // A name, an address or a number must itself be in what they wrote; the rest may be put in other words.
+    if (['lastName', 'companyName', 'website', 'city', 'email'].includes(known) && !text.includes(plainWords(said.replace(/^https?:\/\//i, '')))) continue;
+    if (known === 'email' && !/^[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}$/i.test(said)) continue;
+    if (known === 'isDecisionMaker' && !/^(yes|no)$/i.test(said)) continue;
+    if (known === 'isDecisionMaker') value = /^yes$/i.test(said) ? 'Yes' : 'No';
+    if (known === 'numberOfUsers') {
+      value = Number(said.replace(/[^\d]/g, ''));
+      if (!value || value > 1_000_000 || !text.split(' ').join('').includes(String(value))) continue;
+    }
+    const empty = known === 'numberOfUsers' ? [{ [known]: null }] : NEVER_NULL.includes(known) ? [{ [known]: '' }] : [{ [known]: null }, { [known]: '' }];
+    const { count } = await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId, OR: empty }, data: { [known]: value } });
+    if (!count) continue;
+    saved[known] = value;
+    row[known] = value;
+  }
+  const list = Object.entries(saved).map(([f, v]) => `${KNOWN_FIELDS.find(([k]) => k === f)?.[1].toLowerCase()} ${v}`).join(', ');
+  if (list) await logEvent(enrollment, 'DETAILS_FOUND', `AI Sales Rep filled in for ${leadName(lead)}: ${list} (from ${source})`, { metadata: { ...saved, source } });
 }
 
 const digitsOf = (text: string) => text.replace(/\D/g, '');

@@ -10,6 +10,8 @@ import { settleOrphanCalls } from './ai-rep.call-engine';
 import { purgeOldWebhookEvents } from './voice/voice-webhook';
 import { recoverVoiceConnections } from './voice/voice-health';
 import { reconcileUnknownMessages, recoverMessagingChannels } from './messaging/messaging-health';
+import { sweepWon } from './ai-rep.convert';
+import { sweepFeedback } from './ai-rep.feedback';
 import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
 import { processEnrollment } from './ai-rep.engine';
@@ -206,6 +208,8 @@ export async function runMaintenance(now: Date = new Date()): Promise<void> {
             ['meeting confirmations and reminders', () => sweepMeetings(now)],
             ['booking counter cleanup', () => purgeNoticeCaps(now)],
             ['re-engagement', () => sweepReengagement(now)],
+            ['leads who accepted or paid', () => sweepWon(now)],
+            ['after meetings and feedback', () => sweepFeedback(now)],
         ];
         for (const [label, work] of steps) {
             try {

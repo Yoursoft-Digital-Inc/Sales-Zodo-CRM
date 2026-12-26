@@ -10,7 +10,8 @@ import { prisma } from '../../config/database';
 import { bookingActive, bookingStep, readOffered } from './booking/booking.engine';
 import { callFactsFor, callsOpen, guardSettings, planCall } from './ai-rep.engine';
 import { localLabel, prepareCall, requestedCall, SOON_MS } from './ai-rep.call-request';
-import { fillLeadDetails, learnFromReply } from './ai-rep.lead-details';
+import { leadAgreed, makeClient } from './ai-rep.convert';
+import { fillLeadDetails, keepDetails, learnFromReply } from './ai-rep.lead-details';
 import { decideReply } from './ai-rep.reply-brain';
 import { assertLease } from './ai-rep.lease';
 import { Enrollment, handOver, createOwnerTask, leadName, save, stopEnrollment } from './ai-rep.actions';
@@ -390,6 +391,8 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       meetingsAutomatic: settings.bookingEnabled && Boolean(await bookingActive(enrollment.tenantId, enrollment.ownerUserId)),
       now,
       ...(gaps ? { gaps } : {}),
+      ...(settings.convertMode === 'ASK' || settings.convertMode === 'AUTO' ? { canClose: true } : {}),
+      ...(settings.researchEnabled === true ? { learn: true } : {}),
     });
     if (decision) {
       asked = decision.unansweredQuestion;
@@ -397,6 +400,30 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       const thinking = decision.thinking || summary;
       const learned = await learnFromReply(enrollment, lead, { phone: decision.leadPhone, timeZone: decision.leadTimeZone }, rows.map((r) => r.body).join('\n'));
       let reply = decision.message;
+      const words = rows.map((r) => r.body).join('\n');
+      if (decision.details) await keepDetails(enrollment, lead, decision.details, words, `their ${label} message`);
+      let agreedAsk = false;
+      if (decision.move === 'close' && result.category !== 'not_interested') {
+        const agreed = await leadAgreed({ enrollment, settings, words: decision.agreedWords ?? '', said: words, now });
+        if (agreed.kind === 'ready') {
+          if (reply && (await stopGate({ tenantId: enrollment.tenantId, lead, enrollment, settings, now })).ok) {
+            const thanks = cleanAnswer(reply, channel, knowledge);
+            if (thanks) await sendGuarded({ tenantId: enrollment.tenantId, settings: guardCfg, lead, enrollment, channel, purpose: 'ANSWER', body: thanks, idempotencyKey: `${enrollment.id}:answer:${newest.id}`, now });
+          }
+          await markHandled();
+          await clearDue(enrollment);
+          const made = await makeClient(enrollment, agreed.closing, now);
+          return { outcome: 'reply', detail: made ? 'converted' : 'handover' };
+        }
+        if (agreed.kind === 'person') {
+          await finish();
+          await handOver(enrollment, lead, agreed.reason, { outcome: 'INTERESTED', channel });
+          await createOwnerTask(enrollment, lead, agreed.reason);
+          return { outcome: 'reply', detail: 'handover' };
+        }
+        reply = agreed.question;
+        agreedAsk = true;
+      }
       if (decision.move === 'follow_up_later') {
         const next = new Date(now.getTime() + decision.followUpDays * 24 * HOUR);
         await finish({ nextActionAt: next });
@@ -426,7 +453,7 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       // The message goes through the question path below: its limits, hours and "sent once" rules apply.
       const text = cleanAnswer(reply, channel, knowledge);
       const wantsMeeting = decision.move === 'offer_meeting';
-      if (result.category !== 'not_interested' && text && (decision.move === 'reply' || decision.move === 'call' || (wantsMeeting && !settings.bookingEnabled))) {
+      if (result.category !== 'not_interested' && text && (decision.move === 'reply' || agreedAsk || decision.move === 'call' || (wantsMeeting && !settings.bookingEnabled))) {
         if (wantsMeeting || result.category === 'interested' || result.category === 'meeting_request') {
           await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
         }

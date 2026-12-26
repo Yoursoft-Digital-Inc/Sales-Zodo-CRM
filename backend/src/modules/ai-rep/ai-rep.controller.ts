@@ -104,8 +104,9 @@ const testMessageSchema = z.object({ channel: channelSchema, to: z.string().max(
 const consentSchema = z.object({
     sms: z.boolean().optional(),
     whatsapp: z.boolean().optional(),
+    calls: z.boolean().optional(),
     source: z.string().max(200).transform(stripControl).pipe(z.string().trim().max(80)).optional(),
-}).strict().refine((v) => v.sms !== undefined || v.whatsapp !== undefined, { message: 'give sms or whatsapp' });
+}).strict().refine((v) => v.sms !== undefined || v.whatsapp !== undefined || v.calls !== undefined, { message: 'give sms, whatsapp or calls' });
 const doNotMessageSchema = z.object({ channel: channelSchema, blocked: z.boolean() }).strict();
 const conversationSchema = z.object({ limit: z.coerce.number().int().min(1).max(50).optional(), before: z.string().max(200).optional() }).strict();
 const manualMessageSchema = z.object({ channel: channelSchema, text: z.string().min(1).max(2000).transform(stripControl), clientKey: z.string().uuid() }).strict();

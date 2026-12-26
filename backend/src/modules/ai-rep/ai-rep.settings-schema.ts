@@ -35,5 +35,7 @@ export const knowledgeSchema = z
       .refine((v) => v === undefined || /^https:\/\/[^\s]+$/i.test(v), { message: 'must be an https link' }),
     tone: z.enum(['friendly', 'formal']).optional(),
     neverSay: z.array(nonEmpty(200)).max(15).optional(),
+    delivery: text(1000).optional(),
+    value: text(1000).optional(),
   })
   .strict();

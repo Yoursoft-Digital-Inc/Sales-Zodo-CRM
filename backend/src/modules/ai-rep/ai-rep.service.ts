@@ -219,6 +219,9 @@ async function enroll(tenantId: string, leadIds: string[], options: EnrollOption
       endedAt: null,
       reengageAllowed: false,
       reengageCheckAt: null,
+      closing: Prisma.DbNull,
+      feedbackAskedAt: null,
+      feedbackAt: null,
       ...(reengage ? { reengagedAt: now } : {}),
     };
 
