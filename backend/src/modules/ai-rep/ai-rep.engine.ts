@@ -3,6 +3,8 @@
 // (load, stop checks, replies, status gate, due, finished, guard, product,
 // write, approve or send). Every send goes through the guard first.
 
+import { agentConfig } from '../ai-agent/agent-config';
+import { readUsage } from '../ai-agent/agent-limits';
 import { bookingActive, bookingStep, readOffered, stripQuoted } from './booking/booking.engine';
 import { fillEmptyBodies } from './ai-rep.email-text';
 import { stripOurQuotes } from './ai-rep.quotes';
@@ -1114,10 +1116,19 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     }
   }
 
+  // A call the lead asked for is a promise: it goes before the allowance and before whatever was planned here.
+  const promised = plan.custom && (await requestedCall(enrollment));
+  // The day's AI allowance is used up: nothing planned starts before it begins again. Replies were handled above.
+  if (!promised && (await readUsage('tokens', enrollment.tenantId)) >= agentConfig.limits.repTokensPerTenantPerDay) {
+    const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 5));
+    await save(enrollment, { nextActionAt: at });
+    await logEvent(enrollment, 'RESCHEDULED', `AI Sales Rep waits with ${leadName(lead)}: today's AI allowance for this workspace is used up. It goes on tomorrow`, { metadata: { reason: 'ai_allowance', at: at.toISOString() } });
+    return { outcome: 'not_due', detail: 'ai_allowance' };
+  }
+
   await ensureResearch(enrollment, lead, settings, now, true);
 
-  // A call the lead asked for is a promise: it takes this step, whatever channel was planned here.
-  if (plan.custom && (await requestedCall(enrollment))) {
+  if (promised) {
     const asked = plan.steps.map((s, i): AiRepPlanStep => (i === position ? { channel: 'CALL', day: s.day } : s));
     await fillLeadDetails(enrollment, lead, true);
     const result = await runCallStep(enrollment, lead, settings, asked, position, now, true);

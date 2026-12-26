@@ -34,6 +34,7 @@ d(`AI Sales Rep with the real model (${process.env.AI_REP_PROVIDER})`, () => {
   /* eslint-disable @typescript-eslint/no-var-requires */
   const { prisma } = require('../../src/config/database');
   const { processEnrollment } = require('../../src/modules/ai-rep/ai-rep.engine');
+  const { readUsage } = require('../../src/modules/ai-agent/agent-limits');
   const avail = require('../../src/modules/ai-rep/booking/availability');
   /* eslint-enable @typescript-eslint/no-var-requires */
   const owners: SeededOwner[] = [];
@@ -79,7 +80,7 @@ d(`AI Sales Rep with the real model (${process.env.AI_REP_PROVIDER})`, () => {
     const run = await prisma.aiRepEnrollment.findUniqueOrThrow({ where: { id: w.enrollment.id } });
     const lead = await prisma.lead.findUniqueOrThrow({ where: { id: w.lead.id } });
     const events = await prisma.aiRepEvent.findMany({ where: { enrollmentId: w.enrollment.id }, orderBy: { createdAt: 'asc' } });
-    out.push(`\n## ${title}\n(${((Date.now() - started) / 1000).toFixed(1)} s, run ${run.status}${run.outcome ? `, ${run.outcome}` : ''})\n\n${mail ?? 'No email was sent.'}\n\n${events.map((e: any) => `- ${e.type}: ${e.summary}`).join('\n')}`);
+    out.push(`\n## ${title}\n(${((Date.now() - started) / 1000).toFixed(1)} s, ${await readUsage('tokens', w.owner.tenantId)} tokens, run ${run.status}${run.outcome ? `, ${run.outcome}` : ''})\n\n${mail ?? 'No email was sent.'}\n\n${events.map((e: any) => `- ${e.type}: ${e.summary}`).join('\n')}`);
     expect(events.filter((e: any) => e.type === 'ERROR')).toEqual([]);
     return { mail: mail ?? '', run, lead, events: events.map((e: any) => e.type as string), clients: await prisma.client.count({ where: { tenantId: w.owner.tenantId } }) };
   }
@@ -124,7 +125,9 @@ d(`AI Sales Rep with the real model (${process.env.AI_REP_PROVIDER})`, () => {
   });
   it('saves what they tell about themselves', async () => {
     const r = await says('We are 8 people and keep the bookings in a paper diary today. I own the clinic so I decide. What happens to visits already in the diary?', { lead: { jobTitle: null } });
-    expect(r.lead).toMatchObject({ numberOfUsers: 8, isDecisionMaker: 'Yes' });
+    // "We are 8 people" is the size of the company; how many of them would use it was not said.
+    expect([r.lead.companySize, String(r.lead.numberOfUsers ?? '')].join(' ')).toMatch(/\b8\b/);
+    expect(r.lead.isDecisionMaker).toBe('Yes');
     expect(r.lead.currentSolution).toMatch(/paper|diary/i);
   });
   it('offers meeting times', async () => {

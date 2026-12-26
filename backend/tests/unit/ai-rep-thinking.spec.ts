@@ -145,6 +145,20 @@ describe('a reply', () => {
     expect(safeMessage('It is $49 per month. Book here: https://zodo.ca/demo.', knowledge)).toContain('$49');
   });
 
+  it('a total is sent only when it is the known price times a count the lead gave, with both shown', () => {
+    const total = (text: string, said: string) => safeMessage(text, knowledge, undefined, said);
+    expect(total('It is $49 per month each, so $98 for your two clinics.', 'What does it cost for our two clinics?')).toContain('$98');
+    expect(total('It is $49 per month each, so $147 for 3 offices.', 'We have 3 offices')).toContain('$147');
+    expect(total('It is $98 for your two clinics.', 'our two clinics')).toBeNull(); // the price of one is not shown
+    expect(total('It is $49 each, so $90 for your two clinics.', 'our two clinics')).toBeNull(); // wrong sum
+    expect(total('It is $49 each, so $196 for four clinics.', 'our two clinics')).toBeNull(); // they never said four
+    expect(total('It is $49 each, $98 for two, with 98% off.', 'our two clinics')).toBeNull();
+    expect(total('It is $49 each, so $98 for two.', '')).toBeNull();
+    expect(total('Yes, three clinics for the price of two: $98 a month, $49 each.', 'We have three clinics. Can you do it for the price of two?')).toBeNull();
+    expect(total('Yes, pay for two and get the third included: $98 a month, $49 each.', 'We have three clinics. Could we pay for just two?')).toBeNull();
+    expect(total('For 3 clinics and 2 receptionists it is $98, $49 per clinic.', 'We have 3 clinics and 2 receptionists')).toBeNull();
+  });
+
   it('"write to me next month": waits that long', async () => {
     says(reply({ move: 'follow_up_later', follow_up_days: 30, message: '' }));
     expect((await processEnrollment('e1', NOW)).detail).toBe('follow_up_later');

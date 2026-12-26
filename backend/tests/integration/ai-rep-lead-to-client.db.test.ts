@@ -429,6 +429,41 @@ d('AI Sales Rep: from lead to client', () => {
       expect((await events(w, 'SKIPPED'))[0].summary).toContain('personal address');
     });
 
+    it("above the day's AI allowance nothing planned goes out, and it goes on the next day", async () => {
+      const { recordUsage } = require('../../src/modules/ai-agent/agent-limits');
+      process.env.AI_REP_DAILY_TOKENS = '1000';
+      try {
+        const w = await seed({ settings: { plan: DEFAULT_PLAN }, lead: { status: 'NEW' }, enrollment: { step: 0, startedAt: NOW, nextActionAt: NOW } });
+        await recordUsage('tokens', w.owner.tenantId, 1000);
+        await run(w);
+        expect(sentEmails).toHaveLength(0);
+        const row = await prisma.aiRepEnrollment.findUniqueOrThrow({ where: { id: w.enrollment.id } });
+        expect(row.status).toBe('ACTIVE');
+        expect(row.nextActionAt.toISOString().slice(0, 10)).toBe(new Date(NOW.getTime() + 86_400_000).toISOString().slice(0, 10));
+        expect((await events(w, 'RESCHEDULED'))[0].summary).toContain('AI allowance');
+      } finally {
+        delete process.env.AI_REP_DAILY_TOKENS;
+      }
+    });
+
+    it('a call the lead asked for is made even when the allowance is used up', async () => {
+      const { recordUsage } = require('../../src/modules/ai-agent/agent-limits');
+      process.env.AI_REP_DAILY_TOKENS = '1000';
+      try {
+        const w = await seed({
+          settings: { plan: DEFAULT_PLAN, callsEnabled: true, voiceAgentId: 'agent', callStart: '09:00', callEnd: '18:00', callDays: [1, 2, 3, 4, 5] },
+          enrollment: { step: 1, planStep: 2, startedAt: new Date(NOW.getTime() - 86_400_000), nextActionAt: NOW, nextActionType: 'CALL' },
+        });
+        await prisma.aiRepVoiceConnection.create({ data: { tenantId: w.owner.tenantId, baseUrl: 'https://voice.qa.example', apiKeyEncrypted: 'x', webhookSecretEncrypted: 'x' } as any });
+        await prisma.aiRepEvent.create({ data: { tenantId: w.owner.tenantId, enrollmentId: w.enrollment.id, leadId: w.lead.id, type: 'DECIDED', channel: 'CALL', summary: 'They asked for a call', metadata: { requested: true, callAt: NOW.toISOString() }, createdAt: new Date(NOW.getTime() - 60_000) } as any });
+        await recordUsage('tokens', w.owner.tenantId, 1000);
+        await run(w);
+        expect(calls).toHaveLength(1);
+      } finally {
+        delete process.env.AI_REP_DAILY_TOKENS;
+      }
+    });
+
     it('with the consent switch on, only the email goes out', async () => {
       const w = await first({ requireCallConsent: true });
       expect(sentEmails).toHaveLength(1);

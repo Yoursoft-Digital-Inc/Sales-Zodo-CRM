@@ -65,10 +65,13 @@ async function askClaude(tenantId: string, q: JsonQuestion): Promise<JsonAnswer>
 }
 
 async function askOpenAi(tenantId: string, q: JsonQuestion): Promise<JsonAnswer> {
+    const model = q.size === 'bulk' ? agentConfig.bulkModel : agentConfig.model;
+    // The models that think first refuse a temperature and max_tokens, and their thinking counts in the limit.
+    const thinks = /^(gpt-5|o\d)/.test(model);
     const response = await openai().chat.completions.create({
-        model: q.size === 'bulk' ? agentConfig.bulkModel : agentConfig.model,
-        ...(q.temperature === undefined ? {} : { temperature: q.temperature }),
-        ...(q.maxTokens === undefined ? {} : { max_tokens: q.maxTokens }),
+        model,
+        ...(q.temperature === undefined || thinks ? {} : { temperature: q.temperature }),
+        ...(q.maxTokens === undefined || thinks ? {} : { max_tokens: q.maxTokens }),
         response_format: { type: 'json_schema', json_schema: { name: q.name, strict: true, schema: q.schema } },
         messages: [
             { role: 'system', content: q.system },

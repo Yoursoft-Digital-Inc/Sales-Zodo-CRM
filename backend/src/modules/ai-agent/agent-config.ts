@@ -45,6 +45,8 @@ export const agentConfig = {
         get writesPerUserPerDay(): number { return num(process.env.AI_AGENT_DAILY_WRITES, 200); },
         get searchesPerTenantPerDay(): number { return num(process.env.AI_AGENT_DAILY_LEAD_SEARCHES, 100); },
         get importsPerTenantPerDay(): number { return num(process.env.AI_AGENT_DAILY_LEAD_IMPORTS, 500); },
+        /** The AI Sales Rep starts no new planned contact above this; it still reads and answers replies. */
+        get repTokensPerTenantPerDay(): number { return num(process.env.AI_REP_DAILY_TOKENS, 2_000_000); },
         get tokensPerTenantPerDay(): number { return num(process.env.AI_AGENT_DAILY_TOKENS, 3_000_000); },
     },
     /** Hard stop on model calls per user message, so a confused loop cannot run away. */
