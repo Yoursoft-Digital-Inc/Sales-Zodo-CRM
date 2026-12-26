@@ -10,6 +10,7 @@ echo "businesses from the CRM: $(q "select count(*) from \"Organization\" where 
 echo "of these with a working number: $(q "select count(distinct o.id) from \"Organization\" o join phone_numbers p on p.\"organizationId\"=o.id where o.\"externalTenantId\" is not null and p.status='ACTIVE' and p.\"deletedAt\" is null")"
 echo "of these that ever made a call: $(q "select count(distinct o.id) from \"Organization\" o join outbound_calls c on c.\"organizationId\"=o.id where o.\"externalTenantId\" is not null")"
 echo "calls in the last 7 days: $(q "select count(*) from outbound_calls where \"createdAt\">now()-interval '7 days'")"
+echo "calls made in the last 10 minutes: $(q "select count(*) from outbound_calls where \"createdAt\">now()-interval '10 minutes'")"
 echo "calls running now: $(q "select count(*) from call_sessions where \"disconnectedAt\" is null and \"createdAt\">now()-interval '1 hour'")"
 echo '== Sales CRM after Phase 4 (read only, counts only)'
 CRM=/var/www/sales-zodo-crm/backend; DB=$(sed -nE 's/^DATABASE_URL=//p' "$CRM/.env" | tail -1 | tr -d "\"'\r" | sed -E 's#^.*/([^/?]+)(\?.*)?$#\1#')
