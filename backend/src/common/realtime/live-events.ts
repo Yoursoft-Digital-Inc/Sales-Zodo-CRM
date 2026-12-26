@@ -106,6 +106,12 @@ export function publishLive(signal: LiveSignal): void {
     }
 }
 
+/** Ends every open stream so a restart does not wait for browser tabs; they reconnect by themselves. */
+export function closeLiveStreams(): void {
+    for (const client of clients.values()) client.res.end();
+    clients.clear();
+}
+
 /** Attach an SSE response for one signed-in tab. Returns the cleanup function. */
 export function subscribeLive(res: Response, meta: { tenantId: string; userId: string }): () => void {
     startBridge();

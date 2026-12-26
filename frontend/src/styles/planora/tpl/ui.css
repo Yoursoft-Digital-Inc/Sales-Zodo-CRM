@@ -80,7 +80,7 @@
 }
 .pl-tpl .btn.outline:hover {
   box-shadow: inset 0 0 0 1.5px var(--accent-line);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .btn.ghost {
   background: transparent;
@@ -143,7 +143,7 @@
 }
 .pl-tpl .icon-btn.on {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 
 .pl-tpl .link-btn {
@@ -161,11 +161,11 @@
     background-color 0.2s;
 }
 .pl-tpl .link-btn:hover {
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   background: var(--accent-soft);
 }
 .pl-tpl .link-btn.on {
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .link-btn:disabled {
   opacity: 0.45;
@@ -187,7 +187,7 @@
 .pl-tpl .dots-btn:hover,
 .pl-tpl .dots-btn.on {
   background: var(--soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 
 /* ---------------- chips ---------------- */
@@ -218,7 +218,7 @@
 }
 .pl-tpl .chip.accent {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .chip.green {
   background: var(--green-bg);
@@ -232,7 +232,7 @@
 }
 .pl-tpl .chip.amber {
   background: var(--amber-bg);
-  color: color-mix(in srgb, var(--amber) 55%, var(--ink));
+  color: color-mix(in srgb, var(--amber) 50%, var(--ink));
 }
 .pl-tpl .chip.blue {
   background: var(--blue-bg);
@@ -667,7 +667,7 @@
 }
 .pl-tpl .seg button.on em {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .seg.sm button {
   height: 30px;
@@ -771,7 +771,7 @@
   font-weight: 700;
   letter-spacing: 0.8px;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .page-actions {
   display: flex;
@@ -830,7 +830,7 @@
   display: grid;
   place-items: center;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   margin-bottom: 4px;
 }
 .pl-tpl .empty strong {
@@ -974,7 +974,7 @@
   margin-bottom: 14px;
   border-radius: 14px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   font-weight: 650;
   font-size: 13px;
   animation: tpl-rise 0.4s var(--ease) both;

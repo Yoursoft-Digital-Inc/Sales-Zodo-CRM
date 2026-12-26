@@ -20,7 +20,7 @@
   line-height: 44px;
   border-radius: 13px;
   background: var(--green-bg);
-  color: var(--green);
+  color: var(--pl-green-ink);
   font-size: 13px;
   font-weight: 650;
 }
@@ -255,7 +255,7 @@
 }
 .pl-tpl .api-key .icon-btn:hover {
   background: var(--card);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .api-url {
   display: flex;

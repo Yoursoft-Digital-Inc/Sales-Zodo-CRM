@@ -234,7 +234,7 @@
 }
 .pl-tpl .tcol-add:hover {
   background: var(--soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 
 /* task card */

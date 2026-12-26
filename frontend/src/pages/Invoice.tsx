@@ -1,4 +1,5 @@
 // src/pages/InvoicePage.tsx
+import { loadAllPages } from "@/lib/load-all-pages";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -1707,14 +1708,10 @@ const InvoicePage = () => {
     setIsLoading(true);
     setLoadError(null);
     try {
-      const allInvoices: any[] = [];
-      let page = 1;
-      let pageData: any[] = [];
-      do {
-        pageData = await getInvoices({ page, limit: 100, sortBy: "issueDate", sortOrder: "desc" });
-        allInvoices.push(...pageData);
-        page += 1;
-      } while (pageData.length === 100);
+      const { items: allInvoices } = await loadAllPages<any>(
+        (page, limit) => getInvoices({ page, limit, sortBy: "issueDate", sortOrder: "desc" }),
+        { pageSize: 100 },
+      );
       setInvoices(allInvoices.map(normalizeInvoice));
     } catch (err) {
       console.error("Failed to load invoices:", err);

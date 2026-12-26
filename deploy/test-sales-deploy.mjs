@@ -117,7 +117,7 @@ function fixture(name) {
     'if [ "$step" = "${SALES_TEST_FAIL_STEP:-}" ]; then exit 55; fi',
     'if [ -n "${SALES_TEST_FAIL_PREFIX:-}" ] && [ "${step#"$SALES_TEST_FAIL_PREFIX"}" != "$step" ]; then exit 55; fi',
     'if [ "$1" = reload ]; then',
-    '  [ "$2" = sales-zodo-crm-api ] && [ "$3" = --interpreter ] && [ "$4" = "$SALES_CRM_NODE_BIN" ] && [ "$5" = --update-env ] && [ "${PRODUCT_VARIANT:-}" = sales-crm ] && [ "${COPILOT_DISCOVERY_TENANTS:-}" = "*" ] && [ "${COPILOT_DISCOVERY_SOURCES:-}" = google_maps,bbb ] && [ "${PLAYWRIGHT_BROWSERS_PATH:-}" = "$HOME/.cache/ms-playwright" ] && [ -x "${COPILOT_GOOGLE_MAPS_BROWSER_PATH:-}" ] || exit 56',
+    '  [ "$2" = sales-zodo-crm-api ] && [ "$3" = --interpreter ] && [ "$4" = "$SALES_CRM_NODE_BIN" ] && [ "$5" = --update-env ] && [ "$6" = --kill-timeout ] && [ "$7" = 25000 ] && [ "${PRODUCT_VARIANT:-}" = sales-crm ] && [ "${COPILOT_DISCOVERY_TENANTS:-}" = "*" ] && [ "${COPILOT_DISCOVERY_SOURCES:-}" = google_maps,bbb ] && [ "${PLAYWRIGHT_BROWSERS_PATH:-}" = "$HOME/.cache/ms-playwright" ] && [ -x "${COPILOT_GOOGLE_MAPS_BROWSER_PATH:-}" ] || exit 56',
     '  [ -z "${SALES_CRM_BACKUP_CONFIRMED:-}" ] && [ -z "${SALES_CRM_BACKUP_REFERENCE:-}" ] && [ -z "${SALES_CRM_MIGRATION_FREE_WAIVER:-}" ] || exit 57',
     '  printf "%s\\n" "$SALES_CRM_NODE_BIN" > "$SALES_TEST_PM2_STATE"',
     '  printf "%s\\n" "$PRODUCT_VARIANT" > "$SALES_TEST_PM2_VARIANT"',
@@ -142,6 +142,7 @@ function fixture(name) {
     '#!/bin/sh',
     'printf "curl:%s\\n" "$*" >> "$SALES_TEST_LOG"',
     'case "$*" in *https://sales.zodo.ca/login*) [ "${SALES_TEST_LOGIN_FAIL:-}" != 1 ] || exit 22;; esac',
+    'if [ -n "${SALES_TEST_UNHEALTHY_UNTIL_RELOADS:-}" ] && [ "$(grep -c "^pm2:reload" "$SALES_TEST_LOG")" -lt "$SALES_TEST_UNHEALTHY_UNTIL_RELOADS" ]; then exit 22; fi',
     'if [ "${SALES_TEST_CURL_STATUS:-0}" -ne 0 ]; then exit "$SALES_TEST_CURL_STATUS"; fi',
     'printf "%s\\n" "$SALES_TEST_HEALTH_BODY"',
     '',
@@ -418,11 +419,13 @@ try {
   loginFailure.publish('tracked.txt', 'release\n');
   const failedLogin = loginFailure.runWithEnv({ SALES_TEST_FAIL_STEP: '', SALES_TEST_LOGIN_FAIL: '1' });
   assert.equal(failedLogin.status, 1);
-  assert.match(failedLogin.stderr, /restoring previous frontend assets/);
+  assert.match(failedLogin.stderr, /login page is unavailable/);
+  assert.match(failedLogin.stderr, /ROLLED BACK/);
   assert.equal(readFileSync(path.join(loginFailure.frontend, 'dist', 'index.html'), 'utf8'), 'old frontend\n');
-  assert.equal(readFileSync(path.join(loginFailure.backend, 'dist', 'backend', 'src', 'server.js'), 'utf8'), 'release backend\n');
-  assert(!loginFailure.commands().includes('pm2:save'));
-  pass('failed public login check restores previous frontend assets');
+  assert.equal(readFileSync(path.join(loginFailure.backend, 'dist', 'backend', 'src', 'server.js'), 'utf8'), 'old backend\n');
+  assert.equal(loginFailure.commands().filter((step) => step.startsWith('pm2:reload')).length, 2);
+  loginFailure.oldRuntime();
+  pass('failed public login check puts the whole previous version back');
 
   const waiver = fixture('migration-free-waiver');
   waiver.publish('tracked.txt', 'first release\n');
@@ -541,7 +544,9 @@ try {
   assert.equal(readFileSync(path.join(reload.backend, 'node_modules', 'marker'), 'utf8'), 'old modules\n');
   assert(readdirSync(reload.backend).some((entry) => entry.startsWith('.dist-exchange-')));
   assert(!reload.commands().some((step) => step.startsWith('curl:')));
-  pass('PM2 reload failure retains previous backend and old frontend assets');
+  assert.match(failedReload.stderr, /ROLLBACK INCOMPLETE/);
+  reload.oldRuntime();
+  pass('PM2 reload failure puts the previous files back and says the API still needs a person');
 
   for (const [name, env, message] of [
     ['interpreter', { SALES_TEST_PM2_INTERPRETER: '/usr/bin/node' }, /PM2 runtime verification failed/],
@@ -556,9 +561,43 @@ try {
     assert.match(result.stderr, message);
     assert.equal(readFileSync(path.join(f.frontend, 'dist', 'index.html'), 'utf8'), 'old frontend\n');
     assert.equal(readFileSync(path.join(f.backend, 'node_modules', 'marker'), 'utf8'), 'old modules\n');
-    assert(!f.commands().includes('pm2:save'));
     assert(readdirSync(f.backend).some((entry) => entry.startsWith('.dist-exchange-')));
-    pass(`${name} failure keeps old frontend and rollback backend assets`);
+    assert.equal(f.commands().filter((step) => step.startsWith('pm2:reload')).length, 2);
+    assert(!result.stdout.includes('deployment complete'));
+    f.oldRuntime();
+    pass(`${name} failure puts the previous version back`);
+  }
+
+  // The new version is unhealthy, the previous one is fine again after the rollback.
+  for (const [name, sql, rolledBack] of [
+    ['no-migration', null, true],
+    ['additive-migration', 'ALTER TABLE "Lead" ADD COLUMN "note" TEXT, ADD COLUMN "tries" INTEGER NOT NULL DEFAULT 0;\n-- DROP nothing\nCREATE INDEX "x" ON "Lead"("note");\n', true],
+    ['dropping-migration', 'ALTER TABLE "Lead" DROP COLUMN "note";\n', false],
+    ['required-column-migration', 'ALTER TABLE "Lead" ADD COLUMN "must" TEXT NOT NULL;\n', false],
+    ['type-change-migration', 'ALTER TABLE "Lead" ALTER COLUMN "note" SET DATA TYPE INTEGER;\n', false],
+  ]) {
+    const f = fixture(`rollback-${name}`);
+    mkdirSync(path.join(f.backend, 'prisma', 'migrations', '1_first'), { recursive: true });
+    writeFileSync(path.join(f.backend, 'prisma', 'migrations', '1_first', 'migration.sql'), 'CREATE TABLE "Lead" ();\n');
+    mkdirSync(path.join(f.author, 'backend', 'prisma', 'migrations', '1_first'), { recursive: true });
+    f.publish('backend/prisma/migrations/1_first/migration.sql', 'CREATE TABLE "Lead" ();\n');
+    if (sql) {
+      mkdirSync(path.join(f.author, 'backend', 'prisma', 'migrations', '2_next'), { recursive: true });
+      f.publish('backend/prisma/migrations/2_next/migration.sql', sql);
+    }
+    const result = f.runWithEnv({ SALES_TEST_FAIL_STEP: '', SALES_TEST_UNHEALTHY_UNTIL_RELOADS: '2' });
+    assert.equal(result.status, 1, result.stderr);
+    const live = readFileSync(path.join(f.backend, 'dist', 'backend', 'src', 'server.js'), 'utf8');
+    if (rolledBack) {
+      assert.match(result.stderr, /ROLLED BACK: the previous version is running and healthy/);
+      f.oldRuntime();
+      assert.equal(f.commands().at(-1), 'pm2:save');
+    } else {
+      assert.match(result.stderr, /AUTOMATIC ROLLBACK SKIPPED: migration 2_next/);
+      assert.equal(live, 'release backend\n');
+      assert.equal(f.commands().filter((step) => step.startsWith('pm2:reload')).length, 1);
+    }
+    pass(`unhealthy release with ${name} ${rolledBack ? 'rolls back by itself' : 'waits for a person'}`);
   }
   console.log(`Verified ${count} deployment safety cases using disposable local repositories only.`);
 } finally {

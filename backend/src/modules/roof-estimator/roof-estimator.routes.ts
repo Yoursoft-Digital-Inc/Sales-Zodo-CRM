@@ -5,6 +5,7 @@ import {
     loadEmployee,
 } from '../../common/middleware/auth.middleware';
 import { requireAnyPermission, requirePermission } from '../../common/middleware/permission.middleware';
+import { aiRateLimiter, paidLookupRateLimiter } from '../../common/middleware/rateLimiter.middleware';
 import { validate } from '../../common/middleware/validate.middleware';
 import { PERMISSIONS } from '../../common/constants/permissions';
 import {
@@ -51,6 +52,7 @@ router.use(loadEmployee);
 // ── Address autocomplete ──────────────────────────────────────────────────
 router.get(
     '/autocomplete',
+    paidLookupRateLimiter,
     requireAnyPermission([PERMISSIONS.ROOF_ESTIMATOR_VIEW, PERMISSIONS.ROOF_ESTIMATOR_CREATE]),
     roofEstimatorController.autocomplete.bind(roofEstimatorController)
 );
@@ -58,6 +60,7 @@ router.get(
 // ── Place Details (Google Places API) ─────────────────────────────────────
 router.post(
     '/place-details',
+    paidLookupRateLimiter,
     requireAnyPermission([PERMISSIONS.ROOF_ESTIMATOR_VIEW, PERMISSIONS.ROOF_ESTIMATOR_CREATE]),
     validate(placeDetailsSchema),
     roofEstimatorController.getPlaceDetails.bind(roofEstimatorController)
@@ -66,6 +69,7 @@ router.post(
 // ── Satellite & AI detection ──────────────────────────────────────────────
 router.post(
     '/satellite',
+    paidLookupRateLimiter,
     requirePermission(PERMISSIONS.ROOF_ESTIMATOR_CREATE),
     validate(satelliteRequestSchema),
     roofEstimatorController.getSatellite.bind(roofEstimatorController)
@@ -74,6 +78,7 @@ router.post(
 // ── Parcel boundary (ATTOM proxy) ─────────────────────────────────────────
 router.post(
     '/parcel-boundary',
+    paidLookupRateLimiter,
     requireAnyPermission([PERMISSIONS.ROOF_ESTIMATOR_VIEW, PERMISSIONS.ROOF_ESTIMATOR_CREATE]),
     validate(parcelBoundarySchema),
     roofEstimatorController.getParcelBoundary.bind(roofEstimatorController)
@@ -81,6 +86,7 @@ router.post(
 
 router.post(
     '/detect',
+    aiRateLimiter,
     requirePermission(PERMISSIONS.ROOF_ESTIMATOR_CREATE),
     validate(detectRoofSchema),
     roofEstimatorController.detectRoof.bind(roofEstimatorController)
@@ -89,6 +95,7 @@ router.post(
 // ── Nearmap AI Extraction ─────────────────────────────────────────────────
 router.post(
     '/nearmap-extract',
+    paidLookupRateLimiter,
     requirePermission(PERMISSIONS.ROOF_ESTIMATOR_CREATE),
     validate(nearmapExtractSchema),
     roofEstimatorController.nearmapExtract.bind(roofEstimatorController)
@@ -110,6 +117,7 @@ router.get(
 // ── Solar API + Segmentation (upgraded pipeline) ──────────────────────────
 router.post(
     '/solar-insights',
+    paidLookupRateLimiter,
     requirePermission(PERMISSIONS.ROOF_ESTIMATOR_CREATE),
     validate(solarInsightsSchema),
     roofEstimatorController.solarInsights.bind(roofEstimatorController)
@@ -117,6 +125,7 @@ router.post(
 
 router.post(
     '/detect-segmented',
+    aiRateLimiter,
     requirePermission(PERMISSIONS.ROOF_ESTIMATOR_CREATE),
     validate(detectSegmentedSchema),
     roofEstimatorController.detectSegmented.bind(roofEstimatorController)
@@ -259,6 +268,7 @@ router.post(
 // ── SAM roof segmentation ─────────────────────────────────────────────────
 router.post(
     '/segment-roof',
+    aiRateLimiter,
     requirePermission(PERMISSIONS.ROOF_ESTIMATOR_VIEW),
     roofEstimatorController.segmentRoof.bind(roofEstimatorController)
 );

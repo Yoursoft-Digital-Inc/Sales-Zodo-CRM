@@ -58,6 +58,9 @@ import "@/styles/zodo-reference-scoped.css";
 
 // Layout
 import Layout from "./components/Layout";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { PageSkeleton } from "@/components/PageSkeleton";
+import { ScrollMemory } from "@/components/ScrollMemory";
 import { FeatureGuard } from "@/components/FeatureGuard";
 import { AccessGuard } from "@/components/AccessGuard";
 
@@ -206,17 +209,6 @@ const AuthScopedQueryCache = () => {
 
   return null;
 };
-
-const RouteLoadingFallback = () => (
-  <div
-    className="flex min-h-[240px] items-center justify-center p-6"
-    role="status"
-    aria-live="polite"
-  >
-    <div className="h-5 w-5 animate-spin rounded-full border-2 border-border border-t-info" />
-    <span className="sr-only">Loading page</span>
-  </div>
-);
 
 const LegacyExpenseRedirect = () => {
   const { id } = useParams();
@@ -756,7 +748,8 @@ const AppRoutes = () => {
 
   const routesContent = (
     <SidebarSuppressionContext.Provider value={showPersistentSidebar}>
-      <Suspense fallback={<RouteLoadingFallback />}>
+      <ErrorBoundary resetKey={location.pathname} scope={showPersistentSidebar ? "page" : "app"}>
+      <Suspense fallback={<PageSkeleton />}>
         <Routes>
         {/* ========== PUBLIC ROUTES ========== */}
         <Route path="/" element={<LandingPage />} />
@@ -1343,6 +1336,7 @@ const AppRoutes = () => {
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Suspense>
+      </ErrorBoundary>
     </SidebarSuppressionContext.Provider>
   );
 
@@ -1374,10 +1368,12 @@ const AppRoutes = () => {
           />
           <SessionTakeoverGuard />
           {/* Loaded after the first paint: they pull in the animation and drag/resize libraries. */}
-          <Suspense fallback={null}>
-            <GlobalAiFloatingButton />
-            <GlobalFloatingCalculator />
-          </Suspense>
+          <ErrorBoundary scope="silent">
+            <Suspense fallback={null}>
+              <GlobalAiFloatingButton />
+              <GlobalFloatingCalculator />
+            </Suspense>
+          </ErrorBoundary>
         </>
       ) : null}
     </>
@@ -1385,6 +1381,7 @@ const AppRoutes = () => {
 };
 
 const App = () => (
+  <ErrorBoundary scope="app">
   <QueryClientProvider client={queryClient}>
     <AuthScopedQueryCache />
     <ThemeProvider attribute="class" defaultTheme="light" enableSystem storageKey={WORKSPACE_THEME_STORAGE_KEY}>
@@ -1395,6 +1392,7 @@ const App = () => (
           <WorkspaceBrandingProvider>
             <CopilotContextProvider>
               <WorkspaceThemeSync />
+              <ScrollMemory />
               <AppRoutes />
             </CopilotContextProvider>
           </WorkspaceBrandingProvider>
@@ -1402,6 +1400,7 @@ const App = () => (
       </TooltipProvider>
     </ThemeProvider>
   </QueryClientProvider>
+  </ErrorBoundary>
 );
 
 export default App;

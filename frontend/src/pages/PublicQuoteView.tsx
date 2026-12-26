@@ -246,6 +246,9 @@ export default function PublicQuoteView() {
     };
   }, []);
 
+  const [reloadKey, setReloadKey] = useState(0);
+  const [canRetry, setCanRetry] = useState(false);
+
   useEffect(() => {
     if (!token) return;
 
@@ -253,6 +256,7 @@ export default function PublicQuoteView() {
       try {
         setLoading(true);
         setError(null);
+        setCanRetry(false);
         let loaded: PublicQuote | null = null;
         let matchedResource: "quotes" | "proposals" | null = null;
         let lastMessage = "Proposal not found or link has expired.";
@@ -273,20 +277,22 @@ export default function PublicQuoteView() {
         }
 
         if (!loaded || !matchedResource) {
-          throw new Error(lastMessage);
+          setError(lastMessage); // The link itself is wrong or expired; trying again cannot help.
+          return;
         }
         setQuote(loaded);
         setPublicResource(matchedResource);
         setFullName((current) => current || loaded?.client?.name || "");
       } catch (err: any) {
         setError(err.message || "Unable to load proposal.");
+        setCanRetry(true);
       } finally {
         setLoading(false);
       }
     };
 
     void loadQuote();
-  }, [token]);
+  }, [token, reloadKey]);
 
   useEffect(() => {
     if (!quote || signatureMode !== "draw") return;
@@ -514,6 +520,9 @@ export default function PublicQuoteView() {
           </div>
           <h1 className="text-xl font-bold text-foreground mb-2">Proposal Unavailable</h1>
           <p className="text-sm text-muted-foreground">{error}</p>
+          {canRetry ? (
+            <Button className="mt-5" onClick={() => setReloadKey((key) => key + 1)}>Try again</Button>
+          ) : null}
         </div>
       </div>
     );

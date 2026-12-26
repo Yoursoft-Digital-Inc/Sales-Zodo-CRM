@@ -162,7 +162,7 @@
   display: inline-grid;
   place-items: center;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   animation: tpl-popIn 0.6s var(--spring) both;
   animation-delay: calc(var(--base, 0ms) + 520ms * var(--stagger, 1));
   font-size: 14px;
@@ -290,7 +290,7 @@
   display: grid;
   place-items: center;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   opacity: 0;
   transform: scale(0.6) rotate(-45deg);
   transition:
@@ -363,7 +363,7 @@
 .pl-tpl .board.add:hover .board-add-txt {
   opacity: 1;
   transform: none;
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .boards-nav {
   position: absolute;
@@ -521,7 +521,7 @@
 }
 .pl-tpl .nt-tray button:hover {
   background: var(--card);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   transform: scale(1.08);
 }
 .pl-tpl .nt-tray button:first-child:hover {
@@ -657,7 +657,7 @@
   padding: 8px 10px;
   border-radius: 10px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   font-size: 11.5px;
   font-weight: 600;
   animation: tpl-rise 0.4s var(--ease) both;
@@ -745,7 +745,7 @@
   color: var(--ink);
 }
 .pl-tpl .as-tags .hl {
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .as-mid {
   display: flex;
@@ -853,7 +853,7 @@
   color: var(--ink-2);
 }
 .pl-tpl .as-sum-top b {
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .as-sum .stack {
   margin-top: 12px;
@@ -871,7 +871,7 @@
 .pl-tpl .dashed-add:hover {
   outline-color: var(--accent);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .dashed-add:hover span {
   transform: rotate(90deg);
@@ -893,7 +893,7 @@
 }
 .pl-tpl .cal-arrow:hover {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .cal-arrow:active {
   transform: scale(0.88);
@@ -941,7 +941,7 @@
   background: var(--soft);
 }
 .pl-tpl .wd.today strong {
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .wd.on strong {
   background: var(--accent);
@@ -1046,7 +1046,7 @@
   display: grid;
   place-items: center;
   background: var(--card);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .ag-empty p {
   flex: 1;
@@ -1065,7 +1065,7 @@
   margin-top: 4px;
   font-size: 12.5px;
   font-weight: 650;
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .ag-more:hover {
   text-decoration: underline;
@@ -1416,11 +1416,11 @@
 }
 .pl-tpl .goal .eyebrow {
   display: block;
-  color: var(--green);
+  color: var(--pl-green-ink);
   font-size: 9.5px;
 }
 .pl-tpl .goal.red .eyebrow {
-  color: var(--red);
+  color: var(--pl-red-ink);
 }
 .pl-tpl .goal h4 {
   font-size: 14px;
@@ -1513,7 +1513,7 @@
   letter-spacing: -0.4px;
 }
 .pl-tpl .wl-sum .up {
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .wl-sum .down {
   color: var(--red);

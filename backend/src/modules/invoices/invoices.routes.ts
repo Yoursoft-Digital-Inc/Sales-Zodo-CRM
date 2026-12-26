@@ -3,6 +3,7 @@ import { invoicesController } from './invoices.controller';
 import { authenticate, loadEmployee } from '../../common/middleware/auth.middleware';
 import { requireTenantModules } from '../../common/middleware/module.middleware';
 import { requirePermission } from '../../common/middleware/permission.middleware';
+import { aiRateLimiter } from '../../common/middleware/rateLimiter.middleware';
 import { validate } from '../../common/middleware/validate.middleware';
 import { PERMISSIONS } from '../../common/constants/permissions';
 import { createInvoiceSchema, updateInvoiceSchema, invoiceQuerySchema, invoiceIdSchema, recordInvoicePaymentSchema, updateInvoicePaymentStatusSchema } from './invoices.validators';
@@ -18,7 +19,7 @@ router.get('/', requirePermission(PERMISSIONS.INVOICES_VIEW), validate(invoiceQu
 router.post('/', requirePermission(PERMISSIONS.INVOICES_CREATE), validate(createInvoiceSchema), invoicesController.create.bind(invoicesController));
 router.get('/export/csv', requirePermission(PERMISSIONS.INVOICES_VIEW), validate(invoiceQuerySchema), invoicesController.exportCsv.bind(invoicesController));
 router.post('/import/csv', requirePermission(PERMISSIONS.INVOICES_CREATE), uploadSingle, invoicesController.importCsv.bind(invoicesController));
-router.post('/import/pdfs', requirePermission(PERMISSIONS.INVOICES_CREATE), uploadMultiple, invoicesController.importPdfs.bind(invoicesController));
+router.post('/import/pdfs', requirePermission(PERMISSIONS.INVOICES_CREATE), aiRateLimiter, uploadMultiple, invoicesController.importPdfs.bind(invoicesController));
 router.get('/:id', requirePermission(PERMISSIONS.INVOICES_VIEW), validate(invoiceIdSchema), invoicesController.getById.bind(invoicesController));
 router.get('/:id/pdf', requirePermission(PERMISSIONS.INVOICES_VIEW), validate(invoiceIdSchema), invoicesController.downloadPdf.bind(invoicesController));
 router.post('/:id/save-document', requirePermission(PERMISSIONS.INVOICES_UPDATE), validate(invoiceIdSchema), invoicesController.saveDocument.bind(invoicesController));

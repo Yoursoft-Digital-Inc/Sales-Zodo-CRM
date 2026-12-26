@@ -170,6 +170,7 @@ const LeadSourceDetail = () => {
     const [editCreateFollowupTask, setEditCreateFollowupTask] = useState(true);
     const [editNotifyAssignee, setEditNotifyAssignee] = useState(true);
 
+    const [loadFailed, setLoadFailed] = useState(false);
     const fetchSource = useCallback(async () => {
         if (!id || !canViewSource) {
             setLoading(false);
@@ -177,6 +178,7 @@ const LeadSourceDetail = () => {
         }
         try {
             setLoading(true);
+            setLoadFailed(false);
             const [sourceRes, logsRes] = await Promise.all([
                 api.get(`/lead-sources/${id}`),
                 api.get(`/lead-sources/${id}/logs`, { params: { limit: 20 } }),
@@ -196,7 +198,8 @@ const LeadSourceDetail = () => {
                 setEditNotifyAssignee(data.notifyAssignee);
             }
             setLogs(logsRes.data?.data || []);
-        } catch {
+        } catch (error) {
+            setLoadFailed((error as { response?: { status?: number } })?.response?.status !== 404);
             toast({ title: "Error", description: "Failed to load source details", variant: "destructive" });
         } finally {
             setLoading(false);
@@ -343,12 +346,16 @@ const LeadSourceDetail = () => {
                 <Card>
                     <Empty
                         icon="info"
-                        title="Source not found"
-                        action={
+                        title={loadFailed ? "This source could not be loaded" : "Source not found"}
+                        action={loadFailed ? (
+                            <button type="button" className="btn soft sm" onClick={() => void fetchSource()}>
+                                <TplIcon name="refresh" size={15} /> Try again
+                            </button>
+                        ) : (
                             <button type="button" className="btn soft sm" onClick={() => navigate("/leads/sources")}>
                                 <TplIcon name="arrowLeft" size={15} /> Go Back
                             </button>
-                        }
+                        )}
                     />
                 </Card>
             </TplPage>

@@ -36,7 +36,7 @@
   place-items: center;
   overflow: hidden;
   background: var(--card);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   box-shadow: 0 0 0 5px var(--card), var(--shadow-card);
 }
 .pl-tpl .st-logo img {

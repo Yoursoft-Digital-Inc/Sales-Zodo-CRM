@@ -94,6 +94,11 @@ export class SupportTicketsRealtimeService {
     return close;
   }
 
+  /** Ends every open stream so a restart does not wait for browser tabs. */
+  closeAll(): void {
+    for (const client of [...this.adminClients.values(), ...this.requesterClients.values()]) client.close();
+  }
+
   publishTicketEvent(
     event: 'ticket_created' | 'ticket_updated' | 'ticket_deleted',
     routing: TicketRoutingIdentity,

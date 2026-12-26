@@ -1,4 +1,5 @@
 // src/pages/KanbanPage.tsx
+import { useGrowingList } from "@/components/GrowingList";
 import React, { useCallback, useEffect, useState, useRef } from "react";
 import { motion, AnimatePresence, Reorder } from "framer-motion";
 // import { Sidebar } from "@/components/Sidebar"; // Removed: global sidebar in App.tsx
@@ -366,6 +367,8 @@ const KanbanColumnComponent = ({
     setIsDragOver(true);
   };
 
+  const { visible: visibleTasks, end: endOfLane } = useGrowingList(column.tasks);
+
   const handleDragLeave = (e: React.DragEvent) => {
     if (!e.currentTarget.contains(e.relatedTarget as Node)) setIsDragOver(false);
   };
@@ -403,7 +406,7 @@ const KanbanColumnComponent = ({
       </header>
       <div className="lane-body">
         <AnimatePresence mode="popLayout">
-          {column.tasks.map((task, i) => (
+          {visibleTasks.map((task, i) => (
             <TaskCard
               key={task.id}
               task={task}
@@ -418,6 +421,7 @@ const KanbanColumnComponent = ({
             />
           ))}
         </AnimatePresence>
+        {endOfLane}
         {column.tasks.length === 0 ? (
           <div className="lane-empty">
             <TplIcon name={column.id === "done" ? "trophy" : "board"} size={18} />

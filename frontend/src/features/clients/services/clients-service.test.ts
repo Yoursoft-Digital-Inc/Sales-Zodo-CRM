@@ -7,7 +7,7 @@ vi.mock("@/lib/axios", () => ({ default: { get: apiGet } }));
 const rows = (start: number, count: number) => Array.from({ length: count }, (_, i) => ({ id: String(start + i) }));
 
 describe("loadAllClients", () => {
-  beforeEach(() => apiGet.mockReset());
+  beforeEach(() => { apiGet.mockReset(); });
 
   it("pages 100 at a time until the server reports no next page", async () => {
     apiGet
@@ -19,6 +19,15 @@ describe("loadAllClients", () => {
     expect(result.capped).toBe(false);
     expect(apiGet).toHaveBeenNthCalledWith(1, "/clients", { params: { search: "acme", page: 1, limit: 100 } });
     expect(apiGet).toHaveBeenNthCalledWith(3, "/clients", { params: { search: "acme", page: 3, limit: 100 } });
+  });
+
+  it("asks for several pages at once, in order and never past the last one, when the total is known", async () => {
+    apiGet.mockImplementation(async (_path: string, { params }: { params: { page: number } }) => ({
+      data: { data: rows((params.page - 1) * 100, params.page === 7 ? 30 : 100), meta: { totalPages: 7, hasNextPage: params.page < 7 } },
+    }));
+    const result = await loadAllClients();
+    expect(result.items).toEqual(rows(0, 630));
+    expect(apiGet).toHaveBeenCalledTimes(7);
   });
 
   it("falls back to a full page meaning more when there is no meta", async () => {
@@ -47,7 +56,7 @@ describe("loadAllClients", () => {
 });
 
 describe("getAllClients", () => {
-  beforeEach(() => apiGet.mockReset());
+  beforeEach(() => { apiGet.mockReset(); });
 
   it("returns the array with a capped flag", async () => {
     apiGet.mockResolvedValue({ data: { data: rows(0, 100), meta: { hasNextPage: true } } });
@@ -58,7 +67,7 @@ describe("getAllClients", () => {
 });
 
 describe("loadAllPages", () => {
-  beforeEach(() => apiGet.mockReset());
+  beforeEach(() => { apiGet.mockReset(); });
 
   it("reads doubly nested list payloads such as /contacts", async () => {
     apiGet.mockResolvedValueOnce({ data: { data: { data: rows(0, 3), meta: { hasNextPage: false } } } });

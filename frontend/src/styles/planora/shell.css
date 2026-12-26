@@ -222,7 +222,7 @@
 }
 
 .pl-band-item.is-active {
-  color: var(--pl-accent);
+  color: var(--pl-accent-ink);
   background: transparent;
 }
 
@@ -422,19 +422,19 @@
   display: inline-grid;
   place-items: center;
   background: var(--pl-accent-soft);
-  color: var(--pl-accent);
+  color: var(--pl-accent-ink);
   font-size: 11px;
   font-weight: 750;
 }
 
 .pl-tab-count.is-red {
   background: var(--pl-red-bg);
-  color: var(--pl-red);
+  color: var(--pl-red-ink);
 }
 
 .pl-tab-count.is-gold {
   background: var(--pl-amber-bg);
-  color: var(--pl-amber);
+  color: color-mix(in srgb, var(--pl-amber) 50%, var(--pl-ink));
 }
 
 .pl-tab-new {
@@ -443,7 +443,7 @@
   border-radius: 6px;
   display: inline-grid;
   place-items: center;
-  background: var(--pl-green);
+  background: color-mix(in srgb, var(--pl-green) 60%, #17193a);
   color: #fff;
   font-size: 9.5px;
   font-weight: 800;
@@ -599,7 +599,7 @@
 
 .pl-btn.is-outline:hover {
   box-shadow: inset 0 0 0 1.5px var(--pl-accent-line);
-  color: var(--pl-accent);
+  color: var(--pl-accent-ink);
 }
 
 .pl-icon-btn {
@@ -845,7 +845,7 @@
 
 .pl-menu-item[data-highlighted] svg,
 .pl-menu-item:hover svg {
-  color: var(--pl-accent);
+  color: var(--pl-accent-ink);
 }
 
 .pl-menu-item.is-danger svg {
@@ -1115,7 +1115,7 @@
   width: calc(44px * var(--pl-z)); height: calc(44px * var(--pl-z));
   border-radius: calc(14px * var(--pl-z));
   display: grid; place-items: center; flex-shrink: 0;
-  background: var(--pl-accent-soft); color: var(--pl-accent);
+  background: var(--pl-accent-soft); color: var(--pl-accent-ink);
   animation: pl-pop-in 0.5s var(--pl-spring) both 0.1s;
 }
 @keyframes pl-pop-in { from { opacity: 0; transform: scale(0.6); } }
@@ -1165,7 +1165,7 @@ body:has([role="dialog"], [role="alertdialog"]) [data-sonner-toaster][data-y-pos
   height: 30px; padding: 0 12px; border-radius: 9px; flex-shrink: 0;
   font-size: 12.5px; font-weight: 700; color: var(--pl-accent-2); background: rgba(255, 255, 255, 0.08);
 }
-.dark .pl-toast-action { color: var(--pl-accent); background: rgba(0, 0, 0, 0.06); }
+.dark .pl-toast-action { color: var(--pl-accent-ink); background: rgba(0, 0, 0, 0.06); }
 .pl-toast-x {
   width: 28px; height: 28px; border-radius: 9px; flex-shrink: 0;
   display: grid; place-items: center; opacity: 0.55; transition: opacity 0.15s, background-color 0.15s;

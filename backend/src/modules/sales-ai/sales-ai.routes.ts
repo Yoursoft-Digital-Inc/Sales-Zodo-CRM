@@ -4,6 +4,7 @@ import { loadEmployee } from '../../common/middleware/auth.middleware';
 import { validate } from '../../common/middleware/validate.middleware';
 import { requirePermission, requirePermissionWhen } from '../../common/middleware/permission.middleware';
 import { PERMISSIONS } from '../../common/constants/permissions';
+import { aiRateLimiter } from '../../common/middleware/rateLimiter.middleware';
 import { salesAIController } from './sales-ai.controller';
 import { REFINE_OPTIONS } from './write-email.service';
 
@@ -32,6 +33,7 @@ export const writeEmailSchema = z.object({ body: z.object({
 }).refine((body) => Boolean(body.instruction || body.refine), { message: 'Tell the AI what to write.' }) });
 
 router.use(loadEmployee);
+router.use(aiRateLimiter);
 
 router.post(
   '/sales-chat',

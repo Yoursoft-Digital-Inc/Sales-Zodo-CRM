@@ -37,7 +37,7 @@ export function BriefingPanel({ aiReady, onAsk }: { aiReady: boolean; onAsk: (pr
           <button type="button" className="agx-link" onClick={() => setWithSummary(true)}><Icon name="sparkle" size={13} /> Summarise &amp; sort replies</button>
         ) : null}
       </div>
-      {query.isError ? <p className="agx-warn">Briefing is not available right now.</p> : null}
+      {query.isError ? <p className="agx-warn">Briefing is not available right now. <button type="button" className="agx-link" onClick={() => void query.refetch()}>Try again</button></p> : null}
       <div className="agx-stats">
         {stat(b?.overdueTasks.length, "overdue tasks", "red")}
         {stat(b?.tasksDueToday.length, "due today", "accent")}

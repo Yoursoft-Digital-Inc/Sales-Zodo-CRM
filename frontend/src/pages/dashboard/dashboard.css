@@ -121,7 +121,7 @@
 }
 .pl-tpl .nt-more .link-btn {
   font-size: inherit;
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 
 /* Loading and partial-failure notices above the KPI row. */
