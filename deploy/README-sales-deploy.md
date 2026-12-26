@@ -27,3 +27,15 @@ The `Back up Sales CRM` workflow runs every night and on demand. It sends `deplo
 The `Check Sales CRM backup restore` workflow proves that the newest backup can be restored. It sends `deploy/check-backup-restore.cjs` to the server, which restores the copy into a temporary PostgreSQL of its own (no network port, removed afterwards), compares tables and row counts with the live database by reading only, and prints the backup reference to give to `Deploy to VPS`. It refuses a backup older than three hours and stops when disk space is short. It also prints the server's December time for British Columbia. Run it after a fresh backup and before a release that changes the database.
 
 To restore the database, download a dump and run `pg_restore --no-owner -d <empty database> <file>`, check the result, and only then point the app at it. Never restore straight over the live database.
+
+## Compression and browser security headers
+
+`deploy/nginx-web-hardening.mjs` adds gzip and the security headers (HSTS, Content-Security-Policy, nosniff, Referrer-Policy) to the Sales HTTPS server in nginx. It is not part of a release; run it once as root on the server, from a release folder:
+
+```
+node deploy/nginx-web-hardening.mjs install   # or: remove
+```
+
+It backs up the nginx files to `/var/backups/sales-zodo-web`, runs `nginx -t`, checks the login page, home page and main script, and puts the old files back if anything fails. Running it again after changing the policy updates it. `node deploy/test-nginx-web-hardening.mjs` tests it on a local nginx.
+
+When the app starts loading something from a new address, add that address to the policy in the same file.

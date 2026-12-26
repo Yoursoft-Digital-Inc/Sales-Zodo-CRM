@@ -34,6 +34,9 @@
   --pl-accent: #6c63f0;
   --pl-accent-2: #9089f8;
   --pl-accent-deep: #564ce0;
+  /* the accent as text: the bare accent is only 3.9:1 on its own pale fill; this is at least 4.7:1 */
+  --pl-accent-ink: color-mix(in srgb, var(--pl-accent) 85%, var(--pl-ink));
+  --pl-red-ink: color-mix(in srgb, var(--pl-red) 68%, var(--pl-ink));
   --pl-accent-soft: color-mix(in srgb, var(--pl-accent) 11%, var(--pl-card));
   --pl-accent-line: color-mix(in srgb, var(--pl-accent) 26%, transparent);
   --pl-on-accent: #ffffff;

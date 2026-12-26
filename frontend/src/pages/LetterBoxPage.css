@@ -47,7 +47,7 @@
 }
 .pl-tpl .ib-sec-add:hover {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .ib-settings {
   margin-top: 8px;
@@ -151,7 +151,7 @@
   list-style: decimal;
 }
 .pl-tpl .ib-html a {
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   text-decoration: underline;
 }
 .pl-tpl .ib-html img,
@@ -190,7 +190,7 @@
 }
 .pl-tpl .ib-att:hover {
   border-color: var(--accent-line);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   transform: translateY(-1px);
 }
 .pl-tpl .ib-att > span:first-child {
@@ -200,7 +200,7 @@
   display: grid;
   place-items: center;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .ib-att strong {
   display: block;
@@ -345,7 +345,7 @@
   padding-left: 22px;
 }
 .pl-tpl .ib-editor a {
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   text-decoration: underline;
 }
 .pl-tpl .ib-foot-grow {
@@ -388,7 +388,7 @@
   color: var(--ink);
 }
 .pl-tpl .ib-mini-main svg {
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   flex: none;
 }
 .pl-tpl .ib-mini-main span {
@@ -454,7 +454,7 @@
   color: var(--muted);
 }
 .pl-tpl .ib-labels-note button {
-  color: var(--accent);
+  color: var(--pl-accent-ink);
   font-weight: 600;
 }
 

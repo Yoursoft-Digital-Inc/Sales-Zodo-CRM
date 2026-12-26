@@ -1,5 +1,5 @@
 /** How many pages are requested at the same time once the first page came back full. */
-const PARALLEL_PAGES = 4;
+export const PARALLEL_PAGES = 4;
 
 /**
  * Reads every page of a list. The first page is read alone (most lists fit in it);

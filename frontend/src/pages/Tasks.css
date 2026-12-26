@@ -49,7 +49,7 @@
   display: grid;
   place-items: center;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .tctx p {
   font-size: 13.5px;
@@ -107,7 +107,7 @@
 .pl-tpl .tcard-flag {
   display: inline-grid;
   place-items: center;
-  color: var(--accent);
+  color: var(--pl-accent-ink);
 }
 .pl-tpl .tcard-deal {
   display: flex;

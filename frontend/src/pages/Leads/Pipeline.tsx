@@ -113,6 +113,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useGrowingList } from "@/components/GrowingList";
 import { loadAllPages } from "@/features/clients/services/clients-service";
 
 /** Most leads the board loads; above this the header says the board is partial. */
@@ -534,6 +535,8 @@ const PipelineColumn = ({
     setIsDragOver(true);
   };
 
+  const { visible: visibleLeads, end: endOfLane } = useGrowingList(stage.leads);
+
   const handleDragLeave = (e: React.DragEvent) => {
     // Only set false if we're leaving the column entirely, not entering a child
     if (!e.currentTarget.contains(e.relatedTarget as Node)) {
@@ -570,7 +573,7 @@ const PipelineColumn = ({
       </header>
       <div className="lane-body">
         <AnimatePresence>
-          {stage.leads.map((lead, i) => (
+          {visibleLeads.map((lead, i) => (
             <PipelineLeadCard
               key={lead.id}
               lead={lead}
@@ -587,6 +590,7 @@ const PipelineColumn = ({
             />
           ))}
         </AnimatePresence>
+        {endOfLane}
         {stage.leads.length === 0 ? (
           <div className="lane-empty">
             <TplIcon name={stage.id === "won" ? "trophy" : "board"} size={18} />

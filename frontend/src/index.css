@@ -1166,7 +1166,7 @@ html.dark textarea::placeholder {
   font-weight: 700;
   letter-spacing: 0.8px;
   text-transform: uppercase;
-  color: var(--pl-accent);
+  color: var(--pl-accent-ink);
   animation: pl-rise 0.7s var(--pl-ease) both;
   animation-delay: 120ms;
 }

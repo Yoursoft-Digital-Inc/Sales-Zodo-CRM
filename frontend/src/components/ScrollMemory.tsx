@@ -4,6 +4,8 @@ import { useLocation, useNavigationType } from "react-router-dom";
 const KEEP_ENTRIES = 50;
 /** Lists load after the page opens, so keep trying until they are long enough. */
 const RESTORE_FOR_MS = 4_000;
+/** Cards above can still grow after the place is reached, so hold it this long. */
+const HOLD_FOR_MS = 600;
 
 const STORAGE_KEY = "zodo-scroll-positions";
 
@@ -53,9 +55,15 @@ export function ScrollMemory() {
     if (target) {
       restoring = true;
       const startedAt = Date.now();
+      let reachedAt = 0;
       const step = () => {
-        jump(target);
-        if (Math.abs(window.scrollY - target) < 2 || Date.now() - startedAt > RESTORE_FOR_MS) stopRestoring();
+        const now = Date.now();
+        if (Math.abs(window.scrollY - target) >= 2) {
+          jump(target);
+          reachedAt = 0;
+        }
+        if (!reachedAt && Math.abs(window.scrollY - target) < 2) reachedAt = now;
+        if ((reachedAt && now - reachedAt > HOLD_FOR_MS) || now - startedAt > RESTORE_FOR_MS) stopRestoring();
         else frame = window.requestAnimationFrame(step);
       };
       const events = ["wheel", "touchstart", "keydown", "mousedown"] as const;
