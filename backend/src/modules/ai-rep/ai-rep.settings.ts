@@ -92,6 +92,8 @@ const closeFields = {
   senderAddress: z.string().trim().max(200).nullable().transform((v) => v || null),
   /** Hold every AI email while there is no business address. */
   requireSenderAddress: z.boolean(),
+  /** The AI goes on by itself; see ai-rep.autopilot.ts. */
+  fullAutopilot: z.boolean(),
   /** The AI says at the start of each call that it may be recorded. */
   announceRecording: z.boolean().refine((on) => !on || RECORDING_NOTICE_READY, 'is not available yet: the calling server cannot say it'),
 };
@@ -289,6 +291,13 @@ async function saveOnce(tenantId: string, userId: string | null, input: AiRepSet
   const { knowledgeFaqsSeen: seen, ...patch } = input;
   const merging = Boolean(seen && patch.knowledge);
   if (merging) patch.knowledge = keepNewFaqs(patch.knowledge as AiRepKnowledge, current.knowledge, seen!) as typeof patch.knowledge;
+  if (patch.fullAutopilot === true) {
+    // Full autopilot means nothing waits for a person, so the settings that make the AI wait are switched with it.
+    const open = await prisma.aiRepAvailability.count({ where: { tenantId, enabled: true } });
+    Object.assign(patch, { mode: 'AUTOPILOT', continueAfterCallEnabled: true, convertMode: 'AUTO', ...(open ? { bookingEnabled: true } : {}) });
+  } else if (current.fullAutopilot && (patch.mode === 'APPROVE_FIRST' || patch.continueAfterCallEnabled === false || (patch.convertMode && patch.convertMode !== 'AUTO'))) {
+    patch.fullAutopilot = false;
+  }
   // `merged` is only used to check the result of this save. The write below
   // contains just the fields this request changed, so a save that runs at the
   // same time (for example "Pause everything") is never overwritten with the
@@ -337,6 +346,7 @@ async function saveOnce(tenantId: string, userId: string | null, input: AiRepSet
     senderAddress: current.senderAddress,
     requireSenderAddress: current.requireSenderAddress,
     announceRecording: current.announceRecording,
+    fullAutopilot: current.fullAutopilot,
     ...patch,
   };
 

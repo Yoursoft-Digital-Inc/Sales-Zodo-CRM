@@ -8,6 +8,9 @@ import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
 import { createOwnerTask, Enrollment, handOver, leadName, NamedLead, notifyOwner, save, stopEnrollment } from './ai-rep.actions';
 import { CALL_OUTCOME_SOURCE, notifyPlatform } from './ai-rep.dnc';
+import { fullAutopilot, PERSON_REASON } from './ai-rep.autopilot';
+import { decideReply } from './ai-rep.reply-brain';
+import type { AiRepKnowledge } from './ai-rep.types';
 import { logEvent } from './ai-rep.events';
 import { bestRetryHour, retryAtHour } from './ai-rep.best-time';
 import { addWorkingDays, callTimeZone, inWindow, localParts, nextWindowStart, resolveTimeZone, withLocalTime } from './ai-rep.guard';
@@ -90,7 +93,7 @@ export function callbackTime(callbackAt: Date | null, settings: Settings, timeZo
 }
 
 /** Moves the plan past the current step (done, given up or skipped). */
-function advance(enrollment: Enrollment, settings: Settings, now: Date) {
+export function advance(enrollment: Enrollment, settings: Settings, now: Date) {
   const plan = resolvePlan(settings);
   if (!plan.custom) return { nextActionType: 'EMAIL', nextActionAt: new Date(now.getTime() + 24 * 60 * MINUTE) };
   const position = planPosition(enrollment, true);
@@ -246,7 +249,7 @@ async function act(call: Call, enrollment: Enrollment, lead: ResultLead, setting
   }
 
   const goOn = async (): Promise<boolean> => {
-    if (settings.continueAfterCallEnabled !== true || enrollment.status !== 'ACTIVE' || !lead.email?.trim()) return false;
+    if ((settings.continueAfterCallEnabled !== true && !fullAutopilot(settings)) || enrollment.status !== 'ACTIVE' || !lead.email?.trim()) return false;
     await save(enrollment, { lastActionAt: now, ...advance(enrollment, settings, now), nextActionType: AFTER_CALL, nextActionAt: now });
     return true;
   };
@@ -260,7 +263,7 @@ async function act(call: Call, enrollment: Enrollment, lead: ResultLead, setting
         return;
       }
       const reason = call.salesOutcome === 'MEETING_REQUESTED' ? `wants a meeting (on the phone): ${summary}` : `is interested (on the phone): ${summary}`;
-      await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', channel: 'CALL' });
+      await handOver(enrollment, lead, reason, { outcome: 'INTERESTED', channel: 'CALL', callStep: true }); // the plan still stands on this call
       await createOwnerTask(enrollment, lead, summary);
       return;
     }
@@ -309,7 +312,7 @@ async function act(call: Call, enrollment: Enrollment, lead: ResultLead, setting
     case 'UNCLEAR':
     default: {
       if (await goOn()) return;
-      await handOver(enrollment, lead, `had a phone call that needs a person: ${summary}`, { channel: 'CALL' });
+      await handOver(enrollment, lead, `had a phone call that needs a person: ${summary}`, { channel: 'CALL', callStep: true });
       return;
     }
   }
@@ -425,14 +428,47 @@ export async function applyCallResult(
     channel: 'CALL',
     metadata: { callId: fresh.id, status: fresh.status, salesOutcome: fresh.salesOutcome, durationSeconds: fresh.durationSeconds, failureStreak },
   });
+  const worked = ACTIVE_STATUSES.includes(enrollment.status);
   await act(fresh, enrollment, lead, settings, now, failureStreak);
   if (late) await dropPendingRetry(fresh, enrollment, now);
+  // Not awaited either (see below): it asks the model.
+  if (worked && fullAutopilot(settings) && ['CALLBACK_REQUESTED', 'NOT_INTERESTED'].includes(fresh.salesOutcome ?? '')) void personAfterCall(tenantId, fresh, lead, settings, now);
   // A result that ended the run: a finished run is not checked again, so unread emails (a "stop") are read now.
   // Loaded here because the engine itself imports this file.
   const { readEmailsAfterEnd } = await import('./ai-rep.engine');
   // Not awaited: reading asks the model, and the webhook must answer quickly.
   void readEmailsAfterEnd(tenantId, enrollment.id);
   return { acted: true };
+}
+
+/**
+ * Full autopilot: "call me back" and "not interested" are carried out at once, but the lead may also have complained or asked
+ * for a human on the phone. Then the AI does not call back and the owner is told.
+ */
+export async function personAfterCall(tenantId: string, call: Call, lead: ResultLead, settings: Settings, now: Date): Promise<void> {
+  try {
+    const enrollment = await prisma.aiRepEnrollment.findFirst({ where: { id: call.enrollmentId, tenantId } });
+    const lines = (Array.isArray(call.transcript) ? call.transcript : []) as Array<{ speaker?: string; text?: string }>;
+    const spoken = lines.filter((l) => l?.speaker === 'lead' && l.text).map((l) => l.text).join('\n').slice(-6000);
+    if (!enrollment || (!spoken && !call.summary)) return;
+    const back = call.salesOutcome === 'CALLBACK_REQUESTED';
+    const facts = await prisma.lead.findFirst({ where: { id: lead.id, tenantId }, select: { firstName: true, companyName: true, industry: true, productInterest: true, notes: true } });
+    if (!facts) return;
+    const decision = await decideReply({
+      enrollment, lead: facts, knowledge: settings.knowledge as AiRepKnowledge, reply: `(Said on the phone)\n${call.summary ? `(Summary: ${call.summary.slice(0, 1500)})\n` : ''}${spoken}`,
+      replyIds: [], category: back ? 'other' : 'not_interested', channel: 'EMAIL', canCall: false, meetingsAutomatic: false, now, spoken: true, full: true,
+    });
+    const who = leadName(lead);
+    if (decision && !decision.personNeeded) return;
+    const reason = decision?.personNeeded
+      ? `${PERSON_REASON[decision.personNeeded]} (on the phone): ${decision.thinking || call.summary || ''}`
+      : `had a phone call, and the AI could not check whether they had a complaint or asked for a person: ${call.summary || ''}`;
+    const current = await prisma.aiRepEnrollment.findFirst({ where: { id: enrollment.id, tenantId } });
+    if (current && ACTIVE_STATUSES.includes(current.status)) await handOver(current, lead, reason, { channel: 'CALL', personNeeded: decision?.personNeeded, callStep: Boolean(decision?.personNeeded) }); // unchecked: the call back they asked for is still due
+    else await notifyOwner(enrollment, `${who} needs you`, `${who} ${reason}`);
+  } catch (error) {
+    logger.warn('[AI Rep] could not check a call for a complaint', { callId: call.id, error: (error as Error).message });
+  }
 }
 
 /**

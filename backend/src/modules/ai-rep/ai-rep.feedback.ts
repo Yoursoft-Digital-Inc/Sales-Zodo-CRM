@@ -2,6 +2,7 @@
 // takes the answer itself. A week after a win, or three days after a no, it asks once for feedback; that answer is kept on
 // the lead for the owner and is never argued with. Leads who opted out are never asked.
 
+import { hello } from './ai-rep.text';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
@@ -25,7 +26,6 @@ export const MEETING_WAIT = 'MEETING_WAIT';
 const LEAD = { id: true, firstName: true, lastName: true, companyName: true, email: true, timezone: true, doNotContact: true, status: true, converted: true, convertedAt: true } as const;
 type FeedbackLead = Prisma.LeadGetPayload<{ select: typeof LEAD }>;
 
-const hello = (lead: { firstName: string | null }) => `Hi${lead.firstName?.trim() ? ` ${lead.firstName.trim()}` : ''},`;
 
 export const afterMeetingText = (lead: { firstName: string | null }, day: string) =>
   `${hello(lead)}\n\nWe had a meeting planned on ${day}. How was it for you, and is there anything you would still like to know?\n\n` +

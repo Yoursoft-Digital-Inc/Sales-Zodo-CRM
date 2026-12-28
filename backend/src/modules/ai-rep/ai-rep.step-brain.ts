@@ -29,6 +29,7 @@ const MAX_EVENTS = 25;
 const REUSE_MS = 24 * 60 * 60_000;
 const MEANINGFUL = ['DECIDED', 'EMAIL_SENT', 'AUTO_REPLIED', 'REPLY_RECEIVED', 'MEETING_OFFERED', 'CALL_STARTED', 'CALL_FINISHED', 'MESSAGE_SENT', 'MESSAGE_RECEIVED', 'MESSAGE_FAILED', 'SKIPPED', 'RESCHEDULED', 'RESUMED'];
 
+const PERSON_LINE = ' HAND_OVER only when a person is clearly needed.';
 const SYSTEM_PROMPT =
   'You are an experienced salesperson planning the next contact with a lead. Read everything that has happened, then choose the single best thing to do now.\n' +
   'Think about: what the lead said and wants, which channels they answer on, what was tried without an answer, how long ago, and what would feel helpful and not pushy.\n' +
@@ -48,6 +49,8 @@ export async function decideStep(input: {
   contactsLeft: number;
   channels: AiRepPlanChannel[];
   now: Date;
+  /** Full autopilot: a person is not one of the choices. */
+  full?: boolean;
 }): Promise<StepDecision | null> {
   const { enrollment, lead, knowledge, planned, position, channels, now } = input;
   // Phase 4 D5: the first step of a re-engaged run goes out as planned.
@@ -70,7 +73,7 @@ export async function decideStep(input: {
     if (meta && !waited && now.getTime() - last.createdAt.getTime() < REUSE_MS && channels.includes(meta.move as AiRepPlanChannel)) {
       return { move: meta.move as AiRepPlanChannel, thinking: meta.thinking || '', focus: meta.focus || '', waitDays: 0, again: true };
     }
-    const moves: StepMove[] = [...channels, ...(waited ? [] : ['WAIT' as const]), 'HAND_OVER'];
+    const moves: StepMove[] = [...channels, ...(waited ? [] : ['WAIT' as const]), ...(input.full ? [] : ['HAND_OVER' as const])];
     const facts = [
       lead.firstName && `First name: ${lead.firstName}`,
       lead.companyName && `Company: ${lead.companyName}`,
@@ -88,7 +91,7 @@ export async function decideStep(input: {
             required: ['thinking', 'move', 'focus', 'wait_days'],
             additionalProperties: false,
           },
-      system: SYSTEM_PROMPT,
+      system: input.full ? SYSTEM_PROMPT.replace(PERSON_LINE, '') : SYSTEM_PROMPT,
       user: `Now: ${now.toISOString().slice(0, 16).replace('T', ' ')}\nPlanned next: ${planned}. Contacts left in the plan, this one included: ${input.contactsLeft}.\n` +
             `Possible now: ${moves.join(', ')}\n` +
             `<business_knowledge>\n${tagSafe(knowledgeText(knowledge))}\n</business_knowledge>\n` +

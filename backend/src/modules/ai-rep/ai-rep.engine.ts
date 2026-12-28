@@ -9,9 +9,10 @@ import { bookingActive, bookingStep, readOffered, stripQuoted } from './booking/
 import { fillEmptyBodies } from './ai-rep.email-text';
 import { stripOurQuotes } from './ai-rep.quotes';
 import { blockAfterStop, holdUnread, markTold, modelUnavailable, notRead, readChecks, readForStop, readState, recordRead, readUnread, ownSentTexts, stopGate, tellReplyWaiting, type GateInput } from './ai-rep.stop-gate';
-import { gapCandidate } from './ai-rep.gaps';
+import { gapCandidate, recordGap } from './ai-rep.gaps';
 import { CallFacts, decideReply, safeMessage } from './ai-rep.reply-brain';
 import { decideStep } from './ai-rep.step-brain';
+import { countedSince, fixedAnswer, FULL_MAX_ANSWERS, fullAutopilot, PERSON_REASON, tellMeeting, tellTeam } from './ai-rep.autopilot';
 import { chooseMessageChannel } from './ai-rep.message-channel';
 import { messageGuardSettings } from './ai-rep.message-engine';
 import { Prisma } from '@prisma/client';
@@ -205,9 +206,9 @@ async function sentContext(enrollment: Enrollment): Promise<SentContext[]> {
 }
 
 /** Counted for this run only (since startedAt): a re-enrol resets the row but keeps its old events. */
-const countAutoAnswers = (enrollment: Enrollment) =>
+const countAutoAnswers = (enrollment: Enrollment, since = enrollment.startedAt) =>
   prisma.aiRepEvent.count({
-    where: { tenantId: enrollment.tenantId, enrollmentId: enrollment.id, type: 'AUTO_REPLIED', createdAt: { gte: enrollment.startedAt } },
+    where: { tenantId: enrollment.tenantId, enrollmentId: enrollment.id, type: 'AUTO_REPLIED', createdAt: { gte: since } },
   });
 
 const replySubject = (subject: string) => (/^\s*re:/i.test(subject) ? subject.trim() : `Re: ${subject.trim() || 'your message'}`);
@@ -255,10 +256,19 @@ async function possibleChannels(enrollment: Enrollment, lead: EngineLead, settin
 }
 
 /** Sends an answer the AI decided on, and moves the next planned step at least two working days out. The guard has said "go". */
+interface Answer {
+  subject: string;
+  bodyText: string;
+  thinking: string;
+  /** A ready-made text (ai-rep.autopilot fixedAnswer). */
+  fixed?: boolean;
+  gapId?: string;
+}
+
 async function sendAnswer(
   enrollment: Enrollment,
   lead: EngineLead,
-  answer: { subject: string; bodyText: string; thinking: string },
+  answer: Answer,
   guardCfg: GuardSettings,
   timeZone: string,
   now: Date,
@@ -274,7 +284,7 @@ async function sendAnswer(
   await logEvent(enrollment, 'AUTO_REPLIED', `AI Sales Rep answered ${leadName(lead)}${answer.thinking ? `: ${answer.thinking}` : ''}`, {
     channel: 'EMAIL',
     emailId: sent.id,
-    metadata: { thinking: answer.thinking },
+    metadata: { thinking: answer.thinking, ...(answer.fixed ? { fixed: true } : {}), ...(answer.gapId ? { gapId: answer.gapId } : {}) },
   });
 }
 
@@ -297,10 +307,10 @@ export async function planCall(
 }
 
 /** An answer that was ready outside the sending hours and waits on the enrollment for its time. */
-function waitingAnswer(enrollment: Enrollment): { subject: string; bodyText: string; thinking: string; callAt: Date | null } | null {
-  const draft = enrollment.pendingDraft as { kind?: string; subject?: string; bodyText?: string; thinking?: string; callAt?: string } | null;
+function waitingAnswer(enrollment: Enrollment): (Answer & { callAt: Date | null }) | null {
+  const draft = enrollment.pendingDraft as { kind?: string; subject?: string; bodyText?: string; thinking?: string; callAt?: string; fixed?: boolean; gapId?: string } | null;
   if (draft?.kind !== 'ANSWER_LATER' || !draft.bodyText) return null;
-  return { subject: draft.subject || 'Re: your message', bodyText: draft.bodyText, thinking: draft.thinking || '', callAt: draft.callAt ? new Date(draft.callAt) : null };
+  return { subject: draft.subject || 'Re: your message', bodyText: draft.bodyText, thinking: draft.thinking || '', callAt: draft.callAt ? new Date(draft.callAt) : null, fixed: draft.fixed, gapId: draft.gapId };
 }
 
 /**
@@ -330,6 +340,7 @@ async function thinkAndAct(ctx: {
   const lastInboundAt = newest.at;
   const knowledge = settings.knowledge as AiRepKnowledge;
   const { planned } = ctx;
+  const full = fullAutopilot(settings);
   const said = replies.map((r) => ({ ...r, bodyText: stripQuoted(r.bodyText) || r.bodyText }));
   const decision = await decideReply({
     enrollment,
@@ -346,7 +357,8 @@ async function thinkAndAct(ctx: {
     ...(settings.researchEnabled === true || storedClosing(enrollment.closing) ? { learn: true } : {}),
     meetingsAutomatic: settings.bookingEnabled && Boolean(await bookingActive(enrollment.tenantId, enrollment.ownerUserId)),
     now,
-    ...(settings.knowledgeGapsEnabled === true ? { gaps: true } : {}),
+    ...(settings.knowledgeGapsEnabled === true || full ? { gaps: true } : {}),
+    ...(full ? { full } : {}),
   });
   if (!decision) return null;
   const { move } = decision;
@@ -361,7 +373,14 @@ async function thinkAndAct(ctx: {
   const words = ctx.phone ?? replies.map((r) => stripQuoted(r.bodyText)).join('\n');
   if (decision.details) await keepDetails(enrollment, lead, decision.details, words, ctx.phone !== undefined ? 'the phone call' : 'their reply');
 
+  const hot = category === 'interested' || category === 'meeting_request' || move === 'offer_meeting' || move === 'call' || move === 'close';
+  if (decision.personNeeded) return toPerson(`${PERSON_REASON[decision.personNeeded]}: ${thinking}`, undefined, null, decision.personNeeded);
   // A refusal is never answered back: the AI may only agree to write later, or stop.
+  if (move === 'stop' && full && category !== 'not_interested') {
+    await stopNotInterested(enrollment, lead, thinking, lastInboundAt, now);
+    await notifyOwner(enrollment, `${leadName(lead)} is not interested`, `The AI stopped: ${thinking}`);
+    return { outcome: 'reply', detail: 'not_interested' };
+  }
   if (move === 'stop') return category === 'not_interested' ? null : toPerson(`replied, and the AI thinks they do not want this: ${thinking}`);
   if (move === 'follow_up_later') {
     const next = new Date(now.getTime() + decision.followUpDays * DAY);
@@ -374,7 +393,6 @@ async function thinkAndAct(ctx: {
   }
   if (category === 'not_interested') return null;
 
-  const hot = category === 'interested' || category === 'meeting_request' || move === 'offer_meeting' || move === 'call' || move === 'close';
   if (hot) await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
   if (move === 'hand_over') return toPerson(thinking, undefined, missing);
   if (move === 'close') {
@@ -411,7 +429,7 @@ async function thinkAndAct(ctx: {
       await notifyOwner(enrollment, `${leadName(lead)} asked for a call`, later ? `The AI will call on ${when} (their local time).` : 'The AI is about to call.');
       return { outcome: 'reply', detail: 'call_next' };
     }
-    message = message ?? request.question; // a number or a place is missing: ask for it
+    message = full && learned.otherNumber ? request.question : message ?? request.question; // a number or a place is missing: ask for it
   }
   // A planned call stays planned whatever is answered now, unless they called it off.
   let keepCallAt = planned?.at ?? null;
@@ -423,12 +441,19 @@ async function thinkAndAct(ctx: {
     const offered = await ctx.offerMeeting();
     if (offered) return offered;
   }
+  // Full autopilot: a ready-made answer keeps the conversation going while the owner is told what is missing.
+  const fixed = !message && full ? await fixedAnswer(enrollment, lead, move === 'offer_meeting' ? 'meeting' : 'question') : null;
+  message = message ?? fixed;
   if (!message) return toPerson(`the AI had no answer it could be sure of: ${thinking}`, undefined, missing);
+  const gapId = full && missing && settings.knowledgeGapsEnabled === true ? await recordGap(enrollment.tenantId, missing) : null;
+  if (full && move === 'offer_meeting') await tellMeeting(enrollment, lead, words);
+  else if (full && (missing || fixed || decision.forTeam)) await tellTeam(enrollment, lead, missing, thinking);
 
-  const answer = { subject: replySubject(newest.subject), bodyText: message, thinking };
+  const answer: Answer = { subject: replySubject(newest.subject), bodyText: message, thinking, ...(fixed ? { fixed: true } : {}), ...(gapId ? { gapId } : {}) };
   const draft = { subject: answer.subject, bodyText: message, kind: 'REPLY' } as Prisma.InputJsonValue;
   if (settings.mode === 'APPROVE_FIRST') return toPerson(`the AI wrote an answer for you to approve: ${thinking}`, draft);
-  if ((await countAutoAnswers(enrollment)) >= MAX_THOUGHT_ANSWERS) return toPerson(`the AI already answered ${MAX_THOUGHT_ANSWERS} times: ${thinking}`, draft);
+  const most = full ? FULL_MAX_ANSWERS : MAX_THOUGHT_ANSWERS;
+  if ((await countAutoAnswers(enrollment, full ? await countedSince(enrollment) : undefined)) >= most) return toPerson(`the AI already answered ${most} times: ${thinking}`, draft);
 
   const guard = await allowed(settings, guardCfg, enrollment, lead, now);
   if (guard.ok) {
@@ -450,11 +475,25 @@ async function thinkAndAct(ctx: {
   });
   return { outcome: 'reply', detail: 'answer_scheduled' };
 
-  async function toPerson(reason: string, kept?: Prisma.InputJsonValue, gapQuestion?: string | null): Promise<EngineResult> {
-    await handOver(enrollment, lead, reason, { lastInboundAt, gapQuestion, ...(kept ? { draft: kept } : {}), ...(hot ? { outcome: 'INTERESTED' as const } : {}) });
-    if (hot) await createOwnerTask(enrollment, lead, summary);
+  async function toPerson(reason: string, kept?: Prisma.InputJsonValue, gapQuestion?: string | null, personNeeded?: string): Promise<EngineResult> {
+    await handOver(enrollment, lead, reason, { lastInboundAt, gapQuestion: full && settings.knowledgeGapsEnabled !== true ? null : gapQuestion, personNeeded, ...(ctx.phone === undefined ? {} : { callStep: false }), ...(kept ? { draft: kept } : {}), ...(hot && !personNeeded ? { outcome: 'INTERESTED' as const } : {}) });
+    if (hot && !personNeeded) await createOwnerTask(enrollment, lead, summary);
     return { outcome: 'reply', detail: 'handover' };
   }
+}
+
+async function stopNotInterested(enrollment: Enrollment, lead: EngineLead, summary: string, lastInboundAt: Date, now: Date): Promise<void> {
+  await save(enrollment, { lastInboundAt });
+  await stopEnrollment(enrollment, 'The lead is not interested', 'NOT_INTERESTED', now);
+  await prisma.leadActivity.create({
+    data: {
+      leadId: lead.id,
+      type: 'NOTE',
+      title: 'Not interested (reply to AI Sales Rep)',
+      description: summary,
+      metadata: { source: 'ai-rep', enrollmentId: enrollment.id } as Prisma.InputJsonValue,
+    },
+  });
 }
 
 const canClose = (settings: Settings) => settings.convertMode === 'ASK' || settings.convertMode === 'AUTO';
@@ -499,8 +538,13 @@ async function afterCall(enrollment: Enrollment, lead: EngineLead, settings: Set
     });
     if (done) return settle(done);
   }
+  // Nothing at all is known about what was said: that is no reason to stop, the plan goes on.
+  if (fullAutopilot(settings) && lead.email?.trim() && !spoken && !call?.summary) {
+    await save(enrollment, { nextActionAt: addWorkingDays(now, AUTO_REPLY_PAUSE_WORKING_DAYS, guardSettings(settings), await resolveTimeZone(enrollment.tenantId, lead)) });
+    return settle({ outcome: 'waiting', detail: 'plan_goes_on' });
+  }
   const summary = call?.summary || 'No summary was written';
-  await handOver(enrollment, lead, `had a phone call that needs a person: ${summary}`, { channel: 'CALL', ...(call?.salesOutcome === 'UNCLEAR' ? {} : { outcome: 'INTERESTED' as const }) });
+  await handOver(enrollment, lead, `had a phone call that needs a person: ${summary}`, { channel: 'CALL', callStep: false, ...(call?.salesOutcome === 'UNCLEAR' ? {} : { outcome: 'INTERESTED' as const }) });
   if (call?.salesOutcome !== 'UNCLEAR') await createOwnerTask(enrollment, lead, summary);
   return settle({ outcome: 'waiting', detail: 'handover' });
 }
@@ -749,7 +793,9 @@ async function handleReplies(
   const guardCfg: GuardSettings = { ...guardSettings(settings), answeringLead: true };
   // A reply makes an answer that was still waiting for its sending time out of date. A colleague's away message does not:
   // the lead is still waiting for that answer.
-  if (waitingAnswer(enrollment) && !(otherSender && result.category === 'out_of_office')) await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId }, data: { pendingDraft: Prisma.DbNull } });
+  // In full autopilot no other message from a colleague does either: nobody else would answer the lead.
+  const keepAnswer = otherSender && fullAutopilot(settings) && Boolean(waitingAnswer(enrollment));
+  if (waitingAnswer(enrollment) && !keepAnswer && !(otherSender && result.category === 'out_of_office')) await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId }, data: { pendingDraft: Prisma.DbNull } });
 
   const meetingStep = async (category: string, choose?: 'only' | 'skip'): Promise<EngineResult | null> => {
     const step = await bookingStep({
@@ -785,6 +831,36 @@ async function handleReplies(
     if (done) return done;
   }
 
+  // Full autopilot: somebody else in the thread is not answered, but nothing waits for them either, unless it is one of the
+  // three things a person must see (or it could not be read).
+  if (otherSender && fullAutopilot(settings) && enrollment.status === 'ACTIVE' && !notRead(result) && ['interested', 'meeting_request', 'question', 'wrong_person', 'other'].includes(result.category)) {
+    const decision = await decideReply({
+      enrollment, lead, knowledge, reply: `(Written by someone else in the thread, not by the lead)\n${replyText(deciding)}`, replyIds: replies.map((r) => r.id),
+      category: result.category, channel: 'EMAIL', canCall: false, meetingsAutomatic: false, now, full: true,
+    });
+    if (decision) {
+      if (decision.personNeeded) {
+        await handOver(enrollment, lead, `${PERSON_REASON[decision.personNeeded]}${fromNote}: ${decision.thinking || summary}`, { lastInboundAt, personNeeded: decision.personNeeded });
+        return { outcome: 'reply', detail: 'handover' };
+      }
+      await assertLease(enrollment);
+      // The next planned email is not sent on top of what they just wrote.
+      const earliest = addWorkingDays(now, AUTO_REPLY_PAUSE_WORKING_DAYS, guardCfg, timeZone);
+      await save(enrollment, { lastInboundAt, ...(!planned && !keepAnswer && enrollment.nextActionAt && enrollment.nextActionAt.getTime() < earliest.getTime() ? { nextActionAt: earliest } : {}) });
+      await notifyOwner(enrollment, `Someone else wrote about ${leadName(lead)}`, `${summary}. The AI does not answer other people and goes on with the lead.`);
+      return { outcome: 'reply', detail: 'other_sender' };
+    }
+  }
+
+  // Full autopilot: whether a complaint or a legal matter is in it is not known, so the plain rules may not answer either.
+  if (!otherSender && fullAutopilot(settings) && enrollment.status === 'ACTIVE' && !['unsubscribe', 'not_interested', 'out_of_office'].includes(result.category)) {
+    const hot = result.category === 'interested' || result.category === 'meeting_request';
+    await handOver(enrollment, lead, `replied, and the AI could not work out an answer: ${summary}`, { lastInboundAt, gapQuestion: settings.knowledgeGapsEnabled === true ? missing : null, ...(hot ? { outcome: 'INTERESTED' as const } : {}) });
+    if (hot) await createOwnerTask(enrollment, lead, summary);
+    if (notRead(result)) await markTold(enrollment.tenantId, [newest.id]);
+    return { outcome: 'reply', detail: 'handover' };
+  }
+
   // The AI could not think it through (or the lead is not being worked): the plain rules.
   if (meetingCategory && (!choosing || thinkFirst)) {
     if (result.category !== 'other') await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
@@ -807,11 +883,12 @@ async function handleReplies(
       const draft = result.answer && !otherSender
         ? ({ subject: result.answer.subject, bodyText: result.answer.body, kind: 'REPLY' } as Prisma.InputJsonValue)
         : undefined;
-      const autoAnswers = await countAutoAnswers(enrollment);
+      const autoAnswers = await countAutoAnswers(enrollment, fullAutopilot(settings) ? await countedSince(enrollment) : undefined);
+      const mostAnswers = fullAutopilot(settings) ? FULL_MAX_ANSWERS : MAX_AUTO_ANSWERS;
       let reason = '';
       if (otherSender) reason = `asked a question from another address (a person answers): ${summary}`;
       else if (!result.answer || !result.confident) reason = `asked something the AI could not answer for sure: ${summary}`;
-      else if (autoAnswers >= MAX_AUTO_ANSWERS) reason = `asked another question (the AI answers at most ${MAX_AUTO_ANSWERS}): ${summary}`;
+      else if (autoAnswers >= mostAnswers) reason = `asked another question (the AI answers at most ${mostAnswers}): ${summary}`;
       else if (enrollment.status !== 'ACTIVE') reason = `asked a question while the AI was not working this lead: ${summary}`;
 
       if (!reason) {
@@ -837,6 +914,10 @@ async function handleReplies(
             await stopEnrollment(enrollment, guard.reason, (guard.outcome as AiRepOutcome) ?? null, now);
             return { outcome: 'reply', detail: 'blocked' };
           }
+        }
+        if ('retryAt' in guard && fullAutopilot(settings)) {
+          await save(enrollment, { lastInboundAt, nextActionAt: guard.retryAt, pendingDraft: { kind: 'ANSWER_LATER', subject: result.answer!.subject, bodyText: result.answer!.body, thinking: summary, ...(planned ? { callAt: planned.at.toISOString() } : {}) } });
+          return { outcome: 'reply', detail: 'answer_scheduled' };
         }
         // Not allowed to send now (hours, limits) or mailbox missing: a person answers instead.
         reason = `asked a question that could not be answered right now: ${summary}`;
@@ -879,17 +960,7 @@ async function handleReplies(
     }
 
     case 'not_interested': {
-      await save(enrollment, { lastInboundAt });
-      await stopEnrollment(enrollment, 'The lead is not interested', 'NOT_INTERESTED', now);
-      await prisma.leadActivity.create({
-        data: {
-          leadId: lead.id,
-          type: 'NOTE',
-          title: 'Not interested (reply to AI Sales Rep)',
-          description: summary,
-          metadata: { source: 'ai-rep', enrollmentId: enrollment.id } as Prisma.InputJsonValue,
-        },
-      });
+      await stopNotInterested(enrollment, lead, summary, lastInboundAt, now);
       return { outcome: 'reply', detail: 'not_interested' };
     }
 
@@ -1157,6 +1228,7 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
       contactsLeft: plan.steps.length - position,
       channels,
       now,
+      ...(fullAutopilot(settings) ? { full: true } : {}),
     });
     if (decision) {
       await assertLease(enrollment);
@@ -1270,9 +1342,16 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
     reengageEnabled: settings.reengageEnabled === true,
     ...(focus ? { focus } : {}),
   };
-  const { email: written, repeatedSubject } = await writeReengageEmail(enrollment, (extra) =>
-    writeStepEmail(enrollment, lead, { ...writerSettings, ...(extra ? { extraInstruction: extra } : {}) }),
-  );
+  const write = (extra?: string) => writeStepEmail(enrollment, lead, { ...writerSettings, ...(extra ? { extraInstruction: extra } : {}) });
+  // Research puts words from a website in front of the writer: its email is checked like every answer (prices, links, never-say).
+  const fits = (email: { subject: string; bodyText: string }) =>
+    settings.researchEnabled !== true || Boolean(safeMessage(`${email.subject}\n${stripClosing(email.bodyText)}`, knowledge, `${knowledgeText(knowledge)}\n${intro?.text ?? ''}`));
+  const first = await writeReengageEmail(enrollment, write);
+  const { repeatedSubject } = first;
+  let written = first.email;
+  if (!fits(written) && fullAutopilot(settings)) {
+    written = await write('Your last version could not be sent: it had a price, number, offer, link or topic that is not in the business knowledge. Write it without any of those.');
+  }
   if (chosenProduct) {
     await assertLease(enrollment);
     await logEvent(enrollment, 'PRODUCT_CHOSEN', `AI Sales Rep chose to pitch ${chosenProduct.product}`, {
@@ -1281,15 +1360,14 @@ async function run(enrollment: Enrollment, now: Date): Promise<EngineResult> {
   }
 
   const draft = { subject: written.subject, bodyText: written.bodyText, bodyHtml: written.bodyHtml, kind: 'STEP', stopPromise: written.stopPromise };
-  // Research puts words from a website in front of the writer: its email is checked like every answer (prices, links, never-say).
-  if (settings.researchEnabled === true && !safeMessage(`${written.subject}\n${stripClosing(written.bodyText)}`, knowledge, `${knowledgeText(knowledge)}\n${intro?.text ?? ''}`)) {
+  if (!fits(written)) {
     await handOver(enrollment, lead, 'the next email has a price, an offer, a link or a topic that is not in the business knowledge, so it was not sent. Please check it', {
       draft,
       data: { product: enrollment.product, productReason: enrollment.productReason },
     });
     return { outcome: 'waiting', detail: 'handover' };
   }
-  if (repeatedSubject) {
+  if (repeatedSubject && !fullAutopilot(settings)) {
     await handOver(enrollment, lead, 'the new email repeats the subject of an earlier one, so it was not sent', {
       draft,
       data: { product: enrollment.product, productReason: enrollment.productReason },

@@ -64,6 +64,7 @@ export function LeadAiCard({ leadId, leadName, hasEmail, timezone, doNotContact,
     const { results } = await aiRepApi.enroll([leadId]);
     if (!results[0]?.enrolled) throw new Error(results[0]?.reason || "This lead could not be added.");
   }, "Added to the AI Sales Rep", { failed: "Could not add the lead" });
+  const letContinue = useAiRepAction((id: string) => aiRepApi.letContinue(id), "The AI goes on with this lead", { failed: "Could not let the AI continue" });
   const stop = useAiRepAction((id: string) => aiRepApi.stop(id), "Stopped", { failed: "Could not stop" });
 
   const saveField = async (patch: { timezone?: string | null; doNotContact?: boolean }, done: string) => {
@@ -142,6 +143,11 @@ export function LeadAiCard({ leadId, leadName, hasEmail, timezone, doNotContact,
               {info.isLoading ? "Loading…" : doNotContact ? "Not added. This lead is marked do not contact." : hasEmail ? "Not added yet. Switch it on to start." : "This lead has no email address, so it cannot be added yet."}
             </p>
           )}
+          {canEdit && enrollment?.status === "WAITING_HUMAN" && settingsQuery.data?.settings.fullAutopilot ? (
+            <button type="button" className="btn accent sm" disabled={letContinue.isPending} onClick={() => letContinue.mutate(enrollment.id)}>
+              {letContinue.isPending ? "Saving…" : "Let the AI continue"}
+            </button>
+          ) : null}
           <LeadResearch research={enrollment?.research} />
           {events.length ? (
             <ul className="ai-rep-lead-events">

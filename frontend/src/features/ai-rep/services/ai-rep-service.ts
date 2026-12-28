@@ -63,6 +63,10 @@ export const aiRepApi = {
   async resume(id: string) {
     return unwrap(await api.post(`/ai-rep/enrollments/${encodeURIComponent(id)}/resume`));
   },
+  /** Full autopilot: gives a lead that waits for a person back to the AI. */
+  async letContinue(id: string) {
+    return unwrap(await api.post(`/ai-rep/enrollments/${encodeURIComponent(id)}/continue`));
+  },
   async stop(id: string) {
     return unwrap(await api.post(`/ai-rep/enrollments/${encodeURIComponent(id)}/stop`));
   },

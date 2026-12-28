@@ -7465,6 +7465,7 @@ model AiRepSettings {
   senderAddress            String? // the business address under AI emails
   requireSenderAddress     Boolean @default(false) // no AI email goes out while senderAddress is empty (notices about a booked meeting still do)
   announceRecording        Boolean @default(false) // the AI says at the start of a call that it may be recorded (the calling platform must know the field)
+  fullAutopilot            Boolean @default(false) // the AI goes on by itself; a person only for a complaint, a legal matter, a request for a person or a failure
   convertMode              String  @default("OFF") // OFF | ASK (the owner confirms) | AUTO: a lead who agreed to buy becomes a client
   updatedByUserId     String?
   createdAt           DateTime @default(now())

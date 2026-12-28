@@ -100,6 +100,7 @@ describe('routes and mounting', () => {
     ['post', '/enrollments/:id/approve'],
     ['post', '/enrollments/:id/pause'],
     ['post', '/enrollments/:id/resume'],
+    ['post', '/enrollments/:id/continue'],
     ['post', '/enrollments/:id/stop'],
     ['post', '/enrollments/:id/takeover'],
     ['post', '/pause-all'],

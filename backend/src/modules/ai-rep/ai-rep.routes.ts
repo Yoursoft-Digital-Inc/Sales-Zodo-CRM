@@ -34,6 +34,7 @@ router.get('/leads/:leadId', aiRepController.forLead);
 router.post('/enrollments/:id/approve', aiRepController.approve);
 router.post('/enrollments/:id/pause', aiRepController.pause);
 router.post('/enrollments/:id/resume', aiRepController.resume);
+router.post('/enrollments/:id/continue', aiRepController.letContinue);
 router.post('/enrollments/:id/stop', aiRepController.stop);
 router.post('/enrollments/:id/takeover', aiRepController.takeover);
 // Phone calls (Phase 2). The fixed path /calls/connection comes before /calls/:id.

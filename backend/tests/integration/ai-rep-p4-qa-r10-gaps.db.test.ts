@@ -427,7 +427,7 @@ d('QA R10: P4 D4 questions the AI could not answer', () => {
       callStart: '10:00', callEnd: '16:00', callDays: [2, 4], maxCallAttempts: 4, maxCallsPerDay: 33, bestCallTimeEnabled: true, voiceAgentId: 'agent-9',
       smsIndiaDltConfirmed: true, requireMessagingConsent: false, messageStart: '11:00', messageEnd: '15:00', maxMessagesPerLeadPerDay: 5, maxMessagesPerDay: 123,
       threadMatchEnabled: true, reengageEnabled: true, reengageAfterDays: 365, knowledgeGapsEnabled: true, enabled: false, paused: true,
-      researchEnabled: true, continueAfterCallEnabled: true, feedbackEnabled: true, convertMode: 'AUTO', requireCallConsent: true, senderAddress: '12 King Street', requireSenderAddress: true, announceRecording: false,
+      researchEnabled: true, continueAfterCallEnabled: true, feedbackEnabled: true, convertMode: 'AUTO', requireCallConsent: true, senderAddress: '12 King Street', requireSenderAddress: true, announceRecording: false, fullAutopilot: true,
       callsEnabled: false, smsEnabled: false, whatsappEnabled: false, bookingEnabled: false, knowledge: { ...KNOWLEDGE, tone: 'formal', offers: ['one'] },
     };
 

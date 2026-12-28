@@ -3,7 +3,8 @@
 // position BEFORE anything else can fail, then log. A lease is checked before the first write of each path and
 // again inside every send.
 
-import { gapCandidate } from './ai-rep.gaps';
+import { gapCandidate, recordGap } from './ai-rep.gaps';
+import { answersSince, countedSince, fixedAnswer, FULL_MAX_ANSWERS, FULL_MAX_TEXTS_PER_DAY, fullAutopilot, PERSON_REASON, tellMeeting, tellTeam } from './ai-rep.autopilot';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 
@@ -15,7 +16,7 @@ import { fillLeadDetails, keepDetails, learnFromReply } from './ai-rep.lead-deta
 import { laterDraft } from './ai-rep.feedback';
 import { decideReply } from './ai-rep.reply-brain';
 import { assertLease } from './ai-rep.lease';
-import { Enrollment, handOver, createOwnerTask, leadName, save, stopEnrollment } from './ai-rep.actions';
+import { Enrollment, handOver, createOwnerTask, leadName, notifyOwner, save, stopEnrollment } from './ai-rep.actions';
 import { logEvent } from './ai-rep.events';
 import { addWorkingDays, resolveTimeZone } from './ai-rep.guard';
 import { chooseMessageChannel } from './ai-rep.message-channel';
@@ -308,9 +309,9 @@ async function clearDue(enrollment: Enrollment): Promise<void> {
   await prisma.aiRepEnrollment.updateMany({ where: { id: enrollment.id, tenantId: enrollment.tenantId, messageDueAt: enrollment.messageDueAt }, data: { messageDueAt: null } });
 }
 
-async function autoAnswersToday(tenantId: string, leadId: string, now: Date): Promise<number> {
+async function autoAnswersToday(tenantId: string, leadId: string, now: Date, since?: Date): Promise<number> {
   return prisma.aiRepMessage.count({
-    where: { tenantId, leadId, direction: 'OUTBOUND', kind: 'ANSWER', status: { not: 'FAILED' }, createdAt: { gte: new Date(now.getTime() - 24 * HOUR) } },
+    where: { tenantId, leadId, direction: 'OUTBOUND', kind: 'ANSWER', status: { not: 'FAILED' }, createdAt: { gte: new Date(Math.max(now.getTime() - 24 * HOUR, since?.getTime() ?? 0)) } },
   });
 }
 
@@ -379,6 +380,11 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
   const choosing = readOffered(enrollment.offeredSlots, now).length > 0;
   const closes = settings.convertMode === 'ASK' || settings.convertMode === 'AUTO';
   const replyKey = newest.id;
+  const full = fullAutopilot(settings);
+  let fixed = false;
+  let forTeam = false;
+  let meetingAsked = false;
+  let meetingText: string | null = null;
   const meeting = (choose?: 'only' | 'skip') =>
     bookingStep({
       enrollment, lead, settings, channel, now, replyKey, choose, category: result.category,
@@ -406,12 +412,22 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       calls: callFactsFor(lead, planned, now),
       meetingsAutomatic: settings.bookingEnabled && Boolean(await bookingActive(enrollment.tenantId, enrollment.ownerUserId)),
       now,
-      ...(gaps ? { gaps } : {}),
+      ...(gaps || full ? { gaps: true } : {}),
+      ...(full ? { full } : {}),
       ...(closes ? { canClose: true } : {}),
       ...(settings.researchEnabled === true || storedClosing(enrollment.closing) ? { learn: true } : {}),
     });
+    if (!decision && full && result.category !== 'not_interested') {
+      // Whether a complaint or a legal matter is in it is not known, so the plain rules may not answer either.
+      const hot = result.category === 'interested' || result.category === 'meeting_request';
+      await finish();
+      await handOver(enrollment, lead, `wrote on ${label}, and the AI could not work out an answer: ${summary}`, { channel, gapQuestion: gaps ? gapFor() : null, ...(hot ? { outcome: 'INTERESTED' as const } : {}) });
+      if (hot) await createOwnerTask(enrollment, lead, summary);
+      return { outcome: 'reply', detail: 'handover' };
+    }
     if (decision) {
       asked = decision.unansweredQuestion;
+      forTeam = decision.forTeam === true;
       await assertLease(enrollment);
       const thinking = decision.thinking || summary;
       const learned = await learnFromReply(enrollment, lead, { phone: decision.leadPhone, timeZone: decision.leadTimeZone }, rows.map((r) => r.body).join('\n'));
@@ -419,6 +435,11 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
       const words = rows.map((r) => r.body).join('\n');
       if (decision.details) await keepDetails(enrollment, lead, decision.details, words, `their ${label} message`);
       let agreedAsk = false;
+      if (decision.personNeeded) {
+        await finish();
+        await handOver(enrollment, lead, `${PERSON_REASON[decision.personNeeded]}: ${thinking}`, { channel, personNeeded: decision.personNeeded });
+        return { outcome: 'reply', detail: 'handover' };
+      }
       if (decision.move === 'close' && result.category !== 'not_interested') {
         const agreed = await leadAgreed({ enrollment, settings, words: decision.agreedWords ?? '', said: words, now });
         if (agreed.kind === 'ready') {
@@ -460,15 +481,25 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
           await planCall(enrollment, lead, settings, thinking, request.at, later ? localLabel(request.at, request.timeZone) : '', {});
           return { outcome: 'reply', detail: 'call_next' };
         }
-        reply = reply ?? request.question; // a number or a place is missing: ask for it
+        reply = full && learned.otherNumber ? request.question : reply ?? request.question; // a number or a place is missing: ask for it
       }
       if (keepCallAt && decision.cancelCall) {
         keepCallAt = null;
         await logEvent(enrollment, 'RESCHEDULED', `${leadName(lead)} no longer wants the planned call: ${thinking}`, { channel: 'CALL', metadata: { cancelsCall: true } });
       }
       // The message goes through the question path below: its limits, hours and "sent once" rules apply.
-      const text = cleanAnswer(reply, channel, knowledge);
+      let text = cleanAnswer(reply, channel, knowledge);
       const wantsMeeting = decision.move === 'offer_meeting';
+      meetingAsked = wantsMeeting;
+      meetingText = text;
+      if (full && decision.move === 'stop' && result.category !== 'not_interested') {
+        Object.assign(result, { category: 'not_interested', summary: thinking });
+        await notifyOwner(enrollment, `${leadName(lead)} is not interested`, `The AI stopped: ${thinking}`);
+      }
+      if (full && !text && result.category !== 'not_interested' && !(wantsMeeting && settings.bookingEnabled)) {
+        text = await fixedAnswer(enrollment, lead, wantsMeeting ? 'meeting' : 'question', true);
+        fixed = Boolean(text);
+      }
       if (result.category !== 'not_interested' && text && (decision.move === 'reply' || agreedAsk || decision.move === 'call' || (wantsMeeting && !settings.bookingEnabled))) {
         if (wantsMeeting || result.category === 'interested' || result.category === 'meeting_request') {
           await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
@@ -482,6 +513,12 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
     if (result.category !== 'other') await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data: { temperature: 'HOT' } });
     const step = await meeting(thinkFirst ? 'skip' : undefined);
     if (step.handled) return { outcome: 'reply', detail: step.detail };
+    // Full autopilot: no times could be offered, so the lead is asked for one.
+    const ask = full && meetingAsked ? meetingText ?? (await fixedAnswer(enrollment, lead, 'meeting', true)) : null;
+    if (ask) {
+      fixed = !meetingText;
+      Object.assign(result, { category: 'question', answer: ask, confident: true });
+    }
   }
 
   switch (result.category) {
@@ -541,11 +578,13 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
 
     case 'question': {
       let reason = '';
+      const since = full ? await countedSince(enrollment) : undefined;
+      const mostToday = full ? FULL_MAX_TEXTS_PER_DAY : MAX_AUTO_ANSWERS_PER_DAY;
       if (!result.answer || !result.confident) reason = `asked something the AI could not answer for sure: ${summary}`;
       else if (enrollment.status !== 'ACTIVE') reason = `asked a question while the AI was not working this lead: ${summary}`;
-      else if ((await autoAnswersToday(enrollment.tenantId, lead.id, now)) >= MAX_AUTO_ANSWERS_PER_DAY) {
-        reason = `asked another question (the AI answers at most ${MAX_AUTO_ANSWERS_PER_DAY} a day): ${summary}`;
-      }
+      else if ((await autoAnswersToday(enrollment.tenantId, lead.id, now, since)) >= mostToday) {
+        reason = `asked another question (the AI answers at most ${mostToday} a day): ${summary}`;
+      } else if (since && (await answersSince(enrollment, since)) >= FULL_MAX_ANSWERS) reason = `wrote again (the AI already answered ${FULL_MAX_ANSWERS} times): ${summary}`;
       if (!reason) {
         const gate = await stopGate({ tenantId: enrollment.tenantId, lead, enrollment, settings, now });
         if (!gate.ok) {
@@ -577,12 +616,17 @@ export async function handleInboundMessages(enrollment: Enrollment, lead: Messag
           const nextAt = enrollment.nextActionAt && enrollment.nextActionAt.getTime() > earliest.getTime() ? enrollment.nextActionAt : earliest;
           await finish({ lastActionAt: now, nextActionAt: keepCallAt ?? nextAt });
           if (sent.status !== 'duplicate') {
-            await logEvent(enrollment, 'AUTO_REPLIED', `AI Sales Rep answered ${leadName(lead)} on ${label}: ${result.summary || summary}`, { channel, metadata: { question: summary, messageId: sent.message.id } });
+            const unknown = full ? gapFor() : null;
+            const gapId = unknown && gaps ? await recordGap(enrollment.tenantId, unknown) : null;
+            if (full && meetingAsked) await tellMeeting(enrollment, lead, rows.map((r) => r.body).join('\n'));
+            else if (unknown || fixed || forTeam) await tellTeam(enrollment, lead, unknown, result.summary || summary);
+            await logEvent(enrollment, 'AUTO_REPLIED', `AI Sales Rep answered ${leadName(lead)} on ${label}: ${result.summary || summary}`, { channel, metadata: { question: summary, messageId: sent.message.id, ...(fixed ? { fixed: true } : {}), ...(gapId ? { gapId } : {}) } });
           }
           return { outcome: 'reply', detail: 'auto_replied' };
         }
-        if (sent.status === 'not_now' && sent.retryAt.getTime() - first.createdAt.getTime() <= MAX_ANSWER_DELAY_MS) {
-          // Outside the hours or at a limit: answered when it opens. The messages stay unhandled.
+        if (sent.status === 'not_now' && ((full && sent.retryAt.getTime() - now.getTime() > HOUR) || sent.retryAt.getTime() - first.createdAt.getTime() <= MAX_ANSWER_DELAY_MS)) {
+          // Outside the hours or at a limit: answered when it opens. The messages stay unhandled. A channel that is broken
+          // says "in 15 minutes" again and again, so that is never waited for longer than the usual delay.
           await save(enrollment, { messageDueAt: sent.retryAt });
           return { outcome: 'waiting', detail: 'answer_later' };
         }

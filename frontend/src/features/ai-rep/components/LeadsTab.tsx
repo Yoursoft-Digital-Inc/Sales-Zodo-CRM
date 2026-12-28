@@ -7,7 +7,7 @@ import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { aiRepApi } from "../services/ai-rep-service";
 import { ENROLLMENT_STATUS_LIST, errorText, nextActionName, outcomeLabel, statusLabel, statusTone, stepLabel } from "../ai-rep-format";
 import type { AiRepEnrollment, AiRepStatus } from "../types";
-import { useAiRepAction } from "./useAiRep";
+import { useAiRepAction, useAiRepSettings } from "./useAiRep";
 
 const STATUS_OPTIONS = [
   { value: "", label: "All statuses" },
@@ -52,6 +52,8 @@ export function LeadsTab() {
 
   const pause = useAiRepAction((id: string) => aiRepApi.pause(id), "Paused", { failed: "Could not pause" });
   const resume = useAiRepAction((id: string) => aiRepApi.resume(id), "Resumed", { failed: "Could not resume" });
+  const full = useAiRepSettings().data?.settings.fullAutopilot === true;
+  const letContinue = useAiRepAction((id: string) => aiRepApi.letContinue(id), "The AI goes on with this lead", { failed: "Could not let the AI continue" });
   const stop = useAiRepAction((id: string) => aiRepApi.stop(id), "Stopped", { failed: "Could not stop" });
   const takeover = useAiRepAction((id: string) => aiRepApi.takeover(id), "You took over this lead", { failed: "Could not take over" });
 
@@ -107,6 +109,7 @@ export function LeadsTab() {
                   const open = !["STOPPED", "COMPLETED"].includes(row.status);
                   const actions = [
                     row.status === "PAUSED" ? { label: "Resume", icon: "play", run: () => resume.mutate(row.id) } : null,
+                    full && row.status === "WAITING_HUMAN" ? { label: "Let the AI continue", icon: "play", run: () => letContinue.mutate(row.id) } : null,
                     open && row.status !== "PAUSED" ? { label: "Pause", icon: "pause", run: () => pause.mutate(row.id) } : null,
                     open ? { label: "Stop", icon: "close", tone: "red", run: () => void askStop(row) } : null,
                     open ? { label: "Take over", icon: "user", run: () => void askTakeover(row) } : null,

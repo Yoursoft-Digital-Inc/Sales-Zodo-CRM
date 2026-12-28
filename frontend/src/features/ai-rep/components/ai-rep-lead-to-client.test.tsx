@@ -55,6 +55,20 @@ describe("From lead to client settings", () => {
     expect(api.updateSettings).toHaveBeenLastCalledWith({ continueAfterCallEnabled: true });
   });
 
+  it("full autopilot asks first, and says when meetings cannot be booked", async () => {
+    await show();
+    await press(toggle("Full autopilot"));
+    expect(confirm.mock.calls[0][0]).toContain("without asking you");
+    expect(api.updateSettings).toHaveBeenLastCalledWith({ fullAutopilot: true });
+    await show({ fullAutopilot: true });
+    expect(host.textContent).toContain("Meeting booking is off");
+    await show({ fullAutopilot: true, bookingEnabled: true });
+    expect(host.textContent).not.toContain("Meeting booking is off");
+    await press(toggle("Full autopilot"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(api.updateSettings).toHaveBeenLastCalledWith({ fullAutopilot: false });
+  });
+
   it("does nothing when the question is answered with no", async () => {
     confirm.mockResolvedValue(false);
     await show();

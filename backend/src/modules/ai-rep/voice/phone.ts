@@ -137,3 +137,16 @@ export function leadCallNumber(
   }
   return null;
 }
+
+/** North American numbers that cost extra (900, 976) or belong to other countries that share the "1" (the Caribbean). */
+const NOT_ORDINARY = /^\+1(?:900|242|246|264|268|284|340|345|441|473|649|658|664|721|758|767|784|809|829|849|868|869|876|\d{3}976)/;
+
+/** Numbers that cost extra in the other countries of the table. */
+const PREMIUM = /^\+(?:449|4470|4487|6119|651900|3389|3190[069]|49900|49137|4390|4393|3989|3290|64900|34(?:80[367]|905)|4190[016])/;
+
+/** Is this E.164 number an ordinary one with the same country code as the number (or the country) we already have? */
+export function sameRegion(number: string, known: string | null, country: string | null | undefined): boolean {
+  if (NOT_ORDINARY.test(number) || PREMIUM.test(number)) return false;
+  const code = (known && countryByDialPrefix(known.replace(/\D/g, ''))?.dial) || countryInfo(country)?.dial;
+  return Boolean(code) && countryByDialPrefix(number.replace(/\D/g, ''))?.dial === code;
+}
