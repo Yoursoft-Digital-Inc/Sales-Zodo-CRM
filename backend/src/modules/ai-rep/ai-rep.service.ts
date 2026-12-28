@@ -21,6 +21,9 @@ import { introEventMetadata } from './ai-rep.intro-test';
 import { AiRepStatus, CLOSED_LEAD_STATUSES } from './ai-rep.types';
 import { sendAsOwner } from './ai-rep.writer';
 import { isReengagedRun, reengageBlockedNow } from './ai-rep.reengage';
+import { fullAutopilot } from './ai-rep.autopilot';
+import { advance, AFTER_CALL } from './ai-rep.call-results';
+import { finishClosing } from './ai-rep.convert';
 import { STOPPED_BY_USER, stopEnrollment } from './ai-rep.actions';
 import { decideUnreadable, stopGate } from './ai-rep.stop-gate';
 import { rearmMessageWakeups } from './ai-rep.wakeups';
@@ -425,6 +428,100 @@ async function resume(tenantId: string, id: string, actor: ServiceActor) {
   return enrollment;
 }
 
+/** What the lead wrote or said last and nobody answered yet: the AI reads it again and answers it. */
+async function unansweredByUs(enrollment: Enrollment, lead: { id: string; email: string | null }) {
+  const { tenantId, id, startedAt } = enrollment;
+  const events = await prisma.aiRepEvent.findMany({
+    where: { tenantId, enrollmentId: id, createdAt: { gte: startedAt }, type: { in: ['REPLY_RECEIVED', 'AUTO_REPLIED', 'EMAIL_SENT', 'MEETING_OFFERED', 'MEETING_BOOKED', 'HANDOVER', 'CALL_FINISHED', 'RESUMED'] } },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+    select: { type: true, emailId: true, metadata: true, createdAt: true },
+  });
+  const meta = (e: (typeof events)[number]) => (e.metadata ?? {}) as { matchedBy?: string; personNeeded?: string; status?: string; callStep?: boolean };
+  const handover = events.find((e) => e.type === 'HANDOVER');
+  // A complaint, a legal matter or a wish for a person was dealt with by the person who now lets the AI go on.
+  const settled = Boolean(handover && meta(handover).personNeeded);
+  // Handed over right after a phone talk: that call step of the plan is done, though the plan was not moved on.
+  // (Older hand-overs do not say so themselves: there it is the one that came within a minute of the talk.)
+  const resumed = events.find((e) => e.type === 'RESUMED')?.createdAt ?? startedAt;
+  const talk = events.find((e) => e.type === 'CALL_FINISHED');
+  const callDone = Boolean(
+    talk && meta(talk).status === 'COMPLETED' && talk.createdAt > resumed &&
+    events.some((e) => e.type === 'HANDOVER' && e.createdAt > resumed && (meta(e).callStep ?? Math.abs(e.createdAt.getTime() - talk.createdAt.getTime()) < 60_000)),
+  );
+  const spokeAt = talk && meta(talk).status === 'COMPLETED' ? talk.createdAt : null;
+  const written = lead.email?.trim();
+  // A planned email or text that crossed with their message is not an answer to it.
+  const planned = events.filter((e) => e.type === 'EMAIL_SENT' && e.emailId).map((e) => e.emailId as string);
+  const answeredAfter = async (at: Date) =>
+    events.some((e) => ['AUTO_REPLIED', 'MEETING_OFFERED', 'MEETING_BOOKED'].includes(e.type) && e.createdAt > at) ||
+    Boolean(
+      await prisma.email.findFirst({
+        where: { tenantId, status: 'SENT', createdAt: { gt: at }, id: { notIn: planned }, OR: [{ leadId: lead.id }, ...(written ? [{ toAddresses: { array_contains: [{ email: written }] } }] : [])] },
+        select: { id: true },
+      }),
+    ) ||
+    Boolean(await prisma.aiRepMessage.findFirst({ where: { tenantId, leadId: lead.id, direction: 'OUTBOUND', kind: { not: 'PLAN' }, status: { not: 'FAILED' }, createdAt: { gt: at } }, select: { id: true } }));
+
+  const reply = events.find((e) => e.type === 'REPLY_RECEIVED' && e.emailId && meta(e).matchedBy !== 'THREAD');
+  const email = reply ? await prisma.email.findFirst({ where: { tenantId, id: reply.emailId as string }, select: { receivedAt: true, createdAt: true } }) : null;
+  const text = await prisma.aiRepMessage.findFirst({ where: { tenantId, leadId: lead.id, direction: 'INBOUND', createdAt: { gte: startedAt } }, orderBy: { createdAt: 'desc' }, select: { id: true, createdAt: true } });
+  const call = written
+    ? await prisma.aiRepCall.findFirst({
+        where: { tenantId, enrollmentId: id, status: 'COMPLETED', resultHandledAt: { not: null }, startedAt: { gte: startedAt }, salesOutcome: { in: ['INTERESTED', 'MEETING_REQUESTED', 'UNCLEAR'] } },
+        orderBy: { startedAt: 'desc' },
+        select: { startedAt: true },
+      })
+    : null;
+  const found = [
+    ...(email ? [{ kind: 'email' as const, at: email.receivedAt ?? email.createdAt, id: '' }] : []),
+    ...(text ? [{ kind: 'text' as const, at: text.createdAt, id: text.id }] : []),
+    ...(call ? [{ kind: 'call' as const, at: call.startedAt, id: '' }] : []),
+  ].sort((a, b) => b.at.getTime() - a.at.getTime())[0];
+  if (!found) return { settled, personNeeded: settled, lastWords: spokeAt, open: null, callDone };
+  const answered = settled || (await answeredAfter(found.at));
+  return { settled: answered, personNeeded: settled, lastWords: spokeAt && spokeAt > found.at ? spokeAt : found.at, open: answered ? null : found, callDone };
+}
+
+/** Full autopilot: a person gives a lead that waits for them back to the AI, which goes on from where the talk stopped. */
+async function letContinue(tenantId: string, id: string, actor: ServiceActor) {
+  const enrollment = await loadEnrollment(tenantId, id, actor);
+  if (enrollment.status !== 'WAITING_HUMAN') throw new BadRequestError('This lead is not waiting for you');
+  const settings = await getSettings(tenantId);
+  if (!fullAutopilot(settings)) throw new BadRequestError('Turn on Full autopilot in the AI Sales Rep settings first');
+  const lead = await prisma.lead.findFirst({ where: { id: enrollment.leadId, tenantId }, select: { id: true, email: true, timezone: true } });
+  if (!lead) throw new NotFoundError('Lead not found');
+  // They already agreed or paid: the AI makes the client instead of selling on.
+  const { settled, open, callDone, personNeeded, lastWords } = await unansweredByUs(enrollment, lead);
+  const closed = await finishClosing(enrollment, new Date(), { personNeeded, lastWords });
+  if (closed === false) throw new ConflictError('The client could not be made automatically. Please convert the lead yourself');
+  if (closed !== null) {
+    await logEvent(enrollment, 'RESUMED', 'A person let the AI Sales Rep finish the sale', { metadata: { byUserId: actor.userId, from: 'closing' } });
+    return prisma.aiRepEnrollment.findFirst({ where: { id, tenantId } });
+  }
+  const newOwner = await reassignedOwner(tenantId, enrollment, null);
+  const now = new Date();
+  // Somebody just dealt with this lead: the plan leaves them two working days, as after any answer.
+  const earliest = settled ? addWorkingDays(now, HUMAN_ANSWER_PAUSE_WORKING_DAYS, guardSettings(settings), await resolveTimeZone(tenantId, lead)) : now;
+  const step = callDone && enrollment.nextActionType === 'CALL' ? advance(enrollment, settings, now) : null;
+  const plannedAt = step ? step.nextActionAt : enrollment.nextActionAt;
+  const next = plannedAt && plannedAt.getTime() > earliest.getTime() && !open ? plannedAt : earliest;
+  const taken = await prisma.aiRepEnrollment.updateMany({
+    where: { id, tenantId, status: 'WAITING_HUMAN', OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] },
+    data: {
+      status: 'ACTIVE', outcome: null, stopReason: null, failureCount: 0, pendingDraft: Prisma.DbNull, ...step, nextActionAt: next, ...newOwner,
+      ...(open?.kind === 'email' ? { lastInboundAt: new Date(open.at.getTime() - 1) } : {}),
+      ...(open?.kind === 'call' ? { nextActionType: AFTER_CALL } : {}),
+    },
+  });
+  if (!taken.count) throw new ConflictError('This lead is being processed. Try again in a moment.');
+  if (open?.kind === 'text') await prisma.aiRepMessage.updateMany({ where: { id: open.id, tenantId }, data: { handledAt: null } });
+  await logEvent(enrollment, 'RESUMED', 'A person let the AI Sales Rep go on with this lead', { metadata: { byUserId: actor.userId, from: open?.kind ?? 'plan', ...(newOwner ? { ownerChanged: true } : {}) } });
+  if (actor.userId) await decideUnreadable(enrollment, actor.userId);
+  await rearmMessageWakeups(tenantId, id);
+  return prisma.aiRepEnrollment.findFirstOrThrow({ where: { id, tenantId } });
+}
+
 async function endByUser(
   tenantId: string,
   id: string,
@@ -657,6 +754,7 @@ export const aiRepService = {
   approve,
   pause,
   resume,
+  letContinue,
   stop,
   takeover,
   overview,

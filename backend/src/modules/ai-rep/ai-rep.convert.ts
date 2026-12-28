@@ -4,6 +4,8 @@
 
 import { prisma } from '../../config/database';
 import { logger } from '../../common/utils/logger';
+import { BadRequestError } from '../../common/errors/HttpErrors';
+import { fullAutopilot } from './ai-rep.autopilot';
 import { leadsService } from '../leads/leads.service';
 import { createOwnerTask, Enrollment, handOver, leadName, NOT_STOPPED_BY_USER, notifyOwner, save } from './ai-rep.actions';
 import { logEvent } from './ai-rep.events';
@@ -22,6 +24,8 @@ export interface Closing {
   at: string;
   /** When they were asked for a missing detail. */
   askedAt?: string;
+  /** How often they were asked (more than once only in full autopilot). */
+  asks?: number;
   /** The client was made, or the owner was told. Without it the work was cut off and is done again. */
   handledAt?: string;
 }
@@ -43,6 +47,13 @@ export function missingForClient(lead: Pick<ClientLead, 'firstName' | 'lastName'
   ].filter(Boolean);
 }
 
+/** Full autopilot, once they were asked: a first name and a business are enough for a client record. */
+const enoughName = (lead: ClientLead): boolean => {
+  const company = (lead.companyName || lead.organization || '').trim();
+  return Boolean(company && lead.firstName?.trim() && lead.firstName.trim() !== company);
+};
+const MAX_ASKS = 3;
+
 export type Agreed =
   | { kind: 'ready'; closing: Closing }
   | { kind: 'ask'; question: string }
@@ -54,11 +65,13 @@ const keep = async (enrollment: Enrollment, closing: Closing) => {
 };
 
 /** The thinking step read a yes to buying. `said` is what the lead wrote: the yes must really be in it. */
-export async function leadAgreed(input: { enrollment: Enrollment; settings: { convertMode?: string; mode: string }; words: string; said: string; now: Date }): Promise<Agreed> {
+export async function leadAgreed(input: { enrollment: Enrollment; settings: { convertMode?: string; mode: string; fullAutopilot?: boolean }; words: string; said: string; now: Date }): Promise<Agreed> {
   const { enrollment, settings, now } = input;
+  const full = fullAutopilot(settings);
   const earlier = storedClosing(enrollment.closing);
   const words = plainWords(input.words);
   if (!earlier && (words.length < 2 || !` ${plainWords(input.said)} `.includes(` ${words} `))) {
+    if (full) return { kind: 'ask', question: 'I am glad to hear that. To be sure I understand you correctly: would you like to go ahead? If so, please answer "Yes, please go ahead" and I will set everything up.' };
     return { kind: 'person', reason: 'seems ready to buy, but did not say so in clear words' };
   }
   const closing: Closing = earlier ?? { source: 'WRITTEN_YES', evidence: input.words.trim().slice(0, 300), at: now.toISOString() };
@@ -69,10 +82,11 @@ export async function leadAgreed(input: { enrollment: Enrollment; settings: { co
     await keep(enrollment, closing);
     await logEvent(enrollment, 'AGREED', `${leadName(lead)} agreed to buy: "${closing.evidence}"`, { metadata: { ...closing } });
   }
-  const missing = missingForClient(lead, Boolean(closing.askedAt));
+  const missing = full && closing.askedAt && enoughName(lead) ? [] : missingForClient(lead, Boolean(closing.askedAt));
   if (missing.length) {
-    if (closing.askedAt) return { kind: 'person', reason: `agreed to buy ("${closing.evidence}"), but we still do not have ${missing.join(' and ')}` };
-    await keep(enrollment, { ...closing, askedAt: now.toISOString() });
+    const asks = (closing.asks ?? (closing.askedAt ? 1 : 0)) + 1;
+    if (closing.askedAt && !(full && asks <= MAX_ASKS)) return { kind: 'person', reason: `agreed to buy ("${closing.evidence}"), but we still do not have ${missing.join(' and ')}` };
+    await keep(enrollment, { ...closing, askedAt: now.toISOString(), ...(full ? { asks } : {}) });
     return { kind: 'ask', question: `Thank you, that is great news. To set everything up, could you tell me ${missing.join(' and ')}?` };
   }
   if (settings.convertMode !== 'AUTO' || settings.mode === 'APPROVE_FIRST') {
@@ -82,16 +96,20 @@ export async function leadAgreed(input: { enrollment: Enrollment; settings: { co
 }
 
 /** Makes the client and ends the run. False when it could not be done (the owner then has it). */
-export async function makeClient(enrollment: Enrollment, closing: Closing, now: Date): Promise<boolean> {
+export async function makeClient(enrollment: Enrollment, closing: Closing, now: Date, documentClientId?: string): Promise<boolean> {
   const lead = await loadLead(enrollment.tenantId, enrollment.leadId);
   if (!lead) return false;
   let clientId = lead.convertedToClientId;
   if (!lead.converted) {
+    // The client already on the accepted or paid document is the one to use: no second record next to it.
+    const link = (id: string | null) => prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId, converted: false }, data: { convertedToClientId: id } });
     try {
+      if (documentClientId) await link(documentClientId);
       const business = Boolean((lead.companyName || lead.organization || '').trim());
       const made = await leadsService.convertToClient(lead.id, enrollment.tenantId, { clientType: business ? 'COMPANY' : 'INDIVIDUAL', createContact: true }, enrollment.ownerUserId);
       clientId = made.clientId;
     } catch (error) {
+      if (documentClientId) await link(lead.convertedToClientId);
       logger.warn('[AI Rep] could not make the client', { leadId: lead.id, error: (error as Error).message });
       await keep(enrollment, closing);
       await handOver(enrollment, lead, `agreed to buy (${closing.evidence}), but the client could not be made automatically. Please convert the lead yourself`, { outcome: 'INTERESTED' });
@@ -105,24 +123,47 @@ export async function makeClient(enrollment: Enrollment, closing: Closing, now: 
   return true;
 }
 
-type Found = Pick<Closing, 'source' | 'evidence'> & { known: boolean };
+/**
+ * A person lets the AI go on with a lead who already agreed or paid: the client is made now instead of selling on.
+ * Null when nothing was agreed; otherwise whether it worked. Throws what is missing when only the lead's data stands in the way.
+ */
+export async function finishClosing(enrollment: Enrollment, now: Date, since: { personNeeded: boolean; lastWords: Date | null }): Promise<boolean | null> {
+  const closing = storedClosing(enrollment.closing);
+  const lead = closing ? await loadLead(enrollment.tenantId, enrollment.leadId) : null;
+  if (!closing || !lead) return null;
+  // A yes counts only while it is their last word: after it they may have complained or changed their mind.
+  if (closing.source === 'WRITTEN_YES' && (since.personNeeded || (since.lastWords && since.lastWords > new Date(closing.askedAt ?? closing.at)))) return null;
+  const missing = enoughName(lead) ? [] : missingForClient(lead, true);
+  if (!lead.converted && missing.length) throw new BadRequestError(`This lead already agreed to buy. Add ${missing.join(' and ').replace(/your/g, 'their')} on the lead first, then try again`);
+  const { tenantId } = enrollment;
+  const select = { clientId: true } as const;
+  const doc =
+    closing.source === 'QUOTE' ? await prisma.quote.findFirst({ where: { tenantId, leadId: lead.id, quoteNumber: closing.evidence }, select })
+    : closing.source === 'PROPOSAL' ? await prisma.proposal.findFirst({ where: { tenantId, leadId: lead.id, proposalNumber: closing.evidence }, select })
+    : closing.source === 'INVOICE' ? await prisma.invoice.findFirst({ where: { tenantId, invoiceNumber: closing.evidence, project: { is: { leadId: lead.id } } }, select })
+    : null;
+  return makeClient(enrollment, closing, now, doc?.clientId ?? undefined);
+}
+
+type Found = Pick<Closing, 'source' | 'evidence'> & { known: string | null };
 
 /** Leads the AI worked on who accepted a quote or proposal, or paid an invoice of their deal. */
 export async function sweepWon(now: Date): Promise<number> {
-  const on = await prisma.aiRepSettings.findMany({ where: { enabled: true, paused: false, convertMode: { in: ['ASK', 'AUTO'] } }, select: { tenantId: true, convertMode: true } });
+  const on = await prisma.aiRepSettings.findMany({ where: { enabled: true, paused: false, convertMode: { in: ['ASK', 'AUTO'] } }, select: { tenantId: true, convertMode: true, mode: true, fullAutopilot: true } });
   const since = new Date(now.getTime() - PROOF_DAYS * DAY);
   let done = 0;
-  for (const { tenantId, convertMode } of on) {
+  for (const { tenantId, convertMode, ...rest } of on) {
+    const full = fullAutopilot(rest);
     const worked = { tenantId, leadId: { not: null }, lead: { is: { converted: false, doNotContact: false } } };
     const [quotes, proposals, invoices] = await Promise.all([
       prisma.quote.findMany({ where: { ...worked, status: { in: ['ACCEPTED', 'SIGNED'] }, updatedAt: { gte: since } }, select: { leadId: true, clientId: true, quoteNumber: true }, orderBy: { updatedAt: 'desc' }, take: SWEEP_LEADS }),
       prisma.proposal.findMany({ where: { ...worked, status: 'ACCEPTED', updatedAt: { gte: since } }, select: { leadId: true, clientId: true, proposalNumber: true }, orderBy: { updatedAt: 'desc' }, take: SWEEP_LEADS }),
-      prisma.invoice.findMany({ where: { tenantId, status: 'PAID', paidAt: { gte: since }, project: { is: { leadId: { not: null } } } }, select: { invoiceNumber: true, project: { select: { leadId: true } } }, orderBy: { paidAt: 'desc' }, take: SWEEP_LEADS }),
+      prisma.invoice.findMany({ where: { tenantId, status: 'PAID', paidAt: { gte: since }, project: { is: { leadId: { not: null } } } }, select: { invoiceNumber: true, clientId: true, project: { select: { leadId: true } } }, orderBy: { paidAt: 'desc' }, take: SWEEP_LEADS }),
     ]);
     const proof = new Map<string, Found>();
-    for (const p of proposals) if (p.leadId) proof.set(p.leadId, { source: 'PROPOSAL', evidence: p.proposalNumber, known: Boolean(p.clientId) });
-    for (const q of quotes) if (q.leadId) proof.set(q.leadId, { source: 'QUOTE', evidence: q.quoteNumber, known: Boolean(q.clientId) });
-    for (const i of invoices) if (i.project?.leadId) proof.set(i.project.leadId, { source: 'INVOICE', evidence: i.invoiceNumber, known: true });
+    for (const p of proposals) if (p.leadId) proof.set(p.leadId, { source: 'PROPOSAL', evidence: p.proposalNumber, known: p.clientId });
+    for (const q of quotes) if (q.leadId) proof.set(q.leadId, { source: 'QUOTE', evidence: q.quoteNumber, known: q.clientId });
+    for (const i of invoices) if (i.project?.leadId) proof.set(i.project.leadId, { source: 'INVOICE', evidence: i.invoiceNumber, known: i.clientId });
     if (!proof.size) continue;
     const runs = await prisma.aiRepEnrollment.findMany({
       where: { tenantId, leadId: { in: [...proof.keys()] }, OR: [{ outcome: null }, { outcome: { notIn: ['CONVERTED', 'TAKEN_OVER'] } }], AND: [{ OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] }, NOT_STOPPED_BY_USER] },
@@ -138,11 +179,11 @@ export async function sweepWon(now: Date): Promise<number> {
       const taken = await prisma.aiRepEnrollment.updateMany({ where: { id: run.id, tenantId, updatedAt: run.updatedAt }, data: { closing: closing as object } });
       if (!taken.count) continue;
       Object.assign(run, { closing });
-      const missing = missingForClient(lead, true);
+      const missing = full && enoughName(lead) ? [] : missingForClient(lead, true);
       const handled = () => keep(run, { ...closing, handledAt: now.toISOString() });
-      // The document already belongs to a client record: a second one must not be made next to it.
-      if (convertMode === 'AUTO' && !missing.length && !known) {
-        if (await makeClient(run, closing, now)) done++;
+      // The document already belongs to a client record: a second one must not be made next to it. Full autopilot uses that record.
+      if (convertMode === 'AUTO' && !missing.length && (!known || full)) {
+        if (await makeClient(run, closing, now, known ?? undefined)) done++;
         await handled();
         continue;
       }

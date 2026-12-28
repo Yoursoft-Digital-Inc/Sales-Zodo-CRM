@@ -82,6 +82,8 @@ export interface AiRepSettings {
   senderAddress?: string | null;
   requireSenderAddress?: boolean;
   announceRecording?: boolean;
+  /** The AI goes on by itself; a person only for a complaint, a legal matter, a request for a person or a failure. */
+  fullAutopilot?: boolean;
 }
 
 export type AiRepConvertMode = "OFF" | "ASK" | "AUTO";

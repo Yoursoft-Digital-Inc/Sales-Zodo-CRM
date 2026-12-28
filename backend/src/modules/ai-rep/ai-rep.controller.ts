@@ -207,6 +207,11 @@ export const aiRepController = {
         ok(res, await aiRepService.resume(tenantId, idParam(req, 'id'), actor));
     }),
 
+    letContinue: wrap(async (req, res) => {
+        const { tenantId, actor } = context(req);
+        ok(res, await aiRepService.letContinue(tenantId, idParam(req, 'id'), actor));
+    }),
+
     stop: wrap(async (req, res) => {
         const { tenantId, actor } = context(req);
         ok(res, await aiRepService.stop(tenantId, idParam(req, 'id'), actor));

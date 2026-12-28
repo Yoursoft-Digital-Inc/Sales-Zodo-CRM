@@ -642,4 +642,504 @@ d('AI Sales Rep: from lead to client', () => {
       expect(sentEmails).toHaveLength(0);
     });
   });
+
+  describe('full autopilot', () => {
+    const { aiRepService } = require('../../src/modules/ai-rep/ai-rep.service');
+    const { updateSettings, getSettings } = require('../../src/modules/ai-rep/ai-rep.settings');
+    const FULL = { fullAutopilot: true, convertMode: 'AUTO', continueAfterCallEnabled: true };
+    const think = (category: string, over: any) => brain(category, { person_needed: 'none', unanswered_question: '', ...over });
+    const notices = (w: World) => prisma.notification.findMany({ where: { tenantId: w.owner.tenantId } });
+
+    it('switching it on sets what would make the AI wait; changing one of those switches it off', async () => {
+      const w = await seed({ settings: { mode: 'APPROVE_FIRST' } });
+      await updateSettings(w.owner.tenantId, w.owner.userId, { fullAutopilot: true });
+      expect(await getSettings(w.owner.tenantId)).toMatchObject({ fullAutopilot: true, mode: 'AUTOPILOT', continueAfterCallEnabled: true, convertMode: 'AUTO', bookingEnabled: false });
+      await updateSettings(w.owner.tenantId, w.owner.userId, { emailSteps: 4, stepGapDays: [0, 3, 7, 12], mode: 'AUTOPILOT' });
+      expect((await getSettings(w.owner.tenantId)).fullAutopilot).toBe(true);
+      await updateSettings(w.owner.tenantId, w.owner.userId, { convertMode: 'ASK' });
+      expect(await getSettings(w.owner.tenantId)).toMatchObject({ fullAutopilot: false, mode: 'AUTOPILOT' });
+      const b = await seed();
+      await avail.updateAvailability(b.owner.tenantId, b.owner.userId, { enabled: true, bufferMinutes: 0 });
+      await updateSettings(b.owner.tenantId, b.owner.userId, { fullAutopilot: true });
+      expect((await getSettings(b.owner.tenantId)).bookingEnabled).toBe(true);
+    });
+
+    it.each(['complaint', 'legal', 'asked_for_person'])('stops for: %s', async (person_needed) => {
+      const w = await seed({ settings: FULL });
+      await reply(w, 'I want to talk about something serious.');
+      think('question', { person_needed, message: 'Sorry to hear that.' });
+      await run(w);
+      expect(await enr(w)).toMatchObject({ status: 'WAITING_HUMAN' });
+      expect(sentEmails).toHaveLength(0);
+    });
+
+    it('a complaint inside a refusal still reaches a person', async () => {
+      const w = await seed({ settings: FULL });
+      await reply(w, 'Not interested, and your last call was rude.');
+      think('not_interested', { person_needed: 'complaint', move: 'stop' });
+      await run(w);
+      expect((await enr(w)).status).toBe('WAITING_HUMAN');
+    });
+
+    it('a question it cannot answer: says so, goes on and tells the owner', async () => {
+      const w = await seed({ settings: { ...FULL, knowledgeGapsEnabled: true } });
+      await reply(w, 'Does it work with Dentrix?');
+      think('question', { message: 'I do not have that detail and passed it to the team. How many patients do you see a week?', unanswered_question: 'Does it work with Dentrix?' });
+      await run(w);
+      expect((await enr(w)).status).toBe('ACTIVE');
+      expect(sentEmails).toHaveLength(1);
+      expect((await notices(w)).some((n: any) => /does not know/.test(n.title))).toBe(true);
+      expect(await prisma.aiRepKnowledgeGap.count({ where: { tenantId: w.owner.tenantId } })).toBe(1);
+      const next = asked.find((q) => /next/.test(q.name));
+      expect(next.schema.properties.move.enum).not.toContain('hand_over');
+      expect(next.system).not.toContain('hand_over');
+    });
+
+    it('a price it may not promise is written again, then a ready-made text goes, and after two of those a person takes over', async () => {
+      const w = await seed({ settings: FULL });
+      for (let i = 0; i < 3; i++) {
+        const at = new Date(NOW.getTime() + i * DAY);
+        await reply(w, `Give me half price please (${i})`, new Date(at.getTime() - 60 * 60_000));
+        asked.length = 0;
+        think('question', { message: 'Sure, 50% off for you.' });
+        await run(w, at);
+        expect(asked.filter((q) => /next/.test(q.name))).toHaveLength(2);
+        expect(sentEmails).toHaveLength(Math.min(i + 1, 2));
+        expect((await enr(w)).status).toBe(i < 2 ? 'ACTIVE' : 'WAITING_HUMAN');
+      }
+      expect(JSON.stringify(sentEmails)).not.toContain('50%');
+    });
+
+    it('the model down twice is a failure: a person gets it', async () => {
+      const w = await seed({ settings: FULL });
+      await reply(w, 'Tell me more.');
+      heardAs('interested');
+      await run(w);
+      expect((await enr(w)).status).toBe('WAITING_HUMAN');
+      expect(asked.filter((q) => /next/.test(q.name))).toHaveLength(2);
+    });
+
+    it('an answer that does not say whether a person is needed is not acted on', async () => {
+      const w = await seed({ settings: FULL });
+      await reply(w, 'Tell me more.');
+      brain('interested', { message: 'Happy to.' });
+      await run(w);
+      expect(sentEmails).toHaveLength(0);
+      expect((await enr(w)).status).toBe('WAITING_HUMAN');
+    });
+
+    it('a lead who does not want it is stopped, not handed over', async () => {
+      const w = await seed({ settings: FULL });
+      await reply(w, 'We went with someone else.');
+      think('other', { move: 'stop' });
+      await run(w);
+      expect(await enr(w)).toMatchObject({ status: 'STOPPED', outcome: 'NOT_INTERESTED' });
+    });
+
+    it('unclear words about buying: asks for a clear yes, then makes the client from it', async () => {
+      const w = await seed({ settings: FULL });
+      await reply(w, 'Sounds good to me');
+      think('interested', { move: 'close', message: 'Great.', agreed_words: 'yes go ahead' });
+      await run(w);
+      expect(await clients(w)).toBe(0);
+      expect(sentEmails[0].bodyText).toContain('would you like to go ahead');
+      const at = new Date(NOW.getTime() + DAY);
+      await reply(w, 'Yes, please go ahead', new Date(at.getTime() - 60 * 60_000));
+      think('interested', { move: 'close', message: 'Thank you.', agreed_words: 'Yes, please go ahead' });
+      expect(await run(w, at)).toMatchObject({ detail: 'converted' });
+      expect(await clients(w)).toBe(1);
+    });
+
+    it('a document that already has a client: that client is used, no second one', async () => {
+      const w = await seed({ settings: FULL });
+      const client = await prisma.client.create({ data: { tenantId: w.owner.tenantId, clientName: 'Another Name Inc', primaryEmail: 'office@another-name-qa.com', primaryPhone: '+14165550111' } as any });
+      await prisma.quote.create({ data: { tenantId: w.owner.tenantId, leadId: w.lead.id, clientId: client.id, subtotal: 100, total: 100, validUntil: new Date(NOW.getTime() + 30 * DAY), quoteNumber: `Q-${randomUUID().slice(0, 8)}`, status: 'ACCEPTED' } as any });
+      await sweepWon(NOW);
+      expect(await clients(w)).toBe(1);
+      expect(await leadOf(w)).toMatchObject({ converted: true, convertedToClientId: client.id });
+      expect(await enr(w)).toMatchObject({ status: 'COMPLETED', outcome: 'CONVERTED' });
+    });
+
+    it('another number for the call: saved as the main one, the old one is kept', async () => {
+      const w = await seed({ settings: { ...FULL, callsEnabled: true, voiceAgentId: 'v', callDays: [0, 1, 2, 3, 4, 5, 6], plan: [{ channel: 'EMAIL', day: 0 }, { channel: 'CALL', day: 1 }] as any }, enrollment: { planStep: 1 } });
+      await reply(w, 'Please call me on 416 555 0199 instead.');
+      think('interested', { move: 'call', lead_phone: '416 555 0199' });
+      await run(w);
+      expect(await leadOf(w)).toMatchObject({ phone: '+14165550199', mobileNo: w.lead.phone });
+      expect(await enr(w)).toMatchObject({ status: 'ACTIVE', nextActionType: 'CALL' });
+    });
+
+    it('by text message: a question goes on, a complaint stops', async () => {
+      for (const [person_needed, status, sent] of [['none', 'ACTIVE', 1], ['complaint', 'WAITING_HUMAN', 0]] as const) {
+        texts.length = 0;
+        const w = await seed({ settings: { ...FULL, smsEnabled: true } });
+        await prisma.aiRepMessage.create({ data: { tenantId: w.owner.tenantId, enrollmentId: w.enrollment.id, leadId: w.lead.id, channel: 'SMS', direction: 'INBOUND', status: 'RECEIVED', body: 'Can I get it cheaper?', fromNumber: w.lead.phone, toNumber: '+14165550100', idempotencyKey: `in-${w.enrollment.id}`, createdAt: new Date(NOW.getTime() - 30 * 60_000) } });
+        think('question', { person_needed, message: '' });
+        answers.ai_rep_message_reply = { category: 'question', summary: 'x', answer: 'An answer of the first reader', confident: true, stopAll: false };
+        await run(w);
+        expect((await enr(w)).status).toBe(status);
+        expect(texts).toHaveLength(sent);
+        if (sent) expect(texts[0]).toContain('passed this on to our team');
+      }
+    });
+
+    it('somebody else in the thread: the AI goes on and tells the owner, unless they complain', async () => {
+      for (const [person_needed, status] of [['none', 'ACTIVE'], ['complaint', 'WAITING_HUMAN']] as const) {
+        const w = await seed({ settings: { ...FULL, threadMatchEnabled: true } });
+        const id = `<${randomUUID()}@qa.local>`;
+        const mine = await prisma.email.create({ data: { tenantId: w.owner.tenantId, fromAddress: w.owner.email, toAddresses: [{ email: w.lead.email, name: '' }], subject: 'Hello', bodyText: 'Hi', status: 'SENT', folder: 'SENT', messageId: id, threadId: id, leadId: w.lead.id, sentAt: new Date(NOW.getTime() - DAY) } as any });
+        await prisma.aiRepEvent.create({ data: { tenantId: w.owner.tenantId, enrollmentId: w.enrollment.id, leadId: w.lead.id, type: 'EMAIL_SENT', channel: 'EMAIL', emailId: mine.id, summary: 'sent', createdAt: new Date(NOW.getTime() - DAY) } });
+        await prisma.email.create({ data: { tenantId: w.owner.tenantId, fromAddress: 'colleague@elsewhere-qa.com', toAddresses: [{ email: w.owner.email, name: '' }], subject: 'Re: Hello', bodyText: 'I look after this now.', status: 'RECEIVED', folder: 'INBOX', threadId: id, referenceIds: [id], receivedAt: new Date(NOW.getTime() - 60 * 60_000) } as any });
+        think('other', { person_needed, message: 'Hello' });
+        await run(w);
+        expect((await enr(w)).status).toBe(status);
+        expect(sentEmails).toHaveLength(0);
+        expect((await notices(w)).length).toBeGreaterThan(0);
+      }
+    });
+
+    it('a call with nothing written down does not stop the plan', async () => {
+      const w = await seed({ settings: { ...FULL, callsEnabled: true }, enrollment: { nextActionType: 'AFTER_CALL', nextActionAt: NOW } });
+      await prisma.aiRepCall.create({ data: { tenantId: w.owner.tenantId, enrollmentId: w.enrollment.id, leadId: w.lead.id, idempotencyKey: randomUUID(), platformCallId: randomUUID(), toNumber: w.lead.phone, status: 'COMPLETED', salesOutcome: 'UNCLEAR', startedAt: new Date(NOW.getTime() - 10 * 60_000), resultHandledAt: NOW } });
+      await run(w);
+      const row = await enr(w);
+      expect(row).toMatchObject({ status: 'ACTIVE', nextActionType: 'EMAIL' });
+      expect(row.nextActionAt.getTime()).toBeGreaterThan(NOW.getTime());
+    });
+
+    it('a planned email with an offer the business never made is written once more, then a person gets it', async () => {
+      process.env.ANTHROPIC_API_KEY = 'not-a-key';
+      try {
+        for (const [second, sent, status] of [['Hi Priya, how do patients book with you today?', 1, 'ACTIVE'], ['Hi Priya, still 50% off.', 0, 'WAITING_HUMAN']] as const) {
+          sentEmails.length = 0;
+          const w = await seed({ settings: { ...FULL, researchEnabled: true }, enrollment: { step: 0, nextActionAt: NOW } });
+          answers = { ai_rep_research: RESEARCH };
+          let n2 = 0;
+          answers.email_draft = () => ({ subject: 'An idea', body: n2++ ? second : 'Hi Priya, you get 50% off this week.' });
+          await run(w);
+          expect(sentEmails).toHaveLength(sent);
+          expect((await enr(w)).status).toBe(status);
+        }
+      } finally {
+        delete process.env.ANTHROPIC_API_KEY;
+      }
+    });
+
+    describe('found in the review', () => {
+      const text = (w: World, body: string, over: any = {}) =>
+        prisma.aiRepMessage.create({ data: { tenantId: w.owner.tenantId, enrollmentId: w.enrollment.id, leadId: w.lead.id, channel: 'SMS', direction: 'INBOUND', status: 'RECEIVED', body, fromNumber: w.lead.phone, toNumber: '+14165550100', idempotencyKey: `in-${randomUUID()}`, createdAt: new Date(NOW.getTime() - 30 * 60_000), ...over } });
+      const PHONE = { ...FULL, callsEnabled: true, voiceAgentId: 'v', callDays: [0, 1, 2, 3, 4, 5, 6], plan: [{ channel: 'EMAIL', day: 0 }, { channel: 'CALL', day: 1 }, { channel: 'EMAIL', day: 4 }] as any };
+      const talked = async (w: World, salesOutcome: string) => {
+        const call = await prisma.aiRepCall.create({ data: { tenantId: w.owner.tenantId, enrollmentId: w.enrollment.id, leadId: w.lead.id, idempotencyKey: randomUUID(), platformCallId: randomUUID(), toNumber: w.lead.phone, status: 'DIALING', startedAt: new Date(NOW.getTime() - 10 * 60_000) } });
+        await applyCallResult(w.owner.tenantId, call.id, { status: 'COMPLETED', salesOutcome, summary: 'They talked.', transcript: [{ speaker: 'lead', text: 'I want a real person to call me' }], durationSeconds: 90, endedAt: NOW.toISOString() }, NOW);
+      };
+
+      it('1: a stop to texts goes along to the new number', async () => {
+        const w = await seed({ settings: PHONE, enrollment: { planStep: 1 } });
+        await prisma.aiRepSuppression.create({ data: { tenantId: w.owner.tenantId, channel: 'SMS', value: w.lead.phone, reason: 'OPT_OUT' } });
+        await reply(w, 'Please call me on 416 555 0199 instead.');
+        think('interested', { move: 'call', lead_phone: '416 555 0199' });
+        await run(w);
+        expect((await leadOf(w)).phone).toBe('+14165550199');
+        expect(await prisma.aiRepSuppression.count({ where: { tenantId: w.owner.tenantId, channel: 'SMS', value: '+14165550199' } })).toBe(1);
+        expect(await prisma.aiRepSuppression.count({ where: { tenantId: w.owner.tenantId, channel: 'WHATSAPP' } })).toBe(0);
+      });
+
+      it.each(['+1 900 555 0199', '+44 20 7946 0958', '+1 876 555 0199'])('12: %s is not dialled; the lead is asked for another number', async (number) => {
+        const w = await seed({ settings: PHONE, enrollment: { planStep: 1 } });
+        await reply(w, `Please call me on ${number} instead.`);
+        think('interested', { move: 'call', lead_phone: number, message: 'I will call you there.' });
+        await run(w);
+        expect((await leadOf(w)).phone).toBe(w.lead.phone);
+        expect(sentEmails[0].bodyText).toContain('I cannot call that number');
+        expect((await enr(w)).status).toBe('ACTIVE');
+      });
+
+      it('2: a sure answer of the first reader is not sent when the thinking step failed', async () => {
+        const w = await seed({ settings: { ...FULL, smsEnabled: true } });
+        await reply(w, 'Your invoice is wrong and I file a claim. What are your hours?');
+        heardAs('question');
+        answers.ai_rep_reply.answer = { subject: 'Re: Hello', body: 'We are open from 9 to 5.' };
+        await run(w);
+        expect(sentEmails).toHaveLength(0);
+        expect((await enr(w)).status).toBe('WAITING_HUMAN');
+        const t = await seed({ settings: { ...FULL, smsEnabled: true } });
+        await text(t, 'Your invoice is wrong. What are your hours?');
+        answers = { ai_rep_message_reply: { category: 'question', summary: 'x', answer: 'We are open from 9 to 5.', confident: true, stopAll: false } };
+        await run(t);
+        expect(texts).toHaveLength(0);
+        expect((await enr(t)).status).toBe('WAITING_HUMAN');
+      });
+
+      it('3: a colleague writing does not delete the answer that waits for the morning', async () => {
+        const night = new Date('2026-12-10T02:00:00Z');
+        const w = await seed({ settings: { ...FULL, threadMatchEnabled: true } });
+        const id = `<${randomUUID()}@qa.local>`;
+        const mine = await prisma.email.create({ data: { tenantId: w.owner.tenantId, fromAddress: w.owner.email, toAddresses: [{ email: w.lead.email, name: '' }], subject: 'Hello', bodyText: 'Hi', status: 'SENT', folder: 'SENT', messageId: id, threadId: id, leadId: w.lead.id, sentAt: new Date(NOW.getTime() - DAY), createdAt: new Date(NOW.getTime() - DAY) } as any });
+        await prisma.aiRepEvent.create({ data: { tenantId: w.owner.tenantId, enrollmentId: w.enrollment.id, leadId: w.lead.id, type: 'EMAIL_SENT', channel: 'EMAIL', emailId: mine.id, summary: 'sent', createdAt: new Date(NOW.getTime() - DAY) } });
+        await reply(w, 'How does it work?', new Date(night.getTime() - 2 * 60 * 60_000));
+        think('question', { message: 'Patients book online.' });
+        await run(w, night);
+        const waiting = await enr(w);
+        expect(waiting.pendingDraft).toMatchObject({ kind: 'ANSWER_LATER' });
+        await prisma.email.create({ data: { tenantId: w.owner.tenantId, fromAddress: 'colleague@elsewhere-qa.com', toAddresses: [{ email: w.owner.email, name: '' }], subject: 'Re: Hello', bodyText: 'Adding myself here.', status: 'RECEIVED', folder: 'INBOX', threadId: id, referenceIds: [id], receivedAt: new Date(night.getTime() - 60 * 60_000) } as any });
+        think('other', { message: 'Hi' });
+        await run(w, night);
+        expect(await enr(w)).toMatchObject({ pendingDraft: { kind: 'ANSWER_LATER' }, nextActionAt: waiting.nextActionAt });
+        await run(w, new Date('2026-12-10T15:00:00Z'));
+        expect(sentEmails).toHaveLength(1);
+        expect(sentEmails[0].bodyText).toContain('Patients book online.');
+      });
+
+      it('4: "I passed it to the team" always reaches the owner', async () => {
+        for (const over of [{ for_team: true, message: 'I will have the contract sent.' }, { message: 'I have passed this on to our team.' }]) {
+          const w = await seed({ settings: FULL });
+          await reply(w, 'Please send me the contract.');
+          think('question', over);
+          await run(w);
+          expect((await enr(w)).status).toBe('ACTIVE');
+          expect((await notices(w)).some((x: any) => /waiting for something/.test(x.title))).toBe(true);
+        }
+      });
+
+      it('5: a meeting time that is in no calendar reaches the owner, by email and by text', async () => {
+        for (const by of ['email', 'text']) {
+          const w = await seed({ settings: { ...FULL, smsEnabled: true } });
+          await (by === 'email' ? reply(w, 'Tuesday at 10 works') : text(w, 'Tuesday at 10 works'));
+          think('meeting_request', { move: 'offer_meeting', message: 'Thank you, I will confirm Tuesday.' });
+          answers.ai_rep_message_reply = { category: 'meeting_request', summary: 'x', answer: '', confident: true, stopAll: false };
+          await run(w);
+          expect((await enr(w)).status).toBe('ACTIVE');
+          const told = (await notices(w)).find((x: any) => /wants a meeting/.test(x.title));
+          expect(told.message).toContain('Tuesday at 10 works');
+        }
+      });
+
+      it('6: continue on a lead who already bought makes the client and sells nothing', async () => {
+        const w = await seed({ settings: { convertMode: 'ASK' } });
+        await prisma.quote.create({ data: { tenantId: w.owner.tenantId, leadId: w.lead.id, subtotal: 100, total: 100, validUntil: new Date(NOW.getTime() + 30 * DAY), quoteNumber: `Q-${randomUUID().slice(0, 8)}`, status: 'ACCEPTED' } as any });
+        await sweepWon(NOW);
+        expect((await enr(w)).status).toBe('WAITING_HUMAN');
+        await prisma.aiRepSettings.update({ where: { tenantId: w.owner.tenantId }, data: FULL });
+        await aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, { userId: w.owner.userId });
+        expect(await clients(w)).toBe(1);
+        expect(await enr(w)).toMatchObject({ status: 'COMPLETED', outcome: 'CONVERTED' });
+        await run(w);
+        expect(sentEmails).toHaveLength(0);
+      });
+
+      it('6: a name that is missing is said, and the lead keeps waiting', async () => {
+        const w = await seed({ settings: FULL, lead: { companyName: null, lastName: '' }, enrollment: { status: 'WAITING_HUMAN', closing: { source: 'WRITTEN_YES', evidence: 'yes', at: NOW.toISOString() } } });
+        await expect(aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, { userId: w.owner.userId })).rejects.toThrow('full name');
+        expect((await enr(w)).status).toBe('WAITING_HUMAN');
+      });
+
+      it('A: a yes that was followed by a complaint or a change of mind is not turned into a client', async () => {
+        for (const over of [{ person_needed: 'complaint' }, null]) {
+          const w = await seed({ settings: FULL, enrollment: { closing: { source: 'WRITTEN_YES', evidence: 'yes, go ahead', at: new Date(NOW.getTime() - 100 * 60_000).toISOString(), askedAt: new Date(NOW.getTime() - 100 * 60_000).toISOString() } } });
+          await reply(w, 'Wait, we changed our mind.');
+          if (over) think('other', over);
+          else heardAs('other'); // the model is down
+          await run(w);
+          expect((await enr(w)).status).toBe('WAITING_HUMAN');
+          await aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, { userId: w.owner.userId });
+          expect(await clients(w)).toBe(0);
+          expect((await enr(w)).status).toBe('ACTIVE');
+          answers = {};
+        }
+      });
+
+      it('B: a call, then an email, then continue: the same call is not made again', async () => {
+        const w = await seed({ settings: { ...PHONE, fullAutopilot: false, continueAfterCallEnabled: false }, enrollment: { planStep: 1, nextActionType: 'CALL', nextActionAt: NOW } });
+        await talked(w, 'INTERESTED');
+        await prisma.aiRepEvent.updateMany({ where: { enrollmentId: w.enrollment.id }, data: { createdAt: new Date(Date.now() - 90 * 60_000) } });
+        await reply(w, 'And one more question: how does it work?', new Date(NOW.getTime() - 5 * 60_000));
+        heardAs('question');
+        await run(w);
+        expect(await events(w, 'HANDOVER')).toHaveLength(2);
+        await prisma.aiRepSettings.update({ where: { tenantId: w.owner.tenantId }, data: FULL });
+        await aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, { userId: w.owner.userId });
+        expect(await enr(w)).toMatchObject({ status: 'ACTIVE', planStep: 2, nextActionType: 'EMAIL' });
+        // Waiting again later, with no new call: the plan is not moved a second time.
+        await prisma.aiRepEnrollment.update({ where: { id: w.enrollment.id }, data: { status: 'WAITING_HUMAN', planStep: 1, nextActionType: 'CALL', leaseUntil: null } });
+        await aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, { userId: w.owner.userId });
+        expect(await enr(w)).toMatchObject({ planStep: 1, nextActionType: 'CALL' });
+      });
+
+      it("C: the owner's own block goes along as the owner's, so they can lift it", async () => {
+        const w = await seed({ settings: PHONE, enrollment: { planStep: 1 } });
+        await prisma.aiRepSuppression.create({ data: { tenantId: w.owner.tenantId, channel: 'SMS', value: w.lead.phone, reason: 'MANUAL' } });
+        await reply(w, 'Please call me on 416 555 0198 instead.');
+        think('interested', { move: 'call', lead_phone: '416 555 0198' });
+        await run(w);
+        expect(await prisma.aiRepSuppression.findFirst({ where: { tenantId: w.owner.tenantId, value: '+14165550198' } })).toMatchObject({ reason: 'MANUAL' });
+      });
+
+      it('D: the check of the call fails: no call back', async () => {
+        const w = await seed({ settings: PHONE, enrollment: { planStep: 1, nextActionType: 'CALL' } });
+        await talked(w, 'CALLBACK_REQUESTED');
+        for (let i = 0; i < 100 && (await enr(w)).status !== 'WAITING_HUMAN'; i++) await new Promise((r) => setTimeout(r, 20));
+        const waits = await enr(w);
+        expect(waits.status).toBe('WAITING_HUMAN');
+        // Nothing was wrong: the owner lets it go on, and the call they asked for still comes.
+        await aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, { userId: w.owner.userId });
+        expect(await enr(w)).toMatchObject({ status: 'ACTIVE', planStep: 1, nextActionType: 'CALL' });
+      });
+
+      it('a yes by text and an unsure call after it: no client', async () => {
+        const w = await seed({ settings: FULL, lead: { email: '' }, enrollment: { nextActionType: 'CALL', closing: { source: 'WRITTEN_YES', evidence: 'yes', at: new Date(NOW.getTime() - DAY).toISOString() } } });
+        await talked(w, 'UNCLEAR');
+        expect((await enr(w)).status).toBe('WAITING_HUMAN');
+        await aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, { userId: w.owner.userId });
+        expect(await clients(w)).toBe(0);
+      });
+
+      it('a client that cannot be made is said, not shown as done', async () => {
+        const { leadsService } = require('../../src/modules/leads/leads.service');
+        const fail = jest.spyOn(leadsService, 'convertToClient').mockRejectedValueOnce(new Error('no'));
+        const w = await seed({ settings: FULL, enrollment: { status: 'WAITING_HUMAN', closing: { source: 'WRITTEN_YES', evidence: 'yes', at: NOW.toISOString() } } });
+        await expect(aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, { userId: w.owner.userId })).rejects.toThrow('convert the lead yourself');
+        expect((await enr(w)).status).toBe('WAITING_HUMAN');
+        expect(await events(w, 'RESUMED')).toHaveLength(0);
+        fail.mockRestore();
+      });
+
+      it('E: numbers that cost extra are never ordinary ones', () => {
+        const { sameRegion } = require('../../src/modules/ai-rep/voice/phone');
+        for (const bad of ['+449098790000', '+447012345678', '+61190012345', '+4990012345678', '+34803123456']) expect(sameRegion(bad, ({ '+44': '+442079460958', '+61': '+61291234567', '+49': '+493012345678', '+34': '+34911234567' } as any)[bad.slice(0, 3)], null)).toBe(false);
+        expect(sameRegion('+447911123456', '+442079460958', null)).toBe(true);
+        expect(sameRegion('+919812345678', null, 'India')).toBe(true);
+      });
+
+      it('7: continue after a call goes past the call step, with and without an email address', async () => {
+        for (const email of [undefined, null]) {
+          const w = await seed({ settings: { ...PHONE, fullAutopilot: false, continueAfterCallEnabled: false }, enrollment: { planStep: 1, nextActionType: 'CALL', nextActionAt: NOW }, lead: email === null ? { email: '' } : {} });
+          await talked(w, 'INTERESTED');
+          expect(await enr(w)).toMatchObject({ status: 'WAITING_HUMAN', planStep: 1 });
+          await prisma.aiRepSettings.update({ where: { tenantId: w.owner.tenantId }, data: FULL });
+          await aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, { userId: w.owner.userId });
+          expect(await enr(w)).toMatchObject({ status: 'ACTIVE', planStep: 2, nextActionType: email === null ? 'EMAIL' : 'AFTER_CALL' });
+        }
+      });
+
+      it('8: asking for a person on the phone stops the call back; off, it is called back as before', async () => {
+        const w = await seed({ settings: PHONE, enrollment: { planStep: 1, nextActionType: 'CALL' } });
+        think('other', { person_needed: 'asked_for_person' });
+        await talked(w, 'CALLBACK_REQUESTED');
+        for (let i = 0; i < 100 && (await enr(w)).status !== 'WAITING_HUMAN'; i++) await new Promise((r) => setTimeout(r, 20));
+        expect((await enr(w)).status).toBe('WAITING_HUMAN');
+        const no = await seed({ settings: PHONE, enrollment: { planStep: 1, nextActionType: 'CALL' } });
+        think('not_interested', { person_needed: 'complaint' });
+        await talked(no, 'NOT_INTERESTED');
+        for (let i = 0; i < 100 && !(await notices(no)).some((x: any) => /needs you/.test(x.title)); i++) await new Promise((r) => setTimeout(r, 20));
+        expect((await enr(no)).status).toBe('STOPPED');
+        expect((await notices(no)).some((x: any) => /needs you/.test(x.title))).toBe(true);
+        const off = await seed({ settings: { ...PHONE, fullAutopilot: false }, enrollment: { planStep: 1, nextActionType: 'CALL' } });
+        asked.length = 0;
+        await talked(off, 'CALLBACK_REQUESTED');
+        expect(await enr(off)).toMatchObject({ status: 'ACTIVE', nextActionType: 'CALL' });
+        expect(asked).toHaveLength(0);
+      });
+
+      it('9: a broken channel is not waited for without end; the weekend is', async () => {
+        const send = require('../../src/modules/ai-rep/messaging/messaging-send').sendGuarded as jest.Mock;
+        for (const [ahead, status] of [[15 * 60_000, 'WAITING_HUMAN'], [60 * 60 * 60_000, 'ACTIVE']] as const) {
+          const w = await seed({ settings: { ...FULL, smsEnabled: true } });
+          await text(w, 'How does it work?', { createdAt: new Date(NOW.getTime() - 21 * 60 * 60_000) });
+          think('question', { message: 'Patients book online.' });
+          answers.ai_rep_message_reply = { category: 'question', summary: 'x', answer: '', confident: true, stopAll: false };
+          send.mockResolvedValueOnce({ status: 'not_now', reason: 'x', retryAt: new Date(NOW.getTime() + ahead) });
+          await run(w);
+          expect((await enr(w)).status).toBe(status);
+        }
+      });
+
+      it('10: thirty answers is the end by text too, until a person lets it go on', async () => {
+        const w = await seed({ settings: { ...FULL, smsEnabled: true } });
+        await prisma.aiRepEvent.createMany({ data: Array.from({ length: 30 }, () => ({ tenantId: w.owner.tenantId, enrollmentId: w.enrollment.id, leadId: w.lead.id, type: 'AUTO_REPLIED', channel: 'SMS', summary: 'x', createdAt: new Date(NOW.getTime() - 3 * DAY) })) });
+        await text(w, 'And?');
+        think('question', { message: 'Patients book online.' });
+        answers.ai_rep_message_reply = { category: 'question', summary: 'x', answer: '', confident: true, stopAll: false };
+        await run(w);
+        expect((await enr(w)).status).toBe('WAITING_HUMAN');
+        expect(texts).toHaveLength(0);
+        await aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, { userId: w.owner.userId });
+        await run(w, new Date(Date.now() + 5 * 60_000));
+        expect(texts).toHaveLength(1);
+      });
+
+      it('11: a planned email that crossed with the reply is not an answer to it', async () => {
+        const w = await seed({ settings: FULL });
+        await reply(w, 'Tell me more.');
+        heardAs('interested');
+        await run(w);
+        expect((await enr(w)).status).toBe('WAITING_HUMAN');
+        const crossed = await prisma.email.create({ data: { tenantId: w.owner.tenantId, fromAddress: w.owner.email, toAddresses: [{ email: w.lead.email, name: '' }], subject: 'Hello again', bodyText: 'Hi', status: 'SENT', folder: 'SENT', leadId: w.lead.id, sentAt: NOW, createdAt: NOW } as any });
+        await prisma.aiRepEvent.create({ data: { tenantId: w.owner.tenantId, enrollmentId: w.enrollment.id, leadId: w.lead.id, type: 'EMAIL_SENT', channel: 'EMAIL', emailId: crossed.id, summary: 'sent', createdAt: NOW } });
+        await aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, { userId: w.owner.userId });
+        think('interested', { message: 'Happy to.' });
+        await run(w, new Date(NOW.getTime() + 60_000));
+        expect(sentEmails).toHaveLength(1);
+      });
+    });
+
+    describe('let the AI continue', () => {
+      const actor = (w: World) => ({ userId: w.owner.userId });
+      /** The lead wrote while the switch was off, so it waits for a person. */
+      async function waiting() {
+        const w = await seed();
+        await reply(w, 'I am interested, tell me more.');
+        brain('interested', { move: 'hand_over' });
+        await run(w);
+        expect(await enr(w)).toMatchObject({ status: 'WAITING_HUMAN', outcome: 'INTERESTED' });
+        return w;
+      }
+      const on = (w: World) => prisma.aiRepSettings.update({ where: { tenantId: w.owner.tenantId }, data: FULL });
+
+      it('needs the switch, reads the last email again and answers it once', async () => {
+        const w = await waiting();
+        await expect(aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, actor(w))).rejects.toThrow('Full autopilot');
+        await on(w);
+        await run(w);
+        expect((await enr(w)).status).toBe('WAITING_HUMAN'); // the switch alone starts nothing
+        await aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, actor(w));
+        expect(await enr(w)).toMatchObject({ status: 'ACTIVE', outcome: null, step: 1 });
+        think('interested', { message: 'Happy to. How do patients book today?' });
+        await run(w);
+        await run(w);
+        expect(sentEmails).toHaveLength(1);
+        expect((await enr(w)).status).toBe('ACTIVE');
+        await expect(aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, actor(w))).rejects.toThrow('not waiting');
+      });
+
+      it('an email the owner answered is not answered again', async () => {
+        const w = await waiting();
+        await on(w);
+        await prisma.email.create({ data: { tenantId: w.owner.tenantId, fromAddress: w.owner.email, toAddresses: [{ email: w.lead.email, name: 'Priya' }], subject: 'Re: Hello', bodyText: 'I answered', status: 'SENT', folder: 'SENT', sentAt: new Date() } as any });
+        await aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, actor(w));
+        think('interested', { message: 'Happy to.' });
+        await run(w);
+        expect(sentEmails).toHaveLength(0);
+        const row = await enr(w);
+        expect(row.status).toBe('ACTIVE');
+        expect(row.nextActionAt.getTime()).toBeGreaterThan(NOW.getTime() + DAY);
+      });
+
+      it('after a complaint the same email is not read again', async () => {
+        const w = await seed({ settings: FULL });
+        await reply(w, 'Your call was rude.');
+        think('other', { person_needed: 'complaint' });
+        await run(w);
+        await aiRepService.letContinue(w.owner.tenantId, w.enrollment.id, actor(w));
+        await run(w);
+        expect((await enr(w)).status).toBe('ACTIVE');
+      });
+
+      it("another workspace's lead is not found", async () => {
+        const w = await waiting();
+        const other = await seed({ settings: FULL });
+        await expect(aiRepService.letContinue(other.owner.tenantId, w.enrollment.id, actor(other))).rejects.toThrow('not found');
+      });
+    });
+  });
 });

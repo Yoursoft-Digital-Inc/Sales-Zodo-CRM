@@ -171,7 +171,7 @@ export async function recordGap(tenantId: string, question: string, now: Date = 
 type GapRow = Prisma.AiRepKnowledgeGapGetPayload<Record<string, never>>;
 
 const gapEvents = (tenantId: string) =>
-  Prisma.sql`"AiRepEvent" x WHERE x."tenantId" = ${tenantId} AND x.type = 'HANDOVER' AND x.metadata->>'gapId' IS NOT NULL`;
+  Prisma.sql`"AiRepEvent" x WHERE x."tenantId" = ${tenantId} AND x.type IN ('HANDOVER', 'AUTO_REPLIED') AND x.metadata->>'gapId' IS NOT NULL`;
 
 const leadLabel = (l: { firstName: string | null; lastName: string | null; companyName: string | null }) =>
   [l.firstName, l.lastName].filter(Boolean).join(' ').trim() || l.companyName || 'Lead';

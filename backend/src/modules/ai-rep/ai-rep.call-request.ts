@@ -2,11 +2,14 @@
 // hours), survives a "thanks" in between, and when it cannot be placed a person is told instead of it being skipped.
 
 import { prisma } from '../../config/database';
-import { Enrollment } from './ai-rep.actions';
+import { Enrollment, leadName } from './ai-rep.actions';
+import { fullAutopilot } from './ai-rep.autopilot';
+import { logEvent } from './ai-rep.events';
 import { callTimeZone, inWindow, localParts, nextWindowStart, zonedInstant } from './ai-rep.guard';
 import { DetailsLead } from './ai-rep.lead-details';
 import { getSettings } from './ai-rep.settings';
-import { leadCallNumber } from './voice/phone';
+import { leadMessageNumbers } from './messaging/messaging-lead';
+import { leadCallNumber, sameRegion } from './voice/phone';
 
 type Settings = Awaited<ReturnType<typeof getSettings>>;
 const MAX_AHEAD_MS = 60 * 24 * 60 * 60_000;
@@ -42,6 +45,29 @@ export type CallRequest =
   | { kind: 'ask'; question: string }
   | { kind: 'person'; reason: string };
 
+/** The lead asked in writing to be called on this number, so it becomes their main one. The old one stays on the lead or in its history. */
+async function useNumber(enrollment: Enrollment, lead: DetailsLead, number: string): Promise<void> {
+  const old = lead.phone?.trim() || null;
+  // A "stop" to our texts was about the person, not one number: it goes with them to the new one.
+  const stops = await prisma.aiRepSuppression.findMany({
+    where: { tenantId: enrollment.tenantId, channel: { in: ['SMS', 'WHATSAPP'] }, reason: { in: ['OPT_OUT', 'MANUAL'] }, value: { in: leadMessageNumbers(lead) } },
+    select: { channel: true, reason: true },
+  });
+  if (stops.length) {
+    await prisma.aiRepSuppression.createMany({
+      data: [...new Set(stops.map((s) => s.channel))].map((channel) => ({
+        tenantId: enrollment.tenantId, channel, value: number, source: 'new-number',
+        reason: stops.some((s) => s.channel === channel && s.reason === 'OPT_OUT') ? 'OPT_OUT' : 'MANUAL', // the owner can lift only their own block
+      })),
+      skipDuplicates: true,
+    });
+  }
+  const data = { phone: number, ...(old && !lead.mobileNo?.trim() ? { mobileNo: old } : {}) };
+  await prisma.lead.updateMany({ where: { id: lead.id, tenantId: enrollment.tenantId }, data });
+  Object.assign(lead, data);
+  await logEvent(enrollment, 'DETAILS_FOUND', `${leadName(lead)} asked to be called on ${number}: it is now the main number${old ? ` (before: ${old})` : ''}`, { metadata: { phone: number, before: old, source: 'their reply' } });
+}
+
 /** Learns what the reply says about the lead, then works out when the call can happen, or what stands in the way. */
 export async function prepareCall(p: {
   enrollment: Enrollment;
@@ -52,7 +78,13 @@ export async function prepareCall(p: {
   now: Date;
 }): Promise<CallRequest> {
   const { lead, now } = p;
-  if (p.otherNumber) return { kind: 'person', reason: `asked to be called on another number (${p.otherNumber}). Check it, save it on the lead and resume the AI, or call them` };
+  const full = fullAutopilot(p.settings);
+  // Nobody checks the number first, so only an ordinary one from the lead's own country is dialled.
+  if (p.otherNumber && full && !sameRegion(p.otherNumber, leadCallNumber(lead)?.number ?? null, lead.country)) {
+    return { kind: 'ask', question: 'I cannot call that number, sorry. Is there another number in your country that I can call, or shall we go on by email?' };
+  }
+  if (p.otherNumber && full) await useNumber(p.enrollment, lead, p.otherNumber);
+  else if (p.otherNumber) return { kind: 'person', reason: `asked to be called on another number (${p.otherNumber}). Check it, save it on the lead and resume the AI, or call them` };
   const missing = missingForCall(lead);
   if (missing.length) {
     const needs = missing.map((m) => (m === 'phone number' ? 'what number should I call' : 'which city are you in, so I call at a good time for you')).join(', and ');
@@ -60,6 +92,7 @@ export async function prepareCall(p: {
   }
   const timeZone = callTimeZone(lead) as string;
   const given = wallTime(p.callAt, timeZone, now);
+  if (given === null && full) return { kind: 'ask', question: 'Happy to give you a call. Which day and time suit you best, in your local time?' };
   if (given === null) return { kind: 'person', reason: 'asked for a call at a time the AI could not read for sure' };
   const asked = given ?? now;
   const days = p.settings.callDays;

@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   approve: vi.fn(),
   pause: vi.fn(),
   resume: vi.fn(),
+  letContinue: vi.fn(),
   stop: vi.fn(),
   takeover: vi.fn(),
   pauseAll: vi.fn(),
@@ -324,6 +325,21 @@ describe("LeadsTab", () => {
     expect(items).toEqual(["Resume", "Stop", "Take over"]);
     await click([...document.body.querySelectorAll("[role=menuitem]")].find((m) => m.textContent === "Resume"));
     await vi.waitFor(() => expect(api.resume).toHaveBeenCalledWith("p"));
+  });
+
+  it("a lead that waits for a person can be given back to the AI, only in full autopilot", async () => {
+    api.list.mockResolvedValue({ items: [enrollment({ id: "w", status: "WAITING_HUMAN" })], nextCursor: null });
+    api.letContinue.mockResolvedValue({});
+    const items = async () => {
+      await vi.waitFor(() => expect(text()).toContain("Ada Lovelace"));
+      await click(buttons().find((b) => b.getAttribute("aria-label") === "Lead actions"));
+      return [...document.body.querySelectorAll("[role=menuitem]")];
+    };
+    api.getSettings.mockResolvedValue(settingsResponse({ fullAutopilot: true, mode: "AUTOPILOT" }));
+    await render(<LeadsTab />);
+    const go = (await items()).find((m) => m.textContent === "Let the AI continue");
+    await click(go);
+    await vi.waitFor(() => expect(api.letContinue).toHaveBeenCalledWith("w"));
   });
 
   it("Stop asks for confirmation and does nothing when cancelled", async () => {

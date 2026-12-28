@@ -9,6 +9,7 @@ import { askJson } from '../ai-agent/llm-json';
 import type { Enrollment } from './ai-rep.actions';
 import { receivedText } from './ai-rep.email-text';
 import { GAP_INSTRUCTION, gapAnswer, withGapField } from './ai-rep.gap-prompt';
+import { PERSON_NEEDED, PersonNeeded } from './ai-rep.autopilot';
 import { storedClosing } from './ai-rep.convert';
 import { DETAILS_INSTRUCTION, DETAILS_SCHEMA } from './ai-rep.lead-details';
 import { knowledgeText } from './ai-rep.replies';
@@ -37,6 +38,10 @@ export interface ReplyDecision {
   unansweredQuestion?: string;
   /** For close: their own words that say yes to buying. */
   agreedWords?: string;
+  /** Full autopilot: why a person is needed after all (the move is then hand_over). */
+  personNeeded?: PersonNeeded;
+  /** Full autopilot: the lead was told that the team has this, or wants something only a person can send. */
+  forTeam?: boolean;
   /** What they told about themselves (ai-rep.lead-details keepDetails checks it). */
   details?: unknown;
 }
@@ -87,6 +92,11 @@ const schema = (moves: readonly string[]) => ({
   additionalProperties: false,
 });
 
+const HAND_OVER_LINE =
+  '- hand_over: a person is needed: they are ready to sign or pay, want a discount or a contract, complain, raise a legal matter, ask for a person, or the answer is not in the business knowledge.\n' +
+  'Do not hand over only because a reply is short, friendly or a little unclear.\n';
+const NO_CALLS_LINE = 'choose hand_over when they ask for a call';
+
 const SYSTEM_PROMPT =
   'You are an experienced, friendly salesperson answering a lead. Read the whole conversation first. Work out what this person ' +
   'really wants, what they already told you, what is still missing, and which single next step best moves them towards buying or a meeting. Then choose.\n' +
@@ -96,14 +106,13 @@ const SYSTEM_PROMPT =
   '- call: phone them, now or at the time they gave. Use it when they ask for a call, clearly prefer the phone, or answer with a time after we offered a call (unless <meetings> says automatic and they want a meeting).\n' +
   '- follow_up_later: they ask to be contacted later, or the timing is wrong. Set follow_up_days (1 to 90).\n' +
   '- stop: they clearly do not want this.\n' +
-  '- hand_over: a person is needed: they are ready to sign or pay, want a discount or a contract, complain, raise a legal matter, ask for a person, or the answer is not in the business knowledge.\n' +
-  'Do not hand over only because a reply is short, friendly or a little unclear.\n' +
+  HAND_OVER_LINE +
   '"thinking" is one or two plain sentences for your manager: what the lead wants and why you chose this move.\n' +
   '"message" is the text to send for reply and offer_meeting, otherwise an empty string. Write like a person: greet them by first name, respond to what they actually said, ' +
   'do not repeat earlier emails, keep it short (see <channel>), and end with one clear question or next step. For offer_meeting ask which day and time suits them, or ' +
   'acknowledge the time they gave and say you will confirm it; never say a meeting is booked. No subject, signature, markdown or placeholders, and no link except the booking link.\n' +
   'Calls: <calls> says what is known. Never ask for a number or detail we already have. If something is listed as missing and their reply does not give it, choose reply and ask for exactly that. ' +
-  'If calls are not possible, never promise one: choose hand_over when they ask for a call. Never state a call time in "message"; the system confirms it.\n' +
+  'If calls are not possible, never promise one: ' + NO_CALLS_LINE + '. Never state a call time in "message"; the system confirms it.\n' +
   '"call_at" is the day and time they asked to be called, on their own clock, as YYYY-MM-DDTHH:MM, worked out from their local time now; empty when they want it now or gave no exact time. ' +
   'If they gave only a day or a vague time, choose reply and ask what time suits them. "cancel_call" is true only when a call is planned and they no longer want it.\n' +
   '"lead_phone" is a number they ask to be called on, copied exactly; take a number from a signature only when the phone number is missing. ' +
@@ -116,6 +125,22 @@ const PHONE_INSTRUCTION =
   '\nThis time <new_reply> is what they said on the phone, and "message" is the follow-up email: thank them for the call and take the agreed next step. ' +
   'If they said yes to buying, choose reply and ask them to confirm it by answering this email.';
 const READY = 'they are ready to sign or pay, want a discount';
+
+/** Full autopilot: nobody is waiting to take over, so the AI handles everything but these three. */
+const FULL_INSTRUCTION =
+  '\nYou handle this lead completely by yourself; there is no manager to pass it to. "person_needed" is "complaint" when they complain about us or how we treated them, "legal" when they raise a legal matter ' +
+  '(a lawyer, a claim, a privacy or data request), "asked_for_person" when they say they want a human instead of you, and "none" in every other case. A wish for a call, a meeting or a demo is not "asked_for_person", and a doubt or an objection is not a complaint.\n' +
+  'So you also answer the hard ones, always with a move other than stop unless they refuse:\n' +
+  '- They want a lower price: never give, promise or hint at one, and do not use the word discount unless <business_knowledge> does. Say kindly what the price is and what they get for it, and ask what matters most to them.\n' +
+  '- They ask something that is not in <business_knowledge>, or for a contract or other papers: say openly that you do not have that detail and have passed the question to the team, do not say when an answer comes, answer the rest, and go on with one question. Saying that you do not know is supported by the facts.\n' +
+  '- They are the wrong person: thank them and ask who the right person is.\n' +
+  '- They are ready to sign or pay: say you are glad, and ask them to confirm in writing that they want to go ahead.\n' +
+  '- Unclear: ask one short question.\n' +
+  '"message" is never empty for reply and offer_meeting. "for_team" is true when the message says that something was passed to the team, or when they want something only a person can give or send (a contract, papers, an invoice, an answer you do not have); otherwise false.';
+/** The model's own flag is not enough: a promise to the lead that the team has it must reach the owner. */
+const TO_TEAM = /\b(?:pass(?:ed|ing)?|forward(?:ed|ing)?|ask(?:ed|ing)?|shar(?:ed|ing)|sent)\b[^.!?\n]{0,60}\b(?:team|colleague)/i;
+const AGAIN_INSTRUCTION =
+  '\nYour last answer to this could not be sent: the message was empty, too long, or had a price, number, promise, link or topic that is not in <business_knowledge>. Write it again, shorter and simpler, with only what is certain. "facts_supported" must be true.';
 
 const CLOSE_INSTRUCTION =
   '\n- close (another move): they clearly say yes to buying what we offered, for example "yes, let us go ahead" or "we accept, please start". Copy their exact words into "agreed_words" (otherwise empty). ' +
@@ -236,6 +261,8 @@ export async function decideReply(input: {
   spoken?: boolean;
   /** Also collect what the lead tells about themselves. */
   learn?: boolean;
+  /** Full autopilot (ai-rep.autopilot.ts): a person only for a complaint, a legal matter or when asked for. */
+  full?: boolean;
 }): Promise<ReplyDecision | null> {
   const { enrollment, lead, knowledge } = input;
   try {
@@ -251,7 +278,7 @@ export async function decideReply(input: {
       enrollment.product && `Product we pitched: ${enrollment.product}`,
     ].filter(Boolean).join('\n');
     const history = [...(await conversation(enrollment, input.replyIds, input.channel)), ...(input.messages ?? []).map((m) => tagSafe(m.slice(0, MAX_LINE_CHARS)))];
-    const moves = MOVES.filter((m) => (m !== 'call' || input.canCall) && (m !== 'close' || input.canClose));
+    const moves = MOVES.filter((m) => (m !== 'call' || input.canCall) && (m !== 'close' || input.canClose) && (m !== 'hand_over' || !input.full));
     const channel = { EMAIL: 'email, under 120 words', SMS: 'SMS, at most 280 characters, no greeting needed', WHATSAPP: 'WhatsApp message, at most 550 characters' }[input.channel];
     const user =
       `<channel>${channel}</channel>\nPossible moves: ${moves.join(', ')}\nToday: ${input.now.toISOString().slice(0, 10)}\n` +
@@ -263,38 +290,51 @@ export async function decideReply(input: {
       (closing ? `<agreed>They already said yes to buying ("${tagSafe(closing.evidence)}") and we asked for a missing detail. Choose close when they give it, or say there is none, and still want to go ahead.</agreed>\n` : '') +
       `<conversation>\n${history.join('\n---\n')}\n</conversation>\n` +
       `<new_reply>\n${tagSafe(input.reply)}\n</new_reply>\n\nThe reply was first sorted as "${input.category}"; correct that if you read it differently. Decide the next move.`;
-    const shape = withFields(schema(moves), { ...(input.canClose ? { agreed_words: { type: 'string' } } : {}), ...(input.learn ? { lead_details: DETAILS_SCHEMA } : {}) });
+    const shape = withFields(schema(moves), { ...(input.full ? { person_needed: { type: 'string', enum: [...PERSON_NEEDED] }, for_team: { type: 'boolean' } } : {}), ...(input.canClose ? { agreed_words: { type: 'string' } } : {}), ...(input.learn ? { lead_details: DETAILS_SCHEMA } : {}) });
     const system =
-      (input.canClose || input.spoken ? SYSTEM_PROMPT.replace(READY, 'they want a discount') : SYSTEM_PROMPT) +
+      (input.full
+        ? SYSTEM_PROMPT.replace(HAND_OVER_LINE, '').replace(NO_CALLS_LINE, 'say so when they ask for one, and offer to go on in writing or to meet') + FULL_INSTRUCTION
+        : input.canClose || input.spoken ? SYSTEM_PROMPT.replace(READY, 'they want a discount') : SYSTEM_PROMPT) +
       (input.canClose ? CLOSE_INSTRUCTION : '') +
       (input.spoken ? PHONE_INSTRUCTION : '') +
       (input.learn ? DETAILS_INSTRUCTION : '') +
       (input.gaps ? GAP_INSTRUCTION : '');
-    const response = await askJson(enrollment.tenantId, {
-      name: 'ai_rep_next_move',
-      schema: input.gaps ? withGapField(shape) : shape,
-      system,
-      user,
-    });
-    if (!response.content) return null;
-    const parsed = JSON.parse(response.content) as Record<string, unknown>;
-    const move = moves.find((m) => m === parsed.move);
-    if (!move) return null;
-    const days = Number(parsed.follow_up_days);
-    const text = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 60) : '');
-    return {
-      thinking: typeof parsed.thinking === 'string' ? parsed.thinking.trim().slice(0, 400) : '',
-      move,
-      followUpDays: Number.isFinite(days) ? Math.min(MAX_FOLLOW_UP_DAYS, Math.max(1, Math.round(days))) : 7,
-      message: parsed.facts_supported === true ? safeMessage(parsed.message, knowledge, business, input.reply) : null,
-      callAt: text(parsed.call_at),
-      cancelCall: parsed.cancel_call === true,
-      leadPhone: text(parsed.lead_phone),
-      leadTimeZone: text(parsed.lead_time_zone),
-      ...(input.gaps ? gapAnswer(parsed) : {}),
-      ...(input.canClose ? { agreedWords: typeof parsed.agreed_words === 'string' ? parsed.agreed_words.trim().slice(0, 300) : '' } : {}),
-      ...(input.learn ? { details: parsed.lead_details } : {}),
+    const ask = async (extra = ''): Promise<ReplyDecision | null> => {
+      const response = await askJson(enrollment.tenantId, {
+        name: 'ai_rep_next_move',
+        schema: input.gaps ? withGapField(shape) : shape,
+        system: system + extra,
+        user,
+      });
+      if (!response.content) return null;
+      const parsed = JSON.parse(response.content) as Record<string, unknown>;
+      const person = input.full ? PERSON_NEEDED.find((p) => p === parsed.person_needed) : 'none';
+      if (!person) return null; // whether a person is needed must be known before the AI goes on
+      const move = person !== 'none' ? 'hand_over' : moves.find((m) => m === parsed.move);
+      if (!move) return null;
+      const days = Number(parsed.follow_up_days);
+      const text = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 60) : '');
+      return {
+        thinking: typeof parsed.thinking === 'string' ? parsed.thinking.trim().slice(0, 400) : '',
+        move,
+        followUpDays: Number.isFinite(days) ? Math.min(MAX_FOLLOW_UP_DAYS, Math.max(1, Math.round(days))) : 7,
+        message: parsed.facts_supported === true ? safeMessage(parsed.message, knowledge, business, input.reply) : null,
+        callAt: text(parsed.call_at),
+        cancelCall: parsed.cancel_call === true,
+        leadPhone: text(parsed.lead_phone),
+        leadTimeZone: text(parsed.lead_time_zone),
+        ...(person !== 'none' ? { personNeeded: person } : {}),
+        ...(input.full && (parsed.for_team === true || TO_TEAM.test(String(parsed.message ?? ''))) ? { forTeam: true } : {}),
+        ...(input.gaps ? gapAnswer(parsed) : {}),
+        ...(input.canClose ? { agreedWords: typeof parsed.agreed_words === 'string' ? parsed.agreed_words.trim().slice(0, 300) : '' } : {}),
+        ...(input.learn ? { details: parsed.lead_details } : {}),
+      };
     };
+    if (!input.full) return await ask();
+    // Nobody takes over when the model fails or writes something that may not be sent, so it gets a second try.
+    const first = await ask().catch(() => null);
+    if (first && (first.message || !['reply', 'offer_meeting'].includes(first.move))) return first;
+    return (await ask(first ? AGAIN_INSTRUCTION : '').catch(() => null)) ?? first;
   } catch (error) {
     logger.warn(`AI Rep could not think about a reply: ${error instanceof Error ? error.message : 'unknown error'}`);
     return null;

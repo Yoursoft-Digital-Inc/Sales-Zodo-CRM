@@ -10,9 +10,15 @@ import { useAiRepAction } from "./useAiRep";
 import { useReportDirty } from "./dirty";
 import { FieldGroup } from "./FieldGroup";
 
-type SwitchKey = "researchEnabled" | "continueAfterCallEnabled" | "feedbackEnabled" | "requireCallConsent" | "requireSenderAddress";
+type SwitchKey = "fullAutopilot" | "researchEnabled" | "continueAfterCallEnabled" | "feedbackEnabled" | "requireCallConsent" | "requireSenderAddress";
 
 const SWITCHES: Array<{ key: SwitchKey; name: string; text: string; ask?: string }> = [
+  {
+    key: "fullAutopilot",
+    name: "Full autopilot",
+    text: "The AI does everything by itself and only informs you. It stops for you only for a complaint or legal matter, a lead who asks for a person, or something that fails: a call that cannot be placed, a mailbox error, an answer it could not write, too many answers in one conversation, or a lead without an email address who wants more on the phone. It never gives a discount: it states the prices you wrote. Turning it off leaves the settings below as they are. Choosing Approve first, turning off \"Go on after a call\", or setting \"Make a lead a client\" to anything but Automatic turns it off.",
+    ask: "The AI will answer every lead, plan calls and make clients without asking you. This also sets Mode to Autopilot, turns on \"Go on after a call\", sets \"Make a lead a client\" to Automatic, and turns on meeting booking if your working hours are saved. When it does not know an answer it says so to the lead and tells you. Leads that already wait for you stay there until you choose \"Let the AI continue\".",
+  },
   {
     key: "researchEnabled",
     name: "Research each lead first",
@@ -45,7 +51,7 @@ const SWITCHES: Array<{ key: SwitchKey; name: string; text: string; ask?: string
 const MODES: Array<{ value: AiRepConvertMode; label: string; text: string }> = [
   { value: "OFF", label: "Off", text: "The AI passes a lead who wants to buy to you, as before." },
   { value: "ASK", label: "Ask me", text: "When a lead writes a clear yes, accepts a quote or proposal, or pays an invoice, you get the proof and make them a client yourself." },
-  { value: "AUTO", label: "Automatic", text: "On a clear written yes, or an accepted quote or proposal, the AI makes the client itself. A paid invoice, or a document that already has a client, still comes to you. If the name or business is missing it asks for it once first. Interest, a meeting or a yes on the phone is never enough. In Approve first a written yes still comes to you." },
+  { value: "AUTO", label: "Automatic", text: "On a clear written yes, or an accepted quote or proposal, the AI makes the client itself. A paid invoice, or a document that already has a client, still comes to you, except in Full autopilot. If the name or business is missing it asks for it once first. Interest, a meeting or a yes on the phone is never enough. In Approve first a written yes still comes to you." },
 ];
 
 export function LeadToClientSettings({ settings, readOnly }: { settings: AiRepSettings; readOnly: boolean }) {
@@ -87,6 +93,9 @@ export function LeadToClientSettings({ settings, readOnly }: { settings: AiRepSe
             <Toggle on={(pending?.[item.key] ?? settings[item.key]) === true} onChange={(on: boolean) => void toggle(item, on)} disabled={readOnly} label={item.name} />
           </div>
         ))}
+        {settings.fullAutopilot && !settings.bookingEnabled ? (
+          <TplAlert tone="amber">Meeting booking is off, so the AI can only ask leads for a time and you have to confirm it. Save your working hours and turn on booking to let the AI book by itself.</TplAlert>
+        ) : null}
         {settings.callsEnabled && !settings.requireCallConsent ? (
           <TplAlert tone="amber">Calls are on and leads are phoned without recorded consent. Turn on "Call only leads who agreed to AI calls" unless you are sure you do not need it.</TplAlert>
         ) : null}

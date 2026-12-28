@@ -100,7 +100,7 @@ export async function handOver(
   enrollment: Enrollment,
   lead: NamedLead,
   reason: string,
-  extra: { outcome?: AiRepOutcome; draft?: Prisma.InputJsonValue; lastInboundAt?: Date; channel?: string; data?: Prisma.AiRepEnrollmentUpdateManyMutationInput; gapQuestion?: string | null } = {},
+  extra: { outcome?: AiRepOutcome; draft?: Prisma.InputJsonValue; lastInboundAt?: Date; channel?: string; data?: Prisma.AiRepEnrollmentUpdateManyMutationInput; gapQuestion?: string | null; personNeeded?: string; callStep?: boolean } = {},
 ) {
   await save(enrollment, {
     ...extra.data,
@@ -113,7 +113,7 @@ export async function handOver(
   const gapId = extra.gapQuestion ? await recordGap(enrollment.tenantId, extra.gapQuestion) : null;
   await logEvent(enrollment, 'HANDOVER', `AI Sales Rep handed ${leadName(lead)} to you: ${reason}`, {
     channel: extra.channel ?? 'EMAIL',
-    metadata: { reason, ...(gapId ? { gapId } : {}) },
+    metadata: { reason, ...(gapId ? { gapId } : {}), ...(extra.personNeeded ? { personNeeded: extra.personNeeded } : {}), ...(extra.callStep === undefined ? {} : { callStep: extra.callStep }) },
   });
   await notifyOwner(enrollment, `${leadName(lead)} needs you`, reason);
 }
